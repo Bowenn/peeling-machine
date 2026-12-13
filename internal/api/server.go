@@ -1,6 +1,7 @@
 // Package api exposes the capture store to the GUI over HTTP: JSON endpoints
 // plus a Server-Sent Events stream of new exchanges. Lives on its own port
-// (default :9090) so the proxy port only speaks proxy protocol.
+// (default 127.0.0.1:9090) so the proxy port only speaks proxy protocol.
+// Access control (Host allowlist, API token) lives in auth.go.
 package api
 
 import (
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -22,6 +24,9 @@ type Server struct {
 	Addr  string
 	Store *capture.Store
 	CA    *ca.CA
+	// Token is required on /api/* (see auth.go). Empty disables the token
+	// check; main always sets it from LoadOrCreateToken.
+	Token string
 
 	http *http.Server
 }
@@ -42,7 +47,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	// Everything not under /api/ is the embedded React SPA.
 	mux.Handle("/", spaHandler(web.DistFS()))
-	return withCORS(mux)
+	return s.guard(withCORS(mux))
 }
 
 func (s *Server) ListenAndServe() error {
@@ -133,8 +138,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// withCORS allows any localhost / 127.0.0.1 origin so the React dev server
-// on a sibling port can hit the API. Nothing sensitive is exposed here.
+// withCORS lets pages on a loopback origin (any port) call the API with a
+// bearer token. Credentials (the GUI cookie) are never allowed cross-origin;
+// the GUI is same-origin, and the Vite dev server proxies /api.
 func withCORS(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
@@ -142,7 +148,7 @@ func withCORS(h http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -175,12 +181,21 @@ func spaHandler(fsys fs.FS) http.Handler {
 	})
 }
 
+// isLocalOrigin accepts http(s) origins whose host is exactly localhost,
+// 127.0.0.1 or [::1], on any port. A prefix check would also accept
+// http://localhost.evil.com.
 func isLocalOrigin(origin string) bool {
 	if origin == "" {
 		return false
 	}
-	return strings.HasPrefix(origin, "http://localhost") ||
-		strings.HasPrefix(origin, "http://127.0.0.1") ||
-		strings.HasPrefix(origin, "https://localhost") ||
-		strings.HasPrefix(origin, "https://127.0.0.1")
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }

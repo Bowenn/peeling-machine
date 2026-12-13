@@ -1,0 +1,232 @@
+package api
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"html"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// TokenFileName is the API token's file name inside the CA directory
+// (~/.peeling-machine/api-token by default).
+const TokenFileName = "api-token"
+
+// tokenCookieMaxAge keeps a phone's cookie across browser restarts. Loopback
+// clients get the cookie re-set on every page load anyway.
+const tokenCookieMaxAge = 30 * 24 * 60 * 60
+
+// TokenPath returns where the API token lives for a given CA directory.
+func TokenPath(dir string) string { return filepath.Join(dir, TokenFileName) }
+
+// LoadOrCreateToken reads the API token from dir, generating a random one
+// (32 bytes, hex) on first use. The file is created with mode 0600.
+func LoadOrCreateToken(dir string) (string, error) {
+	p := TokenPath(dir)
+	if b, err := os.ReadFile(p); err == nil {
+		tok := strings.TrimSpace(string(b))
+		if len(tok) < 32 {
+			return "", fmt.Errorf("api token in %s is too short; delete the file to regenerate it", p)
+		}
+		return tok, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	tok := hex.EncodeToString(raw)
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		// Another process created it between our read and create.
+		return LoadOrCreateToken(dir)
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.WriteString(tok + "\n"); err != nil {
+		f.Close()
+		return "", err
+	}
+	return tok, f.Close()
+}
+
+// publicAPIPaths answer without a token: the CA download (so
+// `curl --cacert` flows keep working) and the liveness probe.
+var publicAPIPaths = map[string]bool{
+	"/api/ca":     true,
+	"/api/health": true,
+}
+
+// guard wraps every request on the API port:
+//
+//  1. The Host header must be a loopback name, an IP literal, or the host of
+//     the configured API address. This blocks DNS rebinding: a rebound
+//     attacker page sends its own domain name as Host.
+//  2. /api/* (except publicAPIPaths and CORS preflights) needs the token, as
+//     `Authorization: Bearer <token>` or the GUI cookie.
+//  3. GUI pages served to a loopback client set the token cookie, so the
+//     embedded GUI works with no pasting. Non-loopback clients (a phone after
+//     the LAN opt-in) must first open `/?token=<token>`.
+//
+// An empty s.Token disables steps 2 and 3; main always sets one.
+func (s *Server) guard(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.hostAllowed(r.Host) {
+			http.Error(w, "forbidden: Host header not allowed", http.StatusForbidden)
+			return
+		}
+		if s.Token == "" {
+			h.ServeHTTP(w, r)
+			return
+		}
+
+		p := r.URL.Path
+		if p == "/api" || strings.HasPrefix(p, "/api/") {
+			if r.Method == http.MethodOptions || publicAPIPaths[p] || s.authorized(r) {
+				h.ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("WWW-Authenticate", `Bearer realm="peeling-machine"`)
+			http.Error(w, "unauthorized: send Authorization: Bearer <token> (see `peeling-machine api token`)", http.StatusUnauthorized)
+			return
+		}
+
+		// GUI paths. Hashed assets are public build output.
+		if strings.HasPrefix(p, "/assets/") {
+			h.ServeHTTP(w, r)
+			return
+		}
+		if q := r.URL.Query(); q.Has("token") {
+			if !s.tokenEqual(q.Get("token")) {
+				s.tokenRequired(w, "That token is not valid.")
+				return
+			}
+			s.setTokenCookie(w, r)
+			q.Del("token")
+			u := url.URL{Path: p, RawQuery: q.Encode()}
+			http.Redirect(w, r, u.String(), http.StatusSeeOther)
+			return
+		}
+		if isLoopbackRemote(r) {
+			s.setTokenCookie(w, r)
+		} else if !s.authorized(r) {
+			s.tokenRequired(w, "")
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// hostAllowed is the DNS-rebinding check. IP literals are always accepted:
+// rebinding needs a domain name the attacker controls, and phones on the LAN
+// reach the API by IP.
+func (s *Server) hostAllowed(hostHeader string) bool {
+	h := normalizeHost(hostHeader)
+	if h == "" {
+		return false
+	}
+	if h == "localhost" || net.ParseIP(h) != nil {
+		return true
+	}
+	if cfg, _, err := net.SplitHostPort(s.Addr); err == nil {
+		if c := normalizeHost(cfg); c != "" && c == h {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeHost(hostport string) string {
+	h := hostport
+	if hh, _, err := net.SplitHostPort(hostport); err == nil {
+		h = hh
+	}
+	h = strings.TrimSuffix(strings.Trim(h, "[]"), ".")
+	return strings.ToLower(h)
+}
+
+func (s *Server) authorized(r *http.Request) bool {
+	if v := r.Header.Get("Authorization"); v != "" {
+		scheme, tok, ok := strings.Cut(v, " ")
+		return ok && strings.EqualFold(scheme, "Bearer") && s.tokenEqual(strings.TrimSpace(tok))
+	}
+	if c, err := r.Cookie(tokenCookieName(r)); err == nil {
+		return s.tokenEqual(c.Value)
+	}
+	return false
+}
+
+func (s *Server) tokenEqual(got string) bool {
+	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) == 1
+}
+
+// tokenCookieName includes the port: cookies are not port-scoped, so two
+// instances on one machine would otherwise overwrite each other's cookie.
+func tokenCookieName(r *http.Request) string {
+	if _, port, err := net.SplitHostPort(r.Host); err == nil && port != "" {
+		return "pm_token_" + port
+	}
+	return "pm_token"
+}
+
+func (s *Server) setTokenCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     tokenCookieName(r),
+		Value:    s.Token,
+		Path:     "/",
+		MaxAge:   tokenCookieMaxAge,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+}
+
+func isLoopbackRemote(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// tokenRequired is shown to non-loopback browsers that have no cookie yet.
+// It's plain server-rendered HTML so it works without the GUI bundle.
+func (s *Server) tokenRequired(w http.ResponseWriter, msg string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusUnauthorized)
+	extra := ""
+	if msg != "" {
+		extra = `<p class="err">` + html.EscapeString(msg) + `</p>`
+	}
+	fmt.Fprintf(w, tokenPage, extra)
+}
+
+const tokenPage = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Peeling Machine: token required</title>
+<style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem}
+code{background:#8882;padding:0 .3em}input{width:100%%;font:inherit;padding:.4em;box-sizing:border-box}
+button{margin-top:.6em;font:inherit;padding:.4em 1em}.err{color:#c33}</style></head>
+<body><h1>Token required</h1>%s
+<p>This device is not on the same machine as Peeling Machine, so it needs the API token once.
+Open the link printed by <code>peeling-machine api url</code> on the host machine, or paste the
+output of <code>peeling-machine api token</code> here:</p>
+<form method="get" action="/"><input name="token" type="password" autocomplete="off" autofocus>
+<button type="submit">Continue</button></form></body></html>
+`
