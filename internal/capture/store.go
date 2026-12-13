@@ -21,7 +21,30 @@ const (
 	StatePending   = "pending"   // request captured, waiting for response headers
 	StateReceiving = "receiving" // response headers in, body still streaming
 	StateDone      = "done"      // finished, successfully or with Error
+
+	// StateHeld is set while a breakpoint pauses the exchange, at either
+	// phase (Hold.Phase says which). It is not part of the order above: a
+	// request-phase hold returns to pending, a response-phase hold goes on
+	// to receiving. Use Rev to tell which snapshot is newer.
+	StateHeld = "held"
 )
+
+// HoldInfo describes a breakpoint hold: the current one on Exchange.Hold,
+// and (with its outcome) every finished one in Exchange.Holds.
+type HoldInfo struct {
+	ID        uint64    `json:"id"`         // hold id, as in /api/held/{id}
+	Phase     string    `json:"phase"`      // "request" | "response"
+	RuleID    uint64    `json:"rule_id"`    // the breakpoint rule that matched
+	HeldAt    time.Time `json:"held_at"`    //
+	ExpiresAt time.Time `json:"expires_at"` // auto-release time
+}
+
+// HoldRecord is a finished hold.
+type HoldRecord struct {
+	HoldInfo
+	ReleasedAt time.Time `json:"released_at"`
+	Outcome    string    `json:"outcome"` // released | edited | timeout | aborted | client_gone
+}
 
 // EventKind says what happened to the Exchange carried by an Event.
 type EventKind string
@@ -68,8 +91,14 @@ type Exchange struct {
 	RespTruncated bool       `json:"resp_truncated,omitempty"`
 	Error         string     `json:"error,omitempty"`
 	ReplayOf      uint64     `json:"replay_of,omitempty"`   // ID of the exchange this one replays; 0 = not a replay
-	State         string     `json:"state"`                 // StatePending | StateReceiving | StateDone
+	State         string     `json:"state"`                 // StatePending | StateReceiving | StateDone | StateHeld
 	RespTiming    [][2]int64 `json:"resp_timing,omitempty"` // stream bodies only: [captured bytes so far, ms since started_at] per upstream read
+
+	Hold  *HoldInfo    `json:"hold,omitempty"`  // set while State is StateHeld
+	Holds []HoldRecord `json:"holds,omitempty"` // finished breakpoint holds, oldest first
+	// Rev counts changes to the exchange. Of two snapshots of one exchange,
+	// the one with the higher Rev is newer.
+	Rev uint64 `json:"rev"`
 
 	startedMono time.Time
 	published   bool        // in the ring (or evicted from it) and visible to readers
@@ -136,6 +165,7 @@ func (s *Store) Begin(scheme string, r *http.Request) *Exchange {
 func (s *Store) SetReqBody(ex *Exchange, body []byte, cap int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ex.Rev++
 	ex.ReqBody, ex.ReqTruncated = truncate(body, cap)
 	if !ex.published {
 		s.insertLocked(ex)
@@ -148,6 +178,7 @@ func (s *Store) SetReqBody(ex *Exchange, body []byte, cap int64) {
 func (s *Store) SetResponseHead(ex *Exchange, status int, h http.Header) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ex.Rev++
 	ex.Status = status
 	ex.RespHeaders = flattenHeader(h)
 	ex.State = StateReceiving
@@ -168,6 +199,7 @@ func (s *Store) UpdateRespBody(ex *Exchange, body []byte, cap int64) {
 	if ex.State == StateDone {
 		return
 	}
+	ex.Rev++
 	ex.RespBody, ex.RespTruncated = truncate(body, cap)
 	if ex.timed {
 		mark := [2]int64{int64(len(ex.RespBody)), time.Since(ex.startedMono).Milliseconds()}
@@ -210,15 +242,77 @@ func (s *Store) flushUpdate(ex *Exchange) {
 func (s *Store) SetResponse(ex *Exchange, resp *http.Response, body []byte, cap int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ex.Rev++
 	ex.Status = resp.StatusCode
 	ex.RespHeaders = flattenHeader(resp.Header)
 	ex.RespBody, ex.RespTruncated = truncate(body, cap)
+}
+
+// SetHeld marks ex as paused by a breakpoint and emits an EventUpdated. For
+// a response-phase hold, resp carries the upstream status and headers, which
+// are recorded as they arrived.
+func (s *Store) SetHeld(ex *Exchange, info HoldInfo, resp *http.Response) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ex.Rev++
+	if resp != nil {
+		ex.Status = resp.StatusCode
+		ex.RespHeaders = flattenHeader(resp.Header)
+	}
+	ex.State = StateHeld
+	ex.Hold = &info
+	if ex.published {
+		s.emitLocked(EventUpdated, ex)
+	}
+}
+
+// EndHold records how the current hold ended and moves ex back into its
+// lifecycle: pending after a request-phase hold, receiving after a
+// response-phase one. It emits an EventUpdated.
+func (s *Store) EndHold(ex *Exchange, outcome string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ex.Hold == nil {
+		return
+	}
+	ex.Rev++
+	// Copy-on-append: snapshots share the old slice.
+	holds := make([]HoldRecord, len(ex.Holds), len(ex.Holds)+1)
+	copy(holds, ex.Holds)
+	ex.Holds = append(holds, HoldRecord{HoldInfo: *ex.Hold, ReleasedAt: time.Now().UTC(), Outcome: outcome})
+	if ex.Hold.Phase == "response" {
+		ex.State = StateReceiving
+	} else {
+		ex.State = StatePending
+	}
+	ex.Hold = nil
+	if ex.published {
+		s.emitLocked(EventUpdated, ex)
+	}
+}
+
+// SetRequest replaces the recorded request with an edited one (released
+// from a breakpoint with edits), so the capture shows what was forwarded.
+// body replaces ReqBody only when bodySet is true.
+func (s *Store) SetRequest(ex *Exchange, scheme string, r *http.Request, body []byte, bodySet bool, cap int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ex.Rev++
+	ex.Scheme = scheme
+	ex.Method = r.Method
+	ex.Host = r.Host
+	ex.Path = r.URL.RequestURI()
+	ex.ReqHeaders = flattenHeader(r.Header)
+	if bodySet {
+		ex.ReqBody, ex.ReqTruncated = truncate(body, cap)
+	}
 }
 
 // SetError stores a transport-level error message on the exchange.
 func (s *Store) SetError(ex *Exchange, err error) {
 	if err != nil {
 		s.mu.Lock()
+		ex.Rev++
 		ex.Error = err.Error()
 		s.mu.Unlock()
 	}
@@ -233,8 +327,10 @@ func (s *Store) Finish(ex *Exchange) {
 		ex.timer.Stop()
 		ex.timer = nil
 	}
+	ex.Rev++
 	ex.DurationMS = time.Since(ex.startedMono).Milliseconds()
 	ex.State = StateDone
+	ex.Hold = nil
 	if !ex.published {
 		s.insertLocked(ex)
 	}

@@ -4,7 +4,7 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 
 ## Status
 
-**Phases 1–2 + 3a–3c and Track 0 (hardening) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
+**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers) and A2 (breakpoints) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
 
 - HTTP and HTTPS traffic routed through the proxy is captured with full headers and bodies (stored copy capped at 1 MiB per body, flagged `truncated`).
 - Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap. WebSocket (`ws://` / `wss://`) upgrades are tunneled; only the handshake is captured.
@@ -14,11 +14,12 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Exchanges show up in the GUI the moment they start and update while they stream — an open SSE stream or long download is visible (status, headers, body so far, elapsed time) before it ends.
 - Bodies open in a viewer picked from the content type, with a manual switch: a collapsible JSON tree with search and copy path / copy value; SSE and NDJSON as an event list with per-event arrival times; images, audio and video inline (with a notice when the capture was truncated); plain text and hex as fallbacks. `gzip`, `deflate`, `br` and `zstd` bodies are shown decoded, with a toggle back to the raw bytes.
 - The proxy can chain upstream via a single `--upstream-http` / `--upstream-socks5`, or via a JSON rules file (`--proxies-config`) that maps host globs to upstreams with hot reload.
-- Both ports listen on loopback only by default, and the API requires a token. The GUI on the same machine gets it automatically; see [API access](#api-access).
+- Both ports listen on loopback only by default, and the API requires a token. The GUI on the same machine is signed in automatically; see [API access](#api-access).
 - Any captured request can be replayed, unchanged or edited (method, URL, headers, body), from the GUI or the API. Replays go through the same upstream and capture path as live traffic and show up as new exchanges marked ↻ and linked to their original.
+- Breakpoints pause matching traffic before it goes upstream or before the response reaches the client. Held requests and responses can be inspected, edited, aborted, or released **in an order you choose**, which is how you reproduce race conditions in your own apps. Every hold auto-releases after a timeout.
 - AI agents can read the captures through a read-only MCP server (`peeling-machine mcp`): search with filters, read headers and decoded bodies, get stats, wait for the next matching request. Secret headers are redacted by default. See [AI agents (MCP)](#ai-agents-mcp).
 
-Still planned, in three tracks: capture & network control (breakpoints with manual request ordering, rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (filters, views, toolbox, phone pairing), and third-party use (MCP write actions, HAR export, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned, in three tracks: capture & network control (rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (filters, views, toolbox, phone pairing), and third-party use (MCP write actions, HAR export, VS Code extension). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -34,7 +35,7 @@ go build ./...
 # Run (proxy on 127.0.0.1:8080, API + GUI on 127.0.0.1:9090, CA and API token stored in ~/.peeling-machine)
 go run ./cmd/peeling-machine
 
-# Open the GUI (no token to paste: the page sets it as a cookie for this machine)
+# Open the GUI (no token to paste: the page gives this machine's browser a session cookie)
 open http://127.0.0.1:9090/
 
 # Print the root CA path so you can install it into your OS / browser trust store
@@ -55,6 +56,7 @@ The repo ships a placeholder `web/dist/index.html` (a page that says to build th
 | `--upstream-http` | *(none)* | chain through an HTTP upstream proxy (e.g. `http://user:pass@host:8080`) |
 | `--upstream-socks5` | *(none)* | chain through a SOCKS5 proxy (e.g. `host:1080` or `socks5://user:pass@host:1080`) |
 | `--proxies-config` | *(none)* | JSON rules file for per-host upstream dispatch — see [`docs/proxies.md`](docs/proxies.md). Overrides the two flags above. |
+| `--hold-timeout` | `2m` | how long a breakpoint hold waits before it is released unchanged (rules can set their own) |
 
 ### Subcommands
 
@@ -93,7 +95,7 @@ Startup prints a `WARN:` for each port and one GUI link per LAN address, like `h
 
 1. Set the Wi-Fi HTTP proxy to your computer's LAN address, port `8080`.
 2. Download the CA from `http://<your-ip>:9090/api/ca` (no token needed) and install it. Read [Security](#security) first.
-3. To use the GUI on the phone, open the printed link once. It stores the token as a cookie and drops it from the URL. Without it the phone sees a "Token required" page. `peeling-machine api url --api-addr <your-ip>:9090` prints the link again.
+3. To use the GUI on the phone, open the printed link once. It swaps the token for a session cookie and drops it from the URL; after restarting Peeling Machine, open the link again. Without it the phone sees a "Token required" page. `peeling-machine api url --api-addr <your-ip>:9090` prints the link again.
 
 Only do this on a network you trust: anyone who can reach the proxy port can use it as an open proxy, and their traffic is captured. Stop the process or go back to the defaults when you're done.
 
@@ -177,6 +179,42 @@ curl -X POST -H "$AUTH" -H 'Content-Type: application/json' http://localhost:909
 
 Both return the new exchange as JSON, with `replay_of` set. Details in [`docs/api.md`](docs/api.md).
 
+## Breakpoints and request ordering
+
+Click **⏸ Breakpoints** in the toolbar. Add a rule: a phase, plus optional method, host glob (`*.example.com`) and path glob (`/api/*`, where `*` also crosses `/`):
+
+- **Request** phase pauses after the request is captured, before anything is sent upstream.
+- **Response** phase pauses when the upstream response headers arrive, before anything reaches the client. The body keeps downloading into a buffer meanwhile (up to `--body-cap`), so you can look at it.
+
+Matching exchanges stop in the **Held** queue (and get a ⏸ badge in the list). For each one you can:
+
+- **Release** it unchanged.
+- **Edit…** then release: method, URL, headers and body for a request; status, headers and body for a response. Only what you change is sent: a response released with header edits still streams its real body, while an edited body replaces it (exactly as typed, with a fresh `Content-Length`).
+- **Abort**: the client's connection is dropped with no response, as if the network failed, and the exchange is recorded with an error.
+
+To reproduce a race, let several requests pile up, drag them (or use ↑/↓) into the order you want, untick any you want to keep holding, and press **Release in this order**. Each one is let go only after the previous one is on the wire: its request written upstream, or its response written to the client. Two concurrent requests A and B, released B first, reach your server as B then A.
+
+Things to know:
+
+- **One connection is serial.** HTTP/1.1 sends one request at a time per connection, so you can reorder requests on different connections (separate `curl` runs, a browser's parallel connections), not two requests queued on the same keep-alive connection.
+- **Every hold times out** (`--hold-timeout`, default 2 minutes, or the rule's own timeout) and is then released unchanged, so a forgotten breakpoint can't hang your app.
+- Breakpoints also catch replays; the replay finishes once its hold ends. WebSocket upgrades are never held at the response phase.
+- Rules live in memory and are gone after a restart.
+
+From a script:
+
+```bash
+AUTH="Authorization: Bearer $(peeling-machine api token)"
+# Hold every response from /api/* for up to 30 s
+curl -H "$AUTH" -H 'Content-Type: application/json' http://localhost:9090/api/breakpoints \
+     -d '{"enabled": true, "phase": "response", "path": "/api/*", "timeout_ms": 30000}'
+curl -H "$AUTH" http://localhost:9090/api/held                    # what is held (hold ids)
+curl -H "$AUTH" -X POST http://localhost:9090/api/held/release \
+     -H 'Content-Type: application/json' -d '{"order": [7, 3]}'   # 7 goes first, then 3
+```
+
+Full details (edits, results, events) in [`docs/api.md`](docs/api.md#breakpoints-and-the-hold-queue).
+
 ## AI agents (MCP)
 
 `peeling-machine mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdio that gives an agent read-only access to what a running Peeling Machine has captured. It reads the API token from `~/.peeling-machine/api-token` and talks to the API, so start `peeling-machine` first. With the binary on your `PATH`, register it in Claude Code:
@@ -209,13 +247,13 @@ Before you install the CA, understand:
 The API serves decrypted traffic, so it is locked down:
 
 - **Loopback by default.** `--proxy-addr` / `--api-addr` default to `127.0.0.1`. Other interfaces are an explicit opt-in that prints a `WARN:` (see [Phones and other devices](#phones-and-other-devices-lan-opt-in)).
-- **API token.** Generated on first run in `~/.peeling-machine/api-token` (mode `0600`) and required on `/api/*`, except `/api/ca` and `/api/health`. Scripts send `Authorization: Bearer $(peeling-machine api token)`. The GUI gets it as an `HttpOnly`, `SameSite=Strict` cookie when a page is served to a browser on the same machine. Other devices must open the token link once. Delete the file to rotate the token.
+- **API token.** Generated on first run in `~/.peeling-machine/api-token` (mode `0600`) and required on `/api/*`, except `/api/ca` and `/api/health`. Scripts send `Authorization: Bearer $(peeling-machine api token)`. The GUI never sees the token: when a browser on the same machine opens a page, it gets an `HttpOnly`, `SameSite=Strict` session cookie holding a separate random secret that lives only as long as the server process. Other devices trade the token for that cookie by opening the token link once (again after each restart). Delete the file to rotate the token.
 - **DNS-rebinding protection.** The API port only answers `Host` headers that are `localhost`, an IP address, or the `--api-addr` host.
 - **CORS.** Only exact `localhost` / `127.0.0.1` / `[::1]` origins, without credentials. `http://localhost.evil.com` doesn't match.
-- **CSRF.** The cookie only counts on same-origin requests (`Sec-Fetch-Site` / `Origin`), so a page on another `localhost` port can't act through it. The Vite dev proxy adds the token only to same-origin requests.
-- **No proxying into itself.** The proxy refuses requests to its own API or proxy port on this machine (`502`), so a device using the proxy can't pick up the GUI cookie through it. Clients on other machines can't reach this machine's loopback through the proxy at all, which keeps Vite and other local-only services off the LAN.
+- **CSRF.** The cookie only counts on same-origin requests (`Sec-Fetch-Site` / `Origin`), so a page on another `localhost` port can't act through it. The Vite dev proxy adds the token only to same-origin requests from this machine, so `vite --host` doesn't hand it to the LAN.
+- **No proxying into itself.** The proxy refuses requests to its own API or proxy port on this machine (`502`), so a device using the proxy can't pick up the GUI cookie through it. Clients on other machines can't reach this machine's loopback through the proxy at all, including through names that resolve to loopback and through an upstream chain, which keeps Vite and other local-only services off the LAN.
 
-What the token does *not* cover: programs running as you on the same machine can read the token file, or load the GUI from loopback and receive the cookie. It keeps out web pages and other devices, not local software.
+What the token does *not* cover: programs running as you on the same machine can read the token file. Any local program (including other users' on a shared machine) can load the GUI from loopback and receive a session cookie, which works on the API until the server exits; it does not reveal the token. It keeps out web pages and other devices, not local software.
 
 Full details in [`docs/api.md`](docs/api.md#authentication).
 
@@ -240,6 +278,10 @@ The contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 | `DELETE` | `/api/exchanges` | yes | clear the in-memory buffer |
 | `POST` | `/api/exchanges/{id}/replay` | yes | re-send a captured request; returns the new exchange (`replay_of` set) |
 | `POST` | `/api/replay` | yes | send an ad-hoc / edited request (method, url, headers, base64 body) |
+| `GET` `POST` `DELETE` | `/api/breakpoints` | yes | list / add / clear breakpoint rules; `PUT` / `DELETE /api/breakpoints/{id}` edit or remove one |
+| `GET` | `/api/held` | yes | the hold queue; `GET /api/held/{id}` adds the body |
+| `POST` | `/api/held/{id}/release` · `/api/held/{id}/abort` | yes | release one hold (optionally with edits) or drop its connection |
+| `POST` | `/api/held/release` | yes | release holds in an explicit order: `{"order": [ids…]}` |
 | `GET` | `/api/stream` | yes | Server-Sent Events — one event per finished exchange; `?live=1` adds `exchange_started` / `exchange_updated` |
 | `GET` | `/api/ca` | no | download the root CA as PEM |
 | `GET` | `/api/health` | no | liveness probe |
@@ -266,7 +308,8 @@ Layout:
 ```
 cmd/peeling-machine   CLI entrypoint, wires everything together
 internal/ca           root CA generate-or-load + on-demand leaf certs
-internal/proxy        HTTP + HTTPS MITM proxy, CONNECT handler
+internal/proxy        HTTP + HTTPS MITM proxy, CONNECT handler, breakpoint pause points
+internal/breakpoint   breakpoint rules and the hold queue (release / edit / abort / ordered release)
 internal/transport    pluggable upstream RoundTripper (direct today, chained proxies later)
 internal/capture      bounded ring buffer + fanout of Exchange records
 internal/api          REST + SSE server for the GUI; also serves the embedded SPA

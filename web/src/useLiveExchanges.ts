@@ -7,12 +7,16 @@ export type Status = 'connecting' | 'live' | 'error';
 const MAX_KEPT = 1000;
 const BATCH_MS = 50;
 
-const STATE_RANK = { pending: 0, receiving: 1, done: 2 } as const;
+// Only for servers without `rev` (they have no 'held' state either).
+const STATE_RANK = { pending: 0, held: 0, receiving: 1, done: 2 } as const;
 
-// Whether snapshot b is at least as far along as a. Snapshots only move
-// forward (pending → receiving → done, bodies only grow), so an older one
-// (e.g. a backfill that raced the stream) must not replace a newer one.
+// Whether snapshot b is at least as far along as a, so an older one (e.g. a
+// backfill that raced the stream) never replaces a newer one. `rev` decides
+// when both have it: a breakpoint hold sends state back (held → pending), so
+// state alone can't. Older servers: snapshots only move forward (pending →
+// receiving → done, bodies only grow).
 function notOlder(a: Exchange, b: Exchange): boolean {
+  if (a.rev !== undefined && b.rev !== undefined) return b.rev >= a.rev;
   const ra = STATE_RANK[a.state ?? 'done'];
   const rb = STATE_RANK[b.state ?? 'done'];
   if (ra !== rb) return rb > ra;

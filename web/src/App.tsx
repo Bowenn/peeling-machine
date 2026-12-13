@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExchangeList } from './components/ExchangeList';
 import { ExchangeDetail } from './components/ExchangeDetail';
 import { Toolbar } from './components/Toolbar';
 import { ReplayModal } from './components/ReplayModal';
+import { BreakpointsDrawer } from './components/breakpoints/BreakpointsDrawer';
+import { useHoldQueue } from './components/breakpoints/useHoldQueue';
 import { useLiveExchanges } from './useLiveExchanges';
 import { clearExchanges } from './api';
 import type { Exchange } from './types';
@@ -16,6 +18,16 @@ export function App() {
   // The replay response can beat its SSE event; keep it so selecting the new
   // exchange shows it right away.
   const [lastReplay, setLastReplay] = useState<Exchange | null>(null);
+  const queue = useHoldQueue(exchanges);
+  const [bpOpen, setBpOpen] = useState(false);
+
+  // Open the breakpoints drawer when something gets held while none was.
+  const heldCount = queue.items.length;
+  const prevHeld = useRef(0);
+  useEffect(() => {
+    if (heldCount > 0 && prevHeld.current === 0) setBpOpen(true);
+    prevHeld.current = heldCount;
+  }, [heldCount]);
 
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -56,6 +68,9 @@ export function App() {
         methodFilter={methodFilter}
         onMethodFilterChange={setMethodFilter}
         methods={methods}
+        heldCount={heldCount}
+        breakpointsOpen={bpOpen}
+        onToggleBreakpoints={() => setBpOpen((o) => !o)}
         onClear={async () => {
           await clearExchanges();
           clear();
@@ -63,7 +78,7 @@ export function App() {
           await refresh();
         }}
       />
-      <div className="split">
+      <div className={bpOpen ? 'split with-drawer' : 'split'}>
         <ExchangeList
           exchanges={filtered}
           selectedId={selectedId}
@@ -78,6 +93,14 @@ export function App() {
           onReplayed={onReplayed}
           onEditReplay={setEditSource}
         />
+        {bpOpen && (
+          <BreakpointsDrawer
+            queue={queue}
+            selected={selected}
+            onSelectExchange={setSelectedId}
+            onClose={() => setBpOpen(false)}
+          />
+        )}
       </div>
       <ReplayModal
         source={editSource}

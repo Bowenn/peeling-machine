@@ -38,10 +38,17 @@ cat ~/.peeling-machine/api-token   # same thing
         http://127.0.0.1:9090/api/exchanges
    ```
 
-2. The GUI cookie `pm_token_<port>` (e.g. `pm_token_9090`; the port keeps two
-   instances on one machine apart), set with `HttpOnly; SameSite=Strict;
-   Path=/; Max-Age=2592000`. Browsers send it automatically with `fetch` and
-   `EventSource`, so the GUI code never touches the token.
+2. The GUI session cookie `pm_session_<port>` (e.g. `pm_session_9090`; the
+   port keeps two instances on one machine apart), set with `HttpOnly;
+   SameSite=Strict; Path=/; Max-Age=2592000`. Browsers send it automatically
+   with `fetch` and `EventSource`, so the GUI code never touches the token.
+
+   The cookie's value is **not** the token. It is a random 32-byte secret
+   that the server makes at startup and keeps only in memory, so a leaked
+   cookie can't be used as a bearer token and stops working when the process
+   exits. Restarting the server signs every browser out: on this machine the
+   next page load sets a fresh cookie; other devices open the token link
+   again. The token itself is never accepted as a cookie value.
 
    On `/api/*` the cookie only counts for a **same-origin** request: one whose
    `Sec-Fetch-Site` is absent, `same-origin` or `none`, and whose `Origin`,
@@ -52,20 +59,26 @@ cat ~/.peeling-machine/api-token   # same thing
 
 **How the browser gets the cookie.**
 
-- Any GUI page (a non-`/api/*`, non-`/assets/*` path) served to a **loopback**
-  peer sets the cookie. Opening `http://127.0.0.1:9090/` on the same machine
-  just works.
+- A **top-level navigation** to any GUI page (a non-`/api/*`, non-`/assets/*`
+  path) from a **loopback** peer sets the cookie. Opening
+  `http://127.0.0.1:9090/` on the same machine just works. A request the
+  browser marks as something else (`Sec-Fetch-Mode` other than `navigate`, or
+  `Sec-Fetch-Dest` other than `document`: a `fetch`, an `iframe`, a script
+  or image tag on another page) is still served but gets no cookie. Clients
+  that send neither header (`curl`, older browsers) get the cookie.
 - A **non-loopback** peer (a phone after the LAN opt-in) without a valid
   cookie gets a `401` "Token required" HTML page instead of the GUI. Opening
-  `/?token=<token>` once sets the cookie and answers `303 See Other` to the
+  `/?token=<token>` once (from any peer) exchanges the token for the session
+  cookie and answers `303 See Other` to the
   same path without the `token` parameter. A wrong token gets the `401` page
   again. `peeling-machine api url` prints this link, and startup prints one
   per LAN address when the API is bound beyond loopback.
 - `/assets/*` (hashed build output) is never gated.
 - In the Vite dev server (`:5173`) the page isn't served by Go, so there is no
   cookie; the Vite proxy reads the token file and adds the `Authorization`
-  header to `/api` requests instead, applying the same same-origin rule.
-  Cross-origin requests are forwarded without it and get `401`.
+  header to `/api` requests instead, applying the same same-origin rule and
+  only for peers on loopback (so `vite --host` doesn't hand the token to the
+  LAN). Other requests are forwarded without it and get `401`.
 
 Because loopback peers are trusted with the cookie, the proxy never forwards
 into it:
@@ -78,6 +91,16 @@ into it:
   that resolves to one of them) fail the same way. That keeps the Vite dev
   server and other loopback-only services off the LAN when the proxy is on
   it. Clients on this machine can still proxy to local dev servers.
+
+  Names are checked when the request arrives, whatever the upstream: the
+  proxy resolves the name itself (at most 5 s) before handing the request on,
+  so the check holds with `--upstream-http`, `--upstream-socks5` and
+  `--proxies-config`, where the upstream would otherwise do the resolving
+  (an upstream on this machine, such as `ssh -D`, would connect back into
+  loopback). A name this machine's resolver reports as not found is passed
+  on, since the upstream may know it; any other lookup failure refuses the
+  request. Direct connections are checked again at dial time, which also
+  catches a name whose DNS answer changes between the two lookups.
 
 **Failures.** A missing or wrong token on `/api/*` answers
 `401 Unauthorized` with `WWW-Authenticate: Bearer realm="peeling-machine"`
@@ -96,7 +119,7 @@ rebound, and phones on the LAN reach the API by IP.
 
 Pages on an `http(s)` origin whose host is exactly `localhost`, `127.0.0.1`
 or `[::1]` (any port) get `Access-Control-Allow-Origin` echoed back, with
-methods `GET, DELETE, OPTIONS` and headers `Authorization, Content-Type`.
+methods `GET, POST, PUT, DELETE, OPTIONS` and headers `Authorization, Content-Type`.
 Lookalikes such as `http://localhost.evil.com` or
 `http://localhost@evil.com` are not allowed. Credentials are never allowed
 cross-origin (`Access-Control-Allow-Credentials` is not sent), so a
@@ -125,8 +148,11 @@ same-origin and doesn't use CORS at all.
   "resp_truncated": false,
   "error": "",                      // non-empty on upstream failure
   "replay_of": 17,                  // only on replays: id of the exchange this one resends
-  "state": "done",                  // "pending" | "receiving" | "done" — see Live exchanges
-  "resp_timing": [[13, 4], [27, 1009]] // stream bodies only, see below
+  "state": "done",                  // "pending" | "receiving" | "held" | "done" — see Live exchanges
+  "resp_timing": [[13, 4], [27, 1009]], // stream bodies only, see below
+  "hold": { /* HoldInfo */ },       // only while state is "held" — see Breakpoints
+  "holds": [ /* HoldRecord */ ],    // finished breakpoint holds, oldest first; omitted when none
+  "rev": 7                          // change counter: of two snapshots, the higher rev is newer
 }
 ```
 
@@ -158,6 +184,31 @@ same-origin and doesn't use CORS at all.
 - `replay_of` is present only on exchanges created by the replay endpoints
   below. It points at the source exchange, which may since have been evicted
   from the ring. Omitted (not `0`) on ordinary captures.
+- `state: "held"` means a breakpoint has paused the exchange; `hold` says at
+  which phase and until when (see [Breakpoints](#breakpoints-and-the-hold-queue)).
+  A request-phase hold goes back to `pending` when released, a response-phase
+  hold goes on to `receiving`, so `state` alone does not order snapshots.
+- `rev` increases on every change to the exchange. Use it to pick the newer of
+  two snapshots of one exchange (a list backfill against a stream frame).
+- `holds` lists finished holds. Each `HoldRecord` is the `HoldInfo` plus
+  `released_at` and `outcome`:
+
+  ```jsonc
+  {
+    "id": 3,                          // hold id (GET /api/held/{id} while it was held)
+    "phase": "response",              // "request" | "response"
+    "rule_id": 2,                     // the breakpoint rule that matched
+    "held_at": "2026-12-12T21:40:00.120Z",
+    "expires_at": "2026-12-12T21:42:00.120Z", // auto-release time
+    "released_at": "2026-12-12T21:40:07.512Z", // HoldRecord only
+    "outcome": "released"             // HoldRecord only: released | edited | timeout | aborted | client_gone
+  }
+  ```
+
+  After an `edited` request-phase hold, `method`, `host`, `path`,
+  `req_headers` and (if replaced) `req_body` show the edited request that was
+  forwarded; after an edited response-phase hold, `status`, `resp_headers`
+  and `resp_body` show what the client received.
 
 ### Live exchanges
 
@@ -280,6 +331,185 @@ Behavior shared by both replay endpoints:
   whichever comes first. Closing the API request cancels the upstream request.
 - Errors are JSON: `{ "error": "human-readable message" }`.
 
+### Breakpoints and the hold queue
+
+A breakpoint rule pauses matching exchanges at one of two phases:
+
+- `request`: after the request is captured, **before anything is sent
+  upstream**.
+- `response`: after the upstream response headers arrive, **before anything
+  is written to the client**. While held, the body is read ahead from
+  upstream into a buffer (up to `--body-cap`), so it can be shown and edited;
+  nothing reaches the client until release.
+
+A paused exchange is a **hold**. Holds wait in a queue until they are released
+(as-is or with edits), aborted, or time out. They apply to plain HTTP, every
+request inside an intercepted HTTPS tunnel, and replays (a replay call then
+returns only once its hold ends). A hold blocks only the connection it is on;
+everything else keeps flowing. Protocol upgrades (`101`, WebSocket) are never
+held at the response phase.
+
+**Timeouts.** Every hold has a deadline (`expires_at`): the rule's
+`timeout_ms`, or the server default (`--hold-timeout`, 2 minutes; see
+`default_timeout_ms`). At the deadline the hold is released unchanged
+(`outcome: "timeout"`), so a forgotten breakpoint can't hang a client. A
+client that disconnects while held ends the hold too (`client_gone`; noticed on
+plain HTTP and replays, not inside HTTPS tunnels, which wait for the timeout).
+
+**Ordering, and its limit.** Releasing holds one after another in a chosen
+order is how you reproduce a race: `POST /api/held/release` lets each go only
+after the previous one has been *handed on* — its request written upstream
+(request phase), or its response written to the client as far as it had
+arrived (response phase). HTTP/1.1 is serial per connection: a client never
+sends a second request on a keep-alive connection before the first one's
+response, so reordering works **across connections**, not between two
+requests on one connection. Browsers open several connections per host, and
+most HTTP clients do when requests overlap; `curl` runs are separate
+connections.
+
+#### `Rule`
+
+```jsonc
+{
+  "id": 2,                // assigned by the server
+  "enabled": true,        // disabled rules match nothing
+  "phase": "response",    // required: "request" | "response"
+  "host": "*.example.com",// optional glob on the hostname (no port), case-insensitive; "*" stops at "/"
+  "path": "/api/*",       // optional glob on the URL path (no query); "*" also matches "/"
+  "method": "POST",       // optional, exact, case-insensitive (stored upper-case)
+  "timeout_ms": 30000,    // optional auto-release for holds made by this rule; 0 = server default, max 86400000
+  "name": "slow login"    // optional label
+}
+```
+
+Empty match fields match anything. Rules are checked in order and the first
+enabled match wins. Deleting or disabling a rule does not release the holds it
+already made.
+
+#### `GET /api/breakpoints`
+
+```jsonc
+{ "rules": [ /* Rule, in match order */ ], "default_timeout_ms": 120000 }
+```
+
+#### `POST /api/breakpoints`
+
+Body: a `Rule` without `id`. Unknown fields are rejected. `201` with the
+stored `Rule`; `400` for an invalid phase, method, glob or timeout.
+
+#### `PUT /api/breakpoints/{id}`
+
+Body: the whole `Rule` (its `id` is taken from the path). Use it to toggle
+`enabled`. `200` with the stored `Rule`; `400` invalid; `404` unknown id.
+
+#### `DELETE /api/breakpoints/{id}` · `DELETE /api/breakpoints`
+
+Delete one rule or all of them. `204`; `404` for an unknown id.
+
+#### `HeldItem`
+
+```jsonc
+{
+  "id": 3,                       // hold id: use it in /api/held/{id}
+  "exchange_id": 42,             // the exchange (state "held" while this hold lasts)
+  "phase": "request",            // "request" | "response"
+  "rule_id": 2,
+  "held_at": "2026-12-12T21:40:00.120Z",
+  "expires_at": "2026-12-12T21:42:00.120Z",
+  "method": "POST",              // the request's method
+  "url": "https://example.com/api/login?x=1",
+  "status": 200,                 // response phase only
+  "headers": [["Host","example.com"], ["Content-Type","application/json"]],
+                                 // what will be forwarded: request headers (with Host first) or
+                                 // response headers, hop-by-hop headers already removed
+  "body": "base64...",           // GET /api/held/{id} only
+  "body_size": 17,               // bytes of body known so far (capped at --body-cap)
+  "body_truncated": false,       // the real body is longer than --body-cap
+  "body_complete": true,         // false while a response body is still being read ahead
+  "body_allowed": true           // false for responses that cannot carry a body (HEAD, 1xx, 204, 304)
+}
+```
+
+#### `GET /api/held`
+
+```jsonc
+{ "held": [ /* HeldItem without body, oldest first */ ] }
+```
+
+Watch `/api/stream?live=1` for `state: "held"` frames (or poll) to know when
+to re-fetch.
+
+#### `GET /api/held/{id}`
+
+One `HeldItem` with `body`. For a response-phase hold the body grows while it
+is read ahead; `body_complete` says when it has all arrived (or reached the
+cap). `404` when not held (released, aborted, timed out, or never existed).
+
+#### `POST /api/held/{id}/release`
+
+Releases one hold. No body (or `{}`) releases it unchanged
+(`outcome: "released"`). A JSON `Edit` releases it changed
+(`outcome: "edited"`); absent fields keep what is held:
+
+```jsonc
+{
+  "method": "PUT",                          // request phase only; CONNECT refused
+  "url": "https://example.com/other?y=2",   // request phase only; absolute http(s); also sets Host
+  "status": 503,                            // response phase only; 200-599
+  "headers": [["X-Debug","1"]],             // both: replaces ALL headers (a Host pair sets the Host line)
+  "body": "eyJvayI6ZmFsc2V9"                // both: base64; replaces the body ("" = empty)
+}
+```
+
+- `Content-Length` and `Transfer-Encoding` in `headers` are ignored: the body
+  decides them. Hop-by-hop headers are removed again after the edit.
+- Released **unchanged** (or with only status / header edits), a response
+  body is not buffered: it streams on to the client from the read-ahead, with
+  the original length or chunking, so SSE and large downloads keep working.
+- A replaced **body** is sent exactly as given (with a matching
+  `Content-Length`) and the rest of the upstream body is dropped. The body you
+  were shown is capped at `--body-cap`: if `body_truncated` was set, your
+  edited body replaces the whole original, not just the part you saw. The body
+  is not re-encoded: if the response has a `Content-Encoding`, send encoded
+  bytes or drop that header.
+- The call returns once the exchange has been handed on (see Ordering), at
+  most 10 s later:
+
+```jsonc
+{ "id": 3, "exchange_id": 42, "phase": "request", "outcome": "edited", "handed_off": true }
+```
+
+`handed_off: false` means the proxy had not handed it on within 10 s (e.g. a
+slow upstream connect); it is released all the same. `400` for an invalid
+edit (the hold stays held); `404` when not held.
+
+#### `POST /api/held/{id}/abort`
+
+Drops the client's connection without a response (as if the network failed)
+and records the exchange as finished with `error`
+(`"aborted at request breakpoint"` / `"aborted at response breakpoint"`). A
+request-phase abort never reaches upstream; a response-phase abort keeps the
+upstream `status` and `resp_headers` on the exchange (the client got none of
+it). Returns the same result object with `outcome: "aborted"`; `404` when not
+held.
+
+#### `POST /api/held/release`
+
+Releases several holds in an explicit order:
+
+```jsonc
+{ "order": [7, 3] }   // hold ids; 7 is handed on before 3 is released
+```
+
+- Every id must currently be held and appear once, or nothing is released:
+  `409 {"error": "...", "not_held": [ids]}` for ids that are not held, `400`
+  for an empty order or a duplicate.
+- All listed holds leave the queue at once (they can't time out while waiting
+  their turn), then are released one by one, each after the previous one was
+  handed on (or after 10 s without a handoff). Holds not listed stay held.
+- `200 {"released": [ /* result objects, in release order */ ]}`. The call
+  returns when the last one has been handed on.
+
 ### `GET /api/stream`
 
 Server-Sent Events stream of newly finalized exchanges.
@@ -298,14 +528,15 @@ is exactly as above (finished exchanges only).
 | Event | When | `data` |
 | --- | --- | --- |
 | `exchange_started` | the request was captured and forwarded (`state: "pending"`) | Exchange snapshot |
-| `exchange_updated` | response headers arrived (`state: "receiving"`), or more of the response body was captured | Exchange snapshot |
+| `exchange_updated` | response headers arrived (`state: "receiving"`), more of the response body was captured, or a breakpoint hold started (`state: "held"`) or ended | Exchange snapshot |
 | `exchange` | the exchange finished (`state: "done"`) — same frame as without `live=1` | final Exchange |
 
 - Every frame carries the full Exchange snapshot so far (not a delta); merge by `id`,
-  keeping whichever snapshot is further along (`pending` < `receiving` < `done`,
-  then the longer `resp_body`). A backfill from `/api/exchanges` can be older
-  than a frame that already arrived, and a non-`done` frame must never replace
-  a `done` one.
+  keeping the snapshot with the higher `rev`. (Servers before breakpoints have
+  no `rev`; there, keep whichever is further along: `pending` < `receiving` <
+  `done`, then the longer `resp_body`.) A backfill from `/api/exchanges` can be
+  older than a frame that already arrived, and a non-`done` frame must never
+  replace a `done` one.
 - Body updates are throttled per exchange to one every 250 ms, with a trailing
   update so the last bytes before a pause are delivered. The header update is
   sent immediately. Updates stop once the captured body reaches the body cap.
@@ -336,9 +567,8 @@ Liveness probe. Returns `200 OK` with body `ok`. No token required.
 
 These are planned in `docs/plan.md` and will be added here when they ship:
 
-- Breakpoints and a hold queue (A2), rewrite rules and throttling (A3).
+- Rewrite rules and throttling (A3).
 - Persistence past the in-memory ring buffer (A4, SQLite).
-- In-progress exchanges over SSE (B1).
 
 The API itself stays on SSE for server-to-client events; there is no
 WebSocket endpoint. (The proxy does tunnel WebSocket traffic it forwards;

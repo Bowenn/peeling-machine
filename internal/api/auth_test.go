@@ -175,29 +175,42 @@ func TestTokenRequiredOnAPI(t *testing.T) {
 	}
 }
 
-// TestGUICookieLoopback: loading the GUI from loopback sets the token cookie,
-// and the browser's later /api calls (including SSE) succeed with it alone.
+func sessionCookie(cookies []*http.Cookie) *http.Cookie {
+	for _, c := range cookies {
+		if strings.HasPrefix(c.Name, "pm_session_") {
+			return c
+		}
+	}
+	return nil
+}
+
+// TestGUICookieLoopback: loading the GUI from loopback sets the session
+// cookie, and the browser's later /api calls (including SSE) succeed with it
+// alone. The cookie is not the API token.
 func TestGUICookieLoopback(t *testing.T) {
 	_, ts := newTokenAPI(t)
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
 
 	req, _ := http.NewRequest("GET", ts.URL+"/", nil)
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	req.Header.Set("Sec-Fetch-Dest", "document")
+	req.Header.Set("Sec-Fetch-Site", "none")
 	resp := do(t, client, req)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GUI page: %d", resp.StatusCode)
 	}
-	var cookie *http.Cookie
-	for _, c := range resp.Cookies() {
-		if strings.HasPrefix(c.Name, "pm_token_") {
-			cookie = c
-		}
-	}
+	cookie := sessionCookie(resp.Cookies())
 	if cookie == nil {
-		t.Fatalf("no token cookie set; got %v", resp.Cookies())
+		t.Fatalf("no session cookie set; got %v", resp.Cookies())
 	}
-	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != "/" || cookie.Value != testToken {
+	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != "/" || len(cookie.Value) != 64 {
 		t.Fatalf("cookie attributes: %+v", cookie)
+	}
+	for _, h := range resp.Header.Values("Set-Cookie") {
+		if strings.Contains(h, testToken) {
+			t.Fatalf("Set-Cookie leaks the API token: %q", h)
+		}
 	}
 
 	for _, p := range []string{"/api/exchanges", "/api/stream"} {
@@ -208,8 +221,77 @@ func TestGUICookieLoopback(t *testing.T) {
 	}
 }
 
+// TestSessionCookieOnlyOnNavigation: a loopback page load that the browser
+// marks as something other than the user opening a document (a fetch, an
+// iframe, a script tag on some other page) is served but gets no cookie.
+// Clients that send no fetch metadata (curl, older browsers) still get it.
+func TestSessionCookieOnlyOnNavigation(t *testing.T) {
+	_, ts := newTokenAPI(t)
+	cases := []struct {
+		name       string
+		mode, dest string
+		want       bool
+	}{
+		{"navigation", "navigate", "document", true},
+		{"no fetch metadata", "", "", true},
+		{"fetch()", "cors", "empty", false},
+		{"no-cors fetch", "no-cors", "empty", false},
+		{"iframe", "navigate", "iframe", false},
+		{"script tag", "no-cors", "script", false},
+		{"mode only, not navigate", "same-origin", "", false},
+		{"dest only, not document", "", "image", false},
+	}
+	for _, c := range cases {
+		req, _ := http.NewRequest("GET", ts.URL+"/", nil)
+		if c.mode != "" {
+			req.Header.Set("Sec-Fetch-Mode", c.mode)
+		}
+		if c.dest != "" {
+			req.Header.Set("Sec-Fetch-Dest", c.dest)
+		}
+		resp := do(t, nil, req)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s: status %d", c.name, resp.StatusCode)
+		}
+		if got := sessionCookie(resp.Cookies()) != nil; got != c.want {
+			t.Errorf("%s: cookie set=%v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestSessionCookieIsNotToken: the token itself in the cookie slot is
+// refused, and a session from another process (a restart) is refused too.
+func TestSessionCookieIsNotToken(t *testing.T) {
+	s, ts := newTokenAPI(t)
+	_, port, _ := strings.Cut(strings.TrimPrefix(ts.URL, "http://"), ":")
+	other, _ := newTokenAPI(t)
+	if s.sessionSecret() == other.sessionSecret() {
+		t.Fatal("two servers share a session secret")
+	}
+	if s.sessionSecret() != s.sessionSecret() || s.sessionSecret() == testToken {
+		t.Fatal("session secret must be stable within a process and differ from the token")
+	}
+	for name, v := range map[string]string{
+		"api token":             testToken,
+		"other process session": other.sessionSecret(),
+		"empty":                 "",
+	} {
+		req, _ := http.NewRequest("GET", ts.URL+"/api/exchanges", nil)
+		req.AddCookie(&http.Cookie{Name: "pm_session_" + port, Value: v})
+		if got := do(t, nil, req).StatusCode; got != http.StatusUnauthorized {
+			t.Errorf("%s as cookie: %d, want 401", name, got)
+		}
+	}
+	// The old cookie name is not honoured either.
+	req, _ := http.NewRequest("GET", ts.URL+"/api/exchanges", nil)
+	req.AddCookie(&http.Cookie{Name: "pm_token_" + port, Value: testToken})
+	if got := do(t, nil, req).StatusCode; got != http.StatusUnauthorized {
+		t.Errorf("pm_token cookie: %d, want 401", got)
+	}
+}
+
 // TestGUINonLoopback covers a phone on the LAN: no cookie until it opens
-// /?token=…, which sets the cookie and redirects the token out of the URL.
+// /?token=…, which sets the session cookie and redirects the token out of the URL.
 func TestGUINonLoopback(t *testing.T) {
 	s, _ := newTokenAPI(t)
 	h := s.Handler()
@@ -242,7 +324,7 @@ func TestGUINonLoopback(t *testing.T) {
 		t.Fatalf("good token: %d Location=%q", rec.Code, rec.Header().Get("Location"))
 	}
 	cookies := rec.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != "pm_token_9090" {
+	if len(cookies) != 1 || cookies[0].Name != "pm_session_9090" || cookies[0].Value != s.sessionSecret() {
 		t.Fatalf("cookie after token link: %v", cookies)
 	}
 
@@ -313,10 +395,10 @@ func TestLoadOrCreateToken(t *testing.T) {
 // requests. The API must not accept the cookie unless the request is
 // same-origin; the bearer header still works from anywhere.
 func TestCookieRejectedCrossOrigin(t *testing.T) {
-	_, ts := newTokenAPI(t)
+	s, ts := newTokenAPI(t)
 	host := strings.TrimPrefix(ts.URL, "http://")
 	_, port, _ := strings.Cut(host, ":")
-	cookie := &http.Cookie{Name: "pm_token_" + port, Value: testToken}
+	cookie := &http.Cookie{Name: "pm_session_" + port, Value: s.sessionSecret()}
 
 	cases := []struct {
 		name    string

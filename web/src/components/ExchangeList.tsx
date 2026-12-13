@@ -31,13 +31,22 @@ export function ExchangeList({ exchanges, selectedId, onSelect }: Props) {
           return (
           <button
             key={ex.id}
-            className={`row ${selectedId === ex.id ? 'selected' : ''} ${ex.error ? 'errored' : ''} ${live ? 'live' : ''}`}
+            className={`row ${selectedId === ex.id ? 'selected' : ''} ${ex.error ? 'errored' : ''} ${live ? 'live' : ''} ${ex.state === 'held' ? 'held' : ''}`}
             onClick={() => onSelect(ex.id)}
           >
             <span className={`col-method method-${ex.method}`}>{ex.method}</span>
             <span className={`col-status ${live && !ex.status ? 'status-pending' : statusClass(ex.status)}`}>
               {ex.error ? 'ERR' : ex.status || (live ? '…' : '—')}
-              {live && <span className="live-dot" title={ex.state === 'pending' ? 'waiting for response' : 'streaming'} />}
+              {ex.state === 'held' ? (
+                <span
+                  className={`held-badge ${ex.hold?.phase ?? ''}`}
+                  title={`Held at a ${ex.hold?.phase ?? ''} breakpoint`}
+                >
+                  ⏸
+                </span>
+              ) : (
+                live && <span className="live-dot" title={ex.state === 'pending' ? 'waiting for response' : 'streaming'} />
+              )}
             </span>
             <span className="col-host" title={ex.host}>
               {ex.replay_of ? (
