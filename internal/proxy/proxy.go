@@ -22,12 +22,12 @@ import (
 )
 
 type Server struct {
-	Addr    string
-	CA      *ca.CA
-	Store   *capture.Store
+	Addr     string
+	CA       *ca.CA
+	Store    *capture.Store
 	Upstream transport.RoundTripper
-	BodyCap int64
-	Logger  *slog.Logger
+	BodyCap  int64
+	Logger   *slog.Logger
 
 	http *http.Server
 }
@@ -37,12 +37,12 @@ func New(addr string, c *ca.CA, store *capture.Store, up transport.RoundTripper,
 		log = slog.Default()
 	}
 	return &Server{
-		Addr:    addr,
-		CA:      c,
-		Store:   store,
+		Addr:     addr,
+		CA:       c,
+		Store:    store,
 		Upstream: up,
-		BodyCap: bodyCap,
-		Logger:  log,
+		BodyCap:  bodyCap,
+		Logger:   log,
 	}
 }
 
@@ -102,7 +102,7 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	copyHeader(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
 
-	cb := &capBuffer{limit: captureLimit(s.BodyCap)}
+	cb := s.liveCapture(ex, resp.StatusCode, captured)
 	rec := &errRecorder{r: io.TeeReader(resp.Body, cb)}
 	_, _ = io.Copy(flushWriter{w: w, rc: http.NewResponseController(w)}, rec)
 	s.finishCapture(ex, resp.StatusCode, captured, cb.buf, rec.err)
@@ -251,7 +251,7 @@ func (s *Server) writeStreamedResponse(conn net.Conn, req *http.Request, resp *h
 	captured := resp.Header.Clone()
 	stripHopByHop(resp.Header)
 
-	cb := &capBuffer{limit: captureLimit(s.BodyCap)}
+	cb := s.liveCapture(ex, resp.StatusCode, captured)
 	rec := &errRecorder{r: io.TeeReader(resp.Body, cb)}
 	out := &http.Response{
 		Status:        resp.Status,
@@ -281,6 +281,16 @@ func (s *Server) writeStreamedResponse(conn net.Conn, req *http.Request, resp *h
 	// On an upstream read error the response is incomplete (no final chunk /
 	// short Content-Length); closing the conn makes the client see a failure.
 	return werr == nil && rec.err == nil && !out.Close
+}
+
+// liveCapture publishes the response head and returns the capture buffer for
+// the body, which keeps the store's copy current while the body streams.
+func (s *Server) liveCapture(ex *capture.Exchange, status int, hdr http.Header) *capBuffer {
+	s.Store.SetResponseHead(ex, status, hdr)
+	return &capBuffer{
+		limit:  captureLimit(s.BodyCap),
+		onGrow: func(buf []byte) { s.Store.UpdateRespBody(ex, buf, s.BodyCap) },
+	}
 }
 
 // Replay sends req upstream with no client connection attached and records

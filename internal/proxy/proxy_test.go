@@ -56,10 +56,7 @@ func TestPlainHTTPProxy(t *testing.T) {
 	if resp.Header.Get("X-Origin") != "yes" {
 		t.Fatalf("header missing")
 	}
-	if len(store.List(0)) != 1 {
-		t.Fatalf("want 1 capture, got %d", len(store.List(0)))
-	}
-	ex := store.List(0)[0]
+	ex := waitForCapture(t, store, 1)[0]
 	if ex.Method != "GET" || ex.Status != 200 || !strings.HasSuffix(ex.Path, "/greet") {
 		t.Fatalf("bad exchange: %+v", ex)
 	}
@@ -109,7 +106,7 @@ func TestHTTPSConnectIntercept(t *testing.T) {
 	if string(body) != "secret" {
 		t.Fatalf("body: %q", body)
 	}
-	exs := store.List(0)
+	exs := waitForCapture(t, store, 1)
 	if len(exs) != 1 {
 		t.Fatalf("want 1 capture, got %d", len(exs))
 	}

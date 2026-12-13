@@ -11,11 +11,13 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Captures are exposed over a REST + Server-Sent Events API on a second port.
 - Root CA is auto-generated on first run; per-host leaf certs are signed on demand. CA download is gated behind a two-checkbox interstitial and the CLI `ca export` emits a `WARN:` banner on stderr.
 - A React + TypeScript GUI (in `web/`) is embedded into the Go binary via `//go:embed` and served from the API port — `go build` ships a single self-contained binary.
+- Exchanges show up in the GUI the moment they start and update while they stream — an open SSE stream or long download is visible (status, headers, body so far, elapsed time) before it ends.
+- Bodies open in a viewer picked from the content type, with a manual switch: a collapsible JSON tree with search and copy path / copy value; SSE and NDJSON as an event list with per-event arrival times; images, audio and video inline (with a notice when the capture was truncated); plain text and hex as fallbacks. `gzip`, `deflate`, `br` and `zstd` bodies are shown decoded, with a toggle back to the raw bytes.
 - The proxy can chain upstream via a single `--upstream-http` / `--upstream-socks5`, or via a JSON rules file (`--proxies-config`) that maps host globs to upstreams with hot reload.
 - Both ports listen on loopback only by default, and the API requires a token. The GUI on the same machine gets it automatically; see [API access](#api-access).
 - Any captured request can be replayed, unchanged or edited (method, URL, headers, body), from the GUI or the API. Replays go through the same upstream and capture path as live traffic and show up as new exchanges marked ↻ and linked to their original.
 
-Still planned, in three tracks: capture & network control (breakpoints with manual request ordering, rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (body viewers, filters, views, toolbox, phone pairing), and third-party use (MCP server for AI agents, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned, in three tracks: capture & network control (breakpoints with manual request ordering, rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (filters, views, toolbox, phone pairing), and third-party use (MCP server for AI agents, VS Code extension). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -215,11 +217,11 @@ The contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 | Method | Path | Token | Purpose |
 | --- | --- | --- | --- |
 | `GET` | `/api/exchanges?limit=100` | yes | newest-first list of captured exchanges |
-| `GET` | `/api/exchanges/{id}` | yes | full detail for one exchange |
+| `GET` | `/api/exchanges/{id}` | yes | full detail for one exchange; `?decode=1` adds bodies with `Content-Encoding` undone |
 | `DELETE` | `/api/exchanges` | yes | clear the in-memory buffer |
 | `POST` | `/api/exchanges/{id}/replay` | yes | re-send a captured request; returns the new exchange (`replay_of` set) |
 | `POST` | `/api/replay` | yes | send an ad-hoc / edited request (method, url, headers, base64 body) |
-| `GET` | `/api/stream` | yes | Server-Sent Events — one event per new exchange |
+| `GET` | `/api/stream` | yes | Server-Sent Events — one event per finished exchange; `?live=1` adds `exchange_started` / `exchange_updated` |
 | `GET` | `/api/ca` | no | download the root CA as PEM |
 | `GET` | `/api/health` | no | liveness probe |
 
@@ -227,6 +229,10 @@ The contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 # Follow new traffic live:
 curl -N -H "Authorization: Bearer $(go run ./cmd/peeling-machine api token)" \
      http://127.0.0.1:9090/api/stream
+
+# ...including exchanges still in flight:
+curl -N -H "Authorization: Bearer $(go run ./cmd/peeling-machine api token)" \
+     'http://127.0.0.1:9090/api/stream?live=1'
 ```
 
 ## Architecture at a glance
