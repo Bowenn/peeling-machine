@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 type recordRT struct{ calls int }
@@ -70,8 +72,50 @@ func TestGuardSelfWildcardBind(t *testing.T) {
 	}
 }
 
+// fakeDNS is a lookupFunc with a fixed table; unknown names are NXDOMAIN.
+type fakeDNS struct {
+	mu      sync.Mutex
+	table   map[string][]string
+	lookups []string
+}
+
+func (f *fakeDNS) lookup(_ context.Context, host string) ([]net.IPAddr, error) {
+	f.mu.Lock()
+	f.lookups = append(f.lookups, host)
+	f.mu.Unlock()
+	addrs, ok := f.table[host]
+	if !ok {
+		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+	}
+	var out []net.IPAddr
+	for _, a := range addrs {
+		out = append(out, net.IPAddr{IP: net.ParseIP(a)})
+	}
+	return out, nil
+}
+
+func (f *fakeDNS) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.lookups)
+}
+
+func newFakeDNS() *fakeDNS {
+	return &fakeDNS{table: map[string][]string{
+		"127.0.0.1.nip.io": {"127.0.0.1"},
+		"zero.test":        {"0.0.0.0"},
+		"v6loop.test":      {"::1"},
+		"mapped.test":      {"::ffff:127.0.0.1"},
+		"mixed.test":       {"192.0.2.10", "127.0.0.1"},
+		"public.test":      {"192.0.2.10", "2001:db8::10"},
+		"lan.test":         {"192.168.1.5"},
+	}}
+}
+
+const lanClient = "192.168.1.20:51000"
+
 func TestGuardSelfRemoteClientToLoopback(t *testing.T) {
-	g := GuardSelf(&recordRT{}, "127.0.0.1:9090")
+	g := guardSelf(&recordRT{}, newFakeDNS().lookup, "127.0.0.1:9090")
 	try := func(client, url string) error {
 		req, _ := http.NewRequest(http.MethodGet, url, nil)
 		if client != "" {
@@ -88,7 +132,7 @@ func TestGuardSelfRemoteClientToLoopback(t *testing.T) {
 		}
 	}
 	// The same client may still browse the internet and the LAN.
-	for _, u := range []string{"http://example.com/", "http://192.168.1.5:3000/"} {
+	for _, u := range []string{"http://public.test/", "http://192.168.1.5:3000/"} {
 		if err := try("192.168.1.20:51000", u); err != nil {
 			t.Errorf("remote client -> %s: %v", u, err)
 		}
@@ -102,6 +146,142 @@ func TestGuardSelfRemoteClientToLoopback(t *testing.T) {
 	}
 	if clientIsRemote(context.Background()) {
 		t.Error("no recorded client must count as local")
+	}
+}
+
+// TestGuardSelfResolvesNamesForRemote: a name that resolves to loopback or
+// unspecified is refused for a remote client, whatever its spelling, and
+// even if only one of its addresses is loopback.
+func TestGuardSelfResolvesNamesForRemote(t *testing.T) {
+	dns := newFakeDNS()
+	inner := &recordRT{}
+	g := guardSelf(inner, dns.lookup, "127.0.0.1:9090")
+	try := func(client, url string) error {
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		req = req.WithContext(WithClientAddr(req.Context(), client))
+		_, err := g.RoundTrip(req)
+		return err
+	}
+
+	for _, u := range []string{
+		"http://127.0.0.1.nip.io:5173/",
+		"https://127.0.0.1.nip.io/",
+		"http://127.0.0.1.NIP.io./",
+		"http://zero.test:3000/",
+		"http://v6loop.test/",
+		"http://mapped.test/",
+		"http://mixed.test/",
+		"ws://127.0.0.1.nip.io:9090/api/stream",
+	} {
+		if err := try(lanClient, u); !errors.Is(err, ErrLoopbackFromRemote) {
+			t.Errorf("remote client -> %s: err=%v, want ErrLoopbackFromRemote", u, err)
+		}
+	}
+	if inner.calls != 0 {
+		t.Fatalf("refused requests reached the upstream %d times", inner.calls)
+	}
+
+	// Public and LAN names pass; so does a name our resolver doesn't know,
+	// which the upstream may still resolve.
+	for _, u := range []string{"http://public.test/", "http://lan.test:3000/", "http://only-upstream-knows.corp/"} {
+		if err := try(lanClient, u); err != nil {
+			t.Errorf("remote client -> %s: %v", u, err)
+		}
+	}
+
+	// Local clients and IP literals skip the lookup.
+	before := dns.count()
+	if err := try("127.0.0.1:50000", "http://127.0.0.1.nip.io:5173/"); err != nil {
+		t.Errorf("local client -> loopback name: %v", err)
+	}
+	if err := try(lanClient, "http://192.0.2.10/"); err != nil {
+		t.Errorf("remote client -> public IP: %v", err)
+	}
+	if got := dns.count(); got != before {
+		t.Errorf("lookup ran %d times for local clients / IP literals", got-before)
+	}
+}
+
+// TestGuardSelfLookupFailureForRemote: a lookup that fails for any reason
+// other than "not found" refuses the request, and the lookup runs under the
+// request's context with a deadline no later than resolveTimeout.
+func TestGuardSelfLookupFailureForRemote(t *testing.T) {
+	var gotDeadline time.Duration
+	slow := func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		dl, ok := ctx.Deadline()
+		if !ok {
+			t.Error("lookup context has no deadline")
+		}
+		gotDeadline = time.Until(dl)
+		<-ctx.Done()
+		return nil, &net.DNSError{Err: "i/o timeout", Name: host, IsTimeout: true}
+	}
+	inner := &recordRT{}
+	g := guardSelf(inner, slow)
+
+	ctx, cancel := context.WithTimeout(WithClientAddr(context.Background(), lanClient), 50*time.Millisecond)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://slow.test/", nil)
+	start := time.Now()
+	_, err := g.RoundTrip(req)
+	if err == nil || inner.calls != 0 {
+		t.Fatalf("failed lookup: err=%v calls=%d, want an error and no upstream call", err, inner.calls)
+	}
+	if !strings.Contains(err.Error(), "slow.test") {
+		t.Errorf("error should name the host: %v", err)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("lookup ignored the request's context: took %v", took)
+	}
+	if gotDeadline > resolveTimeout {
+		t.Errorf("lookup deadline %v exceeds resolveTimeout %v", gotDeadline, resolveTimeout)
+	}
+}
+
+// TestGuardSelfChainedUpstream: with an HTTP upstream the name is resolved
+// on the upstream, so Direct's dial-time check never runs. A remote
+// client's request for a loopback-resolving name must stop at the guard,
+// before the upstream sees it; a public name still goes through the chain.
+func TestGuardSelfChainedUpstream(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.RequestURI)
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	chain, err := HTTP(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := guardSelf(chain, newFakeDNS().lookup, "127.0.0.1:9090")
+	send := func(client, url string) error {
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		req = req.WithContext(WithClientAddr(req.Context(), client))
+		resp, err := g.RoundTrip(req)
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return err
+	}
+
+	if err := send(lanClient, "http://127.0.0.1.nip.io:5173/secret"); !errors.Is(err, ErrLoopbackFromRemote) {
+		t.Fatalf("remote client via HTTP upstream to loopback name: err=%v", err)
+	}
+	if err := send(lanClient, "http://public.test/ok"); err != nil {
+		t.Fatalf("remote client via HTTP upstream to public name: %v", err)
+	}
+	if err := send("127.0.0.1:50000", "http://127.0.0.1.nip.io:5173/local"); err != nil {
+		t.Fatalf("local client via HTTP upstream: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"http://public.test/ok", "http://127.0.0.1.nip.io:5173/local"}
+	if strings.Join(seen, " ") != strings.Join(want, " ") {
+		t.Fatalf("upstream saw %v, want %v", seen, want)
 	}
 }
 

@@ -28,10 +28,11 @@ type RoundTripper interface {
 //
 // Requests forwarded for a client on another machine (see WithClientAddr)
 // use their own connection pool whose dialer refuses loopback addresses
-// after DNS resolution. GuardSelf already refuses loopback hosts by name;
-// this catches names that resolve to loopback (127.0.0.1.nip.io and the
-// like), and the separate pool means a connection opened for a local client
-// is never reused for a remote one.
+// after DNS resolution. GuardSelf already refuses loopback hosts by name and
+// by its own lookup; this re-checks the address actually dialled (so a name
+// that rebinds to loopback after GuardSelf's lookup is still caught), and
+// the separate pool means a connection opened for a local client is never
+// reused for a remote one.
 func Direct() RoundTripper {
 	remote := baseTransport()
 	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, ControlContext: refuseLoopbackDial}
