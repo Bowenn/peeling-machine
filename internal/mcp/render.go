@@ -21,7 +21,7 @@ type Summary struct {
 	Method        string    `json:"method"`
 	URL           string    `json:"url"`
 	Status        int       `json:"status" jsonschema:"response status; 0 when there is no response (yet, or because of an error)"`
-	State         string    `json:"state" jsonschema:"pending (no response yet), receiving (body still streaming) or done"`
+	State         string    `json:"state" jsonschema:"pending (no response yet), receiving (body still streaming), held (paused at a breakpoint) or done"`
 	DurationMS    int64     `json:"duration_ms"`
 	ContentType   string    `json:"content_type,omitempty" jsonschema:"response Content-Type"`
 	ReqBytes      int       `json:"req_bytes" jsonschema:"captured request body size"`
@@ -89,6 +89,10 @@ func renderDetail(d *Detail, o renderOptions) string {
 	}
 	if ex.Error != "" {
 		fmt.Fprintf(&b, "Error: %s\n", ex.Error)
+	}
+	if h := ex.Hold; h != nil {
+		fmt.Fprintf(&b, "Held at a %s breakpoint (rule %d, hold %d) since %s; auto-releases at %s\n",
+			h.Phase, h.RuleID, h.ID, h.HeldAt.UTC().Format(time.RFC3339), h.ExpiresAt.UTC().Format(time.RFC3339))
 	}
 
 	anyRedacted := false

@@ -500,3 +500,23 @@ func TestWaitForExchange(t *testing.T) {
 		t.Fatalf("timeout: %+v", w)
 	}
 }
+
+func TestHeldExchangeShownAndCounted(t *testing.T) {
+	a := newTestAPI(t)
+	r := httptest.NewRequest("POST", "https://h.test/pay", nil)
+	ex := a.store.Begin("https", r)
+	a.store.SetReqBody(ex, nil, 1<<20)
+	now := time.Now()
+	a.store.SetHeld(ex, capture.HoldInfo{ID: 3, Phase: "request", RuleID: 9, HeldAt: now, ExpiresAt: now.Add(time.Minute)}, nil)
+	a.add(exSpec{url: "https://h.test/ok", status: 200})
+
+	cs := session(t, a.ts.URL, testToken, nil)
+	st := structured[Stats](t, call(t, cs, "get_stats", map[string]any{}))
+	if st.Held != 1 || st.InFlight != 1 || st.Total != 2 {
+		t.Fatalf("stats = %+v", st)
+	}
+	out := text(call(t, cs, "get_exchange", map[string]any{"id": ex.ID}))
+	if !strings.Contains(out, "state: held") || !strings.Contains(out, "Held at a request breakpoint (rule 9, hold 3)") {
+		t.Fatalf("detail:\n%s", out)
+	}
+}

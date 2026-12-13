@@ -89,7 +89,7 @@ func NewServer(o Options) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "get_stats",
 		Annotations: readOnly("Traffic statistics"),
-		Description: `Summarize the captured exchanges currently in the buffer: totals, in-flight and errored counts, counts by status class (1xx–5xx, plus no_response) and by method, average and maximum duration of finished exchanges, the time span covered, and the busiest hosts with their error, 4xx and 5xx counts. Accepts the same optional filters as list_exchanges, to get stats for a subset (e.g. one host).`,
+		Description: `Summarize the captured exchanges currently in the buffer: totals, in-flight, held (paused at a breakpoint) and errored counts, counts by status class (1xx–5xx, plus no_response) and by method, average and maximum duration of finished exchanges, the time span covered, and the busiest hosts with their error, 4xx and 5xx counts. Accepts the same optional filters as list_exchanges, to get stats for a subset (e.g. one host).`,
 		InputSchema: mustSchema[StatsInput](func(s *jsonschema.Schema) {
 			limits(s, "top_hosts", 1, 200)
 		}),
@@ -231,7 +231,8 @@ type HostStats struct {
 
 type Stats struct {
 	Total         int            `json:"total" jsonschema:"exchanges counted (after filters)"`
-	InFlight      int            `json:"in_flight" jsonschema:"not finished yet (pending or receiving)"`
+	InFlight      int            `json:"in_flight" jsonschema:"not finished yet (pending, receiving or held)"`
+	Held          int            `json:"held" jsonschema:"paused at a breakpoint right now (also counted in in_flight)"`
 	Errors        int            `json:"errors" jsonschema:"upstream failures (non-empty error)"`
 	Replays       int            `json:"replays" jsonschema:"exchanges created by replay"`
 	ByStatusClass map[string]int `json:"by_status_class" jsonschema:"keys 1xx..5xx, and no_response for exchanges without a status"`
@@ -267,6 +268,9 @@ func computeStats(exs []Exchange, topHosts int) Stats {
 		st.Total++
 		if ex.State != capture.StateDone {
 			st.InFlight++
+			if ex.State == capture.StateHeld {
+				st.Held++
+			}
 		} else {
 			done++
 			durSum += ex.DurationMS

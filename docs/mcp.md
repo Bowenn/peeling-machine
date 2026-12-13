@@ -149,13 +149,13 @@ Newest-first summaries of matching exchanges.
 | `before_id` | | only ids below this; pass the smallest id of the last page to get the next one |
 
 Returns `total` (all matches), `returned`, and `exchanges`: `id`,
-`started_at`, `method`, `url`, `status`, `state` (`pending` / `receiving` /
+`started_at`, `method`, `url`, `status`, `state` (`pending` / `receiving` / `held` /
 `done`), `duration_ms`, `content_type`, `req_bytes` / `resp_bytes` (captured
 sizes), `req_truncated` / `resp_truncated`, `error`, `replay_of`.
 
 ### `get_exchange`
 
-One exchange as readable text: request line, status, timing, error, request
+One exchange as readable text: request line, status, timing, error, the current breakpoint hold (if any), request
 and response headers (sorted by name), and bodies.
 
 | Argument | Default | |
@@ -174,7 +174,7 @@ longer than what was stored), and when decoding failed or stopped early.
 ### `get_stats`
 
 A summary of the buffer, or of the exchanges matching the filters:
-`total`, `in_flight`, `errors`, `replays`, `by_status_class` (`1xx`–`5xx` and
+`total`, `in_flight`, `held` (paused at a breakpoint), `errors`, `replays`, `by_status_class` (`1xx`–`5xx` and
 `no_response`), `by_method`, `avg_duration_ms` / `max_duration_ms` /
 `slowest_id` over finished exchanges, `oldest` / `newest` start times, and
 `hosts` (busiest first, each with `count`, `errors`, `status_4xx`,
