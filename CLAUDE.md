@@ -101,4 +101,4 @@ Follow the existing history (`git log --oneline`):
 
 ## Out of scope (current phase)
 
-No persistence, no request replay / breakpoints / rewrite rules. These are tracked in the plan file, not implemented here. Phases 3a–3c are shipped: CA-download interstitial, single-upstream chaining (HTTP + SOCKS5), and JSON rule-based per-host dispatch with hot reload. Phase 4 (SQLite persistence) is the next P1 backbone item.
+No persistence, no request replay / breakpoints / rewrite rules. These are tracked in `docs/plan.md`, not implemented here. Phases 1–3c and the streaming fix are shipped. Future work is split into three tracks (A capture & network control, B UI/UX, C third-party use: MCP, VS Code) plus a Track 0 hardening item, run in the order of the plan's Sequence table. Next up: Track 0 (localhost-only defaults, CORS/Host checks, API token), then A1 (replay).

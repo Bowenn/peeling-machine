@@ -1,355 +1,376 @@
 # Peeling Machine — Build Plan
 
-> Living roadmap. Phase 1 (Go core + API) and Phase 2 (React GUI, embedded
-> via `//go:embed`) are shipped. Phases 3a – 8 below are the prioritized
-> future work. Keep `CLAUDE.md` as the source of truth for the shipped
-> architecture and `docs/api.md` as the GUI contract; this file tracks
-> intent and sequencing.
+> Living roadmap. Everything shipped so far is summarized under
+> [Shipped](#shipped); future work is split into three tracks and run in the
+> order of the [Sequence](#sequence) table. `CLAUDE.md` is the source of
+> truth for the shipped architecture and `docs/api.md` for the GUI/API
+> contract; this file tracks intent and sequencing.
 >
-> **Priority tiers**
->
-> | Tier | Meaning |
-> | --- | --- |
-> | **P0** | Ship next — small, high-value, unblocks trust in the tool |
-> | **P1** | Core backbone, in the chosen feature order |
-> | **P2** | Quality-of-life / power-user UI |
-> | **P3** | Larger side-quests, schedule after P1+P2 |
+> Restructured on 2026-12-12: the old Phases 4–8 now live inside the
+> tracks (old → new: 4 → A4, 5 → B2 + B3, 6 → A1 + A2, 7 → A3, 8 → B5).
 
 ## Context
 
-Peeling Machine is a Charles-like local HTTP/HTTPS debugging proxy. It runs as a MITM proxy with its own CA, intercepts `CONNECT` tunnels, decrypts TLS, logs traffic, and exposes it to a UI. The repo was empty at the start of planning (only `README.md`, `LICENSE`, `.gitignore` for Go).
+Peeling Machine is a Charles-like local HTTP/HTTPS debugging proxy. It runs
+as a MITM proxy with its own CA, intercepts `CONNECT` tunnels, decrypts TLS,
+records traffic, and exposes it to a UI.
 
-**Stack decisions (confirmed with user):**
-- Go backend (`net/http` + `crypto/tls`, no MITM library)
-- React SPA in the browser, talking to the Go server over REST + SSE on `localhost`
-- Future phases will support chaining to upstream proxies (incl. self-built), so the upstream transport must be a swappable interface from day one
+**Primary use (drives the ordering):** debugging apps you build yourself,
+by hand and through AI agents. Debugging features (replay, breakpoints,
+control over the order requests and responses go through) come before
+storage and polish.
 
-**Session strategy:** Split. This plan covers **Phase 1 (Go core + HTTP API)** in the current session. A separate session will build the React GUI against the stable API contract frozen at the end of this session. The UI is not implemented here — only its contract.
+**Stack decisions (confirmed with user, 2026-04-22):**
+- Go backend (`net/http` + `crypto/tls`, no MITM library).
+- React SPA in the browser, talking to the Go server over REST + SSE on `localhost`.
+- The upstream transport is a swappable interface (`transport.RoundTripper`).
+- A single self-contained binary: pure-Go dependencies only (no CGO). Anything
+  that needs CGO or root (e.g. packet capture) ships as a separate program.
 
-## Why split sessions
+**Session strategy:** one item per session where possible. When an item has
+both backend and GUI work, do the backend and the `docs/api.md` change first,
+then build the GUI against the updated contract (as Phases 1 and 2 did).
 
-- The proxy core (CA, CONNECT, TLS, capture) is complex and self-contained; context stays focused.
-- A fresh session for the GUI starts from a stable OpenAPI-style contract instead of shifting ground.
-- Backend can be driven by `curl` / `httpie` end-to-end before any UI exists, which catches contract bugs early.
+## Tracks
 
-## Phase 1 — Go Core (this session) — ✅ shipped
+| Track | Theme | Items |
+| --- | --- | --- |
+| **0** | Hardening, required by all three tracks | 0 |
+| **A** | Capture & network control | A1 Replay · A2 Breakpoints + hold queue · A3 Rewrite + throttling · A4 SQLite · A5 Inbound SOCKS5 + raw streams · A6 JSON protocol decoders · A7 Packet-level capture |
+| **B** | UI / UX | B1 Body viewers · B2 Filters + saved searches · B3 Alternate views · B4 Toolbox + shortcut buttons · B5 Phone pairing page |
+| **C** | Third-party use | C1 MCP (read-only) · C2 HAR / cURL + MCP actions · C3 Headless/CI mode + VS Code extension |
 
-### Proposed layout
+## Sequence
 
-```
-peeling-machine/
-├── cmd/peeling-machine/main.go     # CLI entrypoint: flags, wires everything
-├── internal/
-│   ├── ca/                         # root CA generation + on-demand leaf certs
-│   ├── proxy/                      # HTTP/HTTPS proxy, CONNECT handler
-│   ├── transport/                  # pluggable upstream transport (direct today, chained proxy later)
-│   ├── capture/                    # in-memory ring buffer of Exchange records
-│   ├── api/                        # REST + SSE HTTP server for the GUI
-│   └── config/                     # paths, ports, flags
-├── go.mod
-└── CLAUDE.md                       # already exists; update as architecture solidifies
-```
+Work top to bottom. The order is the priority.
 
-### Milestones (in build order)
+| # | Item | Why it sits here |
+| --- | --- | --- |
+| 1 | **0** Hardening | The API holds decrypted traffic; it must be locked down before anything except the GUI (MCP, VS Code) is given access |
+| 2 | **A1** Replay + edit & resend | Biggest debugging win; works on the in-memory history, no SQLite needed |
+| 3 | **C1** MCP server (read-only) | Thin layer over the existing API; agents become useful right away and gain tools as A ships |
+| 4 | **B1** Body viewers + live exchanges | Quick win that improves every capture |
+| 5 | **A2** Breakpoints + hold queue | The race-condition feature; A3 reuses its pause mechanism |
+| 6 | **A3** Rewrite rules + throttling | |
+| 7 | **B2** Richer filters + saved searches | |
+| 8 | **B3** Alternate views (designed in Claude Design first) | |
+| 9 | **A4** SQLite persistence | Pays off once there is a lot of history to search |
+| 10 | **C2** HAR import/export, copy as cURL, MCP actions | |
+| 11 | **B4** Toolbox + custom shortcut buttons | Needs the actions from A1–A3 to exist |
+| 12 | **A5** Inbound SOCKS5 + raw TCP/UDP streams | |
+| 13 | **A6** JSON-defined protocol decoders | Builds on A5's raw streams |
+| 14 | **C3** Headless/CI mode, then VS Code extension | The extension mostly wraps the GUI and MCP, so it comes late |
+| 15 | **B5** Phone pairing page | Needs the LAN opt-in from item 0 |
+| — | **A7** Packet-level capture | Separate program; unscheduled |
 
-**M1 — Root CA + leaf cert factory** (`internal/ca`)
-- `LoadOrCreate(dir string) (*CA, error)` — reads `~/.peeling-machine/ca.{crt,key}`; generates a new 10-year RSA-2048 CA if missing.
-- `LeafFor(host string) (*tls.Certificate, error)` — signs a short-lived leaf with SAN for `host`; memoize in an LRU to avoid re-signing each connection.
-- CLI subcommand: `peeling-machine ca export` prints the CA cert path so the user can install it into OS / browser trust stores.
+---
 
-**M2 — HTTP(S) proxy server** (`internal/proxy`)
-- One `http.Server` listening on `:8080` (configurable).
-- `ServeHTTP`: if method is `CONNECT`, hijack the connection, send `200 OK`, then perform a TLS handshake as server using `ca.LeafFor(host)` with a `GetCertificate` callback so SNI drives cert selection.
-- Wrap the now-decrypted `net.Conn` in a new `http.Server` (or manual `http.ReadRequest` loop) to parse the inner plaintext requests.
-- For plain HTTP (no CONNECT) serve directly.
-- Forward via `transport.RoundTripper`; capture request + response via `capture.Store` before returning.
+## Track 0 — Hardening
 
-**M3 — Pluggable upstream transport** (`internal/transport`)
-- Interface `RoundTripper` (matches `http.RoundTripper` signature) — today backed by `&http.Transport{}` going direct to origin.
-- Future chained-proxy support slots in by swapping the implementation; nothing else changes.
-
-**M4 — Capture store** (`internal/capture`)
-- `Exchange` struct: id, started_at, duration, scheme, method, host, path, req headers, req body (byte cap), resp status, resp headers, resp body (byte cap), error.
-- `Store`: ring buffer of N (default 1000) exchanges + `Subscribe() <-chan Exchange` for live streaming. In-memory only in Phase 1; persistence is Phase 3.
-- Bodies captured up to a size cap (e.g. 1 MiB) with a `truncated` flag — matches what the UI will need.
-
-**M5 — HTTP API for the GUI** (`internal/api`)
-- Served on a separate port (`:9090`) so the proxy port only speaks proxy protocol.
-- `GET /api/exchanges` — list recent (paged).
-- `GET /api/exchanges/{id}` — full detail incl. bodies.
-- `GET /api/stream` — Server-Sent Events: one event per new `Exchange`.
-- `DELETE /api/exchanges` — clear buffer.
-- `GET /api/ca` — download root CA cert (convenience for the Trust step).
-- CORS: allow `http://localhost:*` so the React dev server works.
-- Freeze this shape in a short `docs/api.md` — the GUI session will read it.
-
-**M6 — CLI wrapper** (`cmd/peeling-machine/main.go`)
-- Flags: `--proxy-addr`, `--api-addr`, `--ca-dir`, `--buffer-size`.
-- Subcommands: `run` (default), `ca export`.
-- Graceful shutdown on `SIGINT`.
-
-### Dependencies to add
-
-- Standard library covers everything listed above.
-- `github.com/hashicorp/golang-lru/v2` for the leaf cert cache (optional — a simple `sync.Map` is fine for v1).
-- `github.com/stretchr/testify` only if we need richer assertions; otherwise stdlib `testing` suffices.
-
-### Verification (end of Phase 1)
-
-1. `go build ./...` and `go test ./...` green.
-2. `peeling-machine ca export` prints the CA path; import it into Keychain (macOS) and trust for SSL.
-3. Run `peeling-machine run`, then:
-   - `curl -x http://localhost:8080 http://example.com` — plain HTTP flows through and appears in capture.
-   - `curl -x http://localhost:8080 https://example.com` — HTTPS MITM succeeds after CA trust.
-4. `curl http://localhost:9090/api/exchanges` returns both captures above.
-5. `curl -N http://localhost:9090/api/stream` streams new events as more traffic flows.
-6. Unit tests: CA round-trip (generate → load → sign leaf → verify chain), CONNECT handler using two in-process `httptest` servers, capture-store ring-buffer wrap and subscribe delivery.
-
-### Explicit non-goals for Phase 1
-
-- No React code, no Wails, no desktop packaging.
-- No persistence (SQLite/BoltDB) — in-memory only.
-- No upstream proxy chaining (interface is there; only direct impl).
-- No request editor, breakpoints, or replay.
-- No WebSocket — SSE is enough for a one-way event stream.
-
-## Phase 2 — React GUI — ✅ shipped
-
-Built in a second session against the frozen `docs/api.md` contract:
-
-- Live request list (SSE-driven) with host / method / status filtering.
-- Detail pane with Request/Response tabs, headers table, and a body viewer
-  that pretty-prints JSON and hex-dumps binary payloads.
-- "Download CA" button hitting `/api/ca`, "Clear" hitting `DELETE /api/exchanges`.
-- Dev: Vite + React + TS, pnpm, Vite dev server on `:5173` proxies `/api`
-  to `:9090`.
-- Prod: `web/embed.go` uses `//go:embed all:dist`; `internal/api` serves
-  the SPA at non-`/api/*` paths with `index.html` fallback and strict
-  404s on `/assets/*`. `go build` produces a single self-contained binary.
-
-## Phase 3a — CA-download safety interstitial — ✅ shipped
-
-The MITM CA is an attack primitive — installing it grants this process the
-ability to decrypt TLS from anything that trusts it. The GUI currently ships
-a plain `<a download>` link; that's too low-friction for the consequences.
+The API and proxy ports currently listen on every network interface, and the
+API has no authentication. Fix that before the tracks add more consumers.
 
 **Scope**
 
-- React modal on the `Download CA` button. Two required checkboxes before
-  the real download fires:
-  1. "I understand installing this CA lets Peeling Machine decrypt all
-     TLS traffic from this machine."
-  2. "I will NOT install this CA on devices I do not own, and will
-     uninstall it when finished."
-- Link to OS-specific uninstall steps (Keychain / Certificate Manager /
-  Android user-trust store).
-- New `## Security` section in `README.md` with the same warnings.
-- CLI `peeling-machine ca export` prints a one-line `WARN:` banner to
-  stderr before printing the cert path.
-- `/api/ca` itself stays a raw PEM — no token — so scripted flows like
-  `curl --cacert $(peeling-machine ca export) ...` keep working.
+- Default `--proxy-addr` / `--api-addr` to `127.0.0.1:8080` / `127.0.0.1:9090`.
+  Binding a non-loopback address is an explicit opt-in that logs a `WARN:`.
+- CORS: replace the prefix check in `isLocalOrigin` with an exact host match
+  (`localhost`, `127.0.0.1`, `[::1]`, any port). Today `http://localhost.evil.com` passes.
+- `Host` header allowlist on the API port to block DNS rebinding.
+- API token: generated on first run under `~/.peeling-machine/`, required on
+  `/api/*`. The embedded GUI must keep working with no manual pasting.
+  `/api/ca` stays tokenless so `curl --cacert` flows keep working. The exact
+  mechanism (cookie set when the GUI is served, or a bearer header) is decided
+  in that session; document it in `docs/api.md`.
+- Fix the data race in `TestWatchedRulesPoll` (`go test -race ./...` must pass)
+  and add `-race` to the testing conventions in `CLAUDE.md`.
+- Fix the doc drift listed in `docs/walkthrough/07-infra-decisions.md`
+  ("过期或冲突的条目"), in particular: header ordering in `docs/api.md`, the
+  `web/dist` stub, the Go version in README, `.pem` vs `.crt` CA filename,
+  and the stale "Out of scope" list in `docs/api.md`.
 
-**Files**
+**Files:** `cmd/peeling-machine/main.go`, `internal/config/config.go`,
+`internal/api/server.go` (+ tests), `internal/transport/rules_test.go`,
+`web/src/api.ts`, `docs/api.md`, `README.md`, `CLAUDE.md`.
 
-- `web/src/components/Toolbar.tsx` — swap anchor for a button that opens a modal.
-- `web/src/components/CaDownloadModal.tsx` *(new)* — the two-checkbox gate.
-- `README.md` — new `## Security` section.
-- `cmd/peeling-machine/main.go` — stderr banner in `runCA.export`.
+---
 
-## Phase 3b — Upstream proxy chaining — ✅ shipped
+## Track A — Capture & network control
 
-The `transport.RoundTripper` seam was built for this since Phase 1.
-`internal/transport/transport.go` only exposes `Direct()`; this phase adds
-`HTTP` and `SOCKS5` implementations, plus CLI flags to pick one.
-
-**Scope**
-
-- `transport.HTTP(upstreamURL string) RoundTripper` — `http.Transport`
-  with `Proxy: http.ProxyURL(u)`. Supports `http://` and `https://` upstream
-  proxies, including basic auth in the URL.
-- `transport.SOCKS5(addr string, auth *proxy.Auth) RoundTripper` — uses
-  `golang.org/x/net/proxy` to build the dialer, wired into
-  `http.Transport.DialContext`.
-- CLI flags: `--upstream-http=http://user:pass@host:port` and
-  `--upstream-socks5=host:port`. Mutually exclusive; `--upstream-http`
-  wins with a warning if both are set.
-- `internal/proxy` is untouched — it already holds only a `RoundTripper`.
-- Tests: two `httptest` servers (origin + HTTP upstream); assert the
-  request arrives at the upstream with the full target URL.
-
-**Files**
-
-- `internal/transport/transport.go` — add `HTTP()`, `SOCKS5()`.
-- `internal/transport/transport_test.go` *(new)*.
-- `cmd/peeling-machine/main.go`, `internal/config/config.go` — new flags.
-- `go.mod` — adds `golang.org/x/net/proxy`.
-
-## Phase 3c — Custom proxy rules via JSON config — ✅ shipped
-
-Lets users define upstream chains per-host without recompiling. Plugin
-binaries are explicitly deferred — Go plugins are platform-fragile and
-JSON rules cover ~90% of the use case.
-
-**Scope**
-
-- `--proxies-config=<path>` loading a JSON file of the form:
-  ```json
-  {
-    "rules": [
-      { "match": { "host": "*.corp.internal" }, "via": "http://corp-proxy:8080" },
-      { "match": { "host": "*" }, "via": "socks5://127.0.0.1:1080" }
-    ]
-  }
-  ```
-- `transport.Rules(ruleset)` — a `RoundTripper` that dispatches per request
-  based on host glob. Falls through to direct on no match.
-- File watcher (poll-based is fine for v1; `fsnotify` optional) so edits
-  take effect without restart.
-- Plugin (Go `.so`) support is deferred as a future item.
-
-**Files**
-
-- `internal/transport/rules.go` *(new)* + tests.
-- `cmd/peeling-machine/main.go`, `internal/config/config.go` — `--proxies-config` flag.
-- `docs/proxies.md` *(new)* — config schema.
-
-## Phase 4 — Persistent capture store — [P1, 2 sessions]
-
-Moves captures from the in-memory ring to SQLite using `modernc.org/sqlite`
-(no CGO — keeps the "single binary" invariant). Required foundation for
-Phase 6 replay, which needs history that survives restarts.
-
-**Scope**
-
-- Extract a `Store` interface in `internal/capture`. Keep the current
-  in-memory impl as `RingStore`; add `SQLiteStore`.
-- `--store={ring|sqlite}` flag (default `ring` — Phase 1/2 tests untouched).
-- `--store-path ~/.peeling-machine/captures.db` when `--store=sqlite`.
-- Schema:
-  `exchanges(id, started_at, duration_ms, scheme, method, host, path, status, error, req_headers_json, resp_headers_json, req_body, resp_body, req_truncated, resp_truncated)`.
-- API: `docs/api.md` stays stable. `GET /api/exchanges` gains an optional
-  `before_id=N` cursor for scrolling large histories — additive, no break.
-- No migration between ring and SQLite (ring is ephemeral by definition).
-
-**Files**
-
-- `internal/capture/store.go` — extract interface.
-- `internal/capture/sqlite.go` *(new)* + tests.
-- `internal/api/server.go` — accept `before_id` param.
-- `go.mod` — adds `modernc.org/sqlite`.
-- `docs/api.md` — document the cursor param.
-
-## Phase 5 — Advanced filters + alternate views — [P2, 1–2 sessions]
-
-Pure GUI work. Phases 4's persistent history makes richer exploration
-worth building.
-
-**Scope**
-
-- Richer filter bar: method, status-range chips (2xx/3xx/4xx/5xx plus
-  exact), host glob, path contains, time window, "has body", "errored
-  only". State URL-synced so a filter is a shareable link.
-- View switcher in the toolbar:
-  - **List** — the current view.
-  - **Timeline / waterfall** — horizontal lanes per host (or method), bars
-    scaled by `duration_ms`, aligned on `started_at`.
-  - **Domain-grouped** — collapsible tree `host → path → exchanges`, with
-    count and error-badge rollups per group.
-- All views share one filtered dataset via a single hook; switching views
-  is instant.
-
-**Files**
-
-- `web/src/views/` *(new)* — `ListView.tsx`, `TimelineView.tsx`, `DomainGroupedView.tsx`.
-- `web/src/useFilteredExchanges.ts` *(new)* — pulls filter + view logic out of `App.tsx`.
-- `web/src/components/FilterBar.tsx` *(new)* — replaces inline filter inputs in `Toolbar.tsx`.
-
-## Phase 6 — Replay / Editor / Breakpoints — [P1, 2–3 sessions]
-
-The marquee debugging feature. Split backend + GUI like Phases 1 and 2.
-Benefits from Phase 3a (safety), Phase 4 (persistence), and Phase 5 (views).
+### A1 — Replay + edit & resend
 
 **Scope — backend**
-
-- `POST /api/exchanges/{id}/replay` — re-issue the captured request through
-  the current upstream transport; record a new `Exchange` linked via
-  `replay_of uint64`.
-- `POST /api/replay` — ad-hoc request synthesis with a full body
-  (method, url, headers, body).
-- Breakpoint API: `GET/POST /api/breakpoints` with match rules
-  (host/path/method). On match, proxy pauses the request and fans out a
-  `breakpoint` SSE event; GUI releases via
-  `POST /api/breakpoints/{pause_id}/release`.
-- `capture.Exchange` gains `replay_of uint64` and `paused bool`.
+- `POST /api/exchanges/{id}/replay` re-issues the captured request through the
+  current upstream transport and records a new `Exchange` linked via `replay_of`.
+- `POST /api/replay` sends an ad-hoc request (method, url, headers, body).
+- Refuse (or require an explicit override) when `req_truncated` is set, since
+  the stored body is incomplete.
+- Body-less replays forward `http.NoBody` (see `CLAUDE.md` invariants).
+- `capture.Exchange` gains `replay_of uint64`.
 
 **Scope — GUI**
+- "Replay" button in the detail pane; "Edit & Replay" modal (method, URL,
+  headers table, body editor). Replays are marked in the list.
 
-- Detail-pane "Replay" button (re-issue as-is).
-- "Edit & Replay" modal: method, URL, headers table, body editor.
-- Breakpoints panel with match rules; paused-request badge in the list.
+**Files:** `internal/api/replay.go` *(new)* + tests, `internal/capture/store.go`,
+`web/src/components/ReplayModal.tsx` *(new)*, `docs/api.md`.
 
-**Files**
+### A2 — Breakpoints + hold queue
 
-- `internal/proxy` — per-request pause/resume channel plumbing.
-- `internal/api/replay.go`, `breakpoints.go` *(new)* + tests.
-- `web/src/components/ReplayModal.tsx`, `BreakpointsPanel.tsx` *(new)*.
-- `docs/api.md` — new endpoints + SSE event types.
+Pause traffic that matches a rule, inspect or edit it, and release it, including
+releasing several held items **in an order you choose** to reproduce race
+conditions.
 
-## Phase 7 — Rewrite rules + throttling — [P1, 1–2 sessions]
+**Scope — backend**
+- Breakpoint rules (`GET/POST/DELETE /api/breakpoints`): match on host / path /
+  method, and on phase: `request` (before forwarding) or `response` (before
+  returning to the client).
+- A matched exchange is held on a per-exchange channel inside `internal/proxy`
+  and announced with a `paused` SSE event.
+- Hold queue: `GET /api/held` lists held items; each can be released as-is,
+  released with edits, or aborted. A batch release takes an explicit order
+  (`POST /api/held/release {"order": [ids…]}`).
+- Every hold has a timeout (default and per-rule) that auto-releases, so a
+  forgotten breakpoint can't hang a client forever.
+- `capture.Exchange` gains `paused bool` / held state.
+- Constraint: HTTP/1.1 is serial on one connection, so reordering works across
+  connections, not between two requests on the same keep-alive connection.
+  Document this in the GUI.
 
-A middleware layer inside `internal/proxy` that runs before forwarding.
+**Scope — GUI**
+- Breakpoints panel (rules), a held-items queue with drag-to-reorder and a
+  "release in this order" action, paused badge in the list.
+
+**Files:** `internal/proxy` (pause/resume plumbing), `internal/api/breakpoints.go`
+*(new)* + tests, `web/src/components/BreakpointsPanel.tsx`, `HoldQueue.tsx`
+*(new)*, `docs/api.md`.
+
+### A3 — Rewrite rules + throttling
+
+A middleware layer in `internal/proxy` that runs before forwarding and while
+streaming.
 
 **Scope**
-
-- `--rewrites=<path>` flag pointing at a rules file; each entry is
-  `(match, actions)`.
+- `--rewrites=<path>` rules file; each entry is `(match, actions)`.
   - Match: method / host / path / header.
   - Actions: `set-header`, `remove-header`, `rewrite-url`, `delay=200ms`,
-    `return-status=503`, `mock-body=…`.
-- Hot-reload via the same watcher approach as Phase 3c.
-- `GET/PUT /api/rewrites` for live editing from the GUI.
-- GUI "Rules" tab with a table editor.
+    `bandwidth=64kbps`, `return-status=503`, `mock-body=…`.
+- Throttling lives in the streaming path (`internal/proxy/body.go`) so it
+  shapes real transfer speed without breaking the streaming invariants.
+- Hot reload: generalize the poll watcher from `internal/transport/rules.go`
+  so both rule files share it.
+- `GET/PUT /api/rewrites` for live editing; GUI "Rules" tab with a table editor
+  and quick on/off toggles for throttle profiles.
 
-## Phase 8 — Mobile pairing web page — [P3, 1 session]
+**Files:** `internal/rewrite/` *(new)*, `internal/proxy`, `internal/api`,
+`web/src/components/RulesPanel.tsx` *(new)*, `docs/rewrites.md` *(new)*.
 
-Scoped to a web page only (no companion native app) per decision on
-2026-04-23.
+### A4 — Persistent capture store (SQLite)
+
+Moves captures from the in-memory ring to SQLite using `modernc.org/sqlite`
+(pure Go, keeps the single-binary rule).
 
 **Scope**
+- Extract a `Store` interface in `internal/capture`; keep the current
+  implementation as `RingStore`, add `SQLiteStore`. Subscription fan-out stays
+  non-blocking (see invariants), whichever side of the interface it lands on.
+- `--store={ring|sqlite}` (default `ring`), `--store-path ~/.peeling-machine/captures.db`.
+- Retention limit (max rows and/or max age).
+- API: `GET /api/exchanges` gains a `before_id` cursor and server-side search
+  (`q=`) that B2's filters can use. Additive only.
+- No migration from ring to SQLite.
 
+**Files:** `internal/capture/store.go`, `internal/capture/sqlite.go` *(new)* +
+tests, `internal/api/server.go`, `go.mod`, `docs/api.md`.
+
+### A5 — Inbound SOCKS5 + raw TCP/UDP streams
+
+Today SOCKS5 is upstream-only (3b). This lets apps connect **to** Peeling
+Machine as a SOCKS5 proxy, which also carries traffic that isn't HTTP.
+
+**Scope**
+- SOCKS5 listener: a separate `--socks-addr`, or sniffing the first byte
+  (`0x05`) on the existing proxy port. Decide in the session.
+- On `CONNECT`, peek at the first bytes: a TLS ClientHello is MITM'd as today,
+  plain HTTP goes through the HTTP path, anything else is recorded as a raw
+  **stream**.
+- `UDP ASSOCIATE`: record datagrams.
+- New capture kind: `Exchange` gains `kind` (`http`, `ws`, `tcp`, `udp`) and
+  a capped list of chunks/messages (direction, timestamp, bytes).
+- The same message model records **WebSocket frames** (today only the
+  handshake is captured).
+- **TLS passthrough list:** hosts that are tunneled without decryption, for
+  apps that pin certificates.
+
+**Files:** `internal/proxy/socks5.go` *(new)*, `internal/capture`, `internal/api`,
+GUI stream view, `docs/api.md`.
+
+### A6 — JSON-defined protocol decoders
+
+A JSON file describes how to split a raw TCP stream (from A5) into messages
+and fields, so custom binary protocols show up as readable messages.
+
+**Scope**
+- `--protocols=<path>`, hot-reloaded. Each entry matches on host:port and
+  describes:
+  - framing: fixed length, length-prefixed (offset, size, endianness,
+    includes-header?), or delimiter;
+  - fields: name, type (`uint8/16/32/64`, `bytes`, `string`, `json`), offset/size.
+- Decoding is read-only and runs on the captured copy, never on the forwarded
+  bytes. A frame that fails to decode is shown raw with the error.
+- Later (unscheduled): edit and resend decoded messages.
+
+**Files:** `internal/decode/` *(new)*, `docs/protocols.md` *(new)*, GUI message
+view.
+
+### A7 — Packet-level capture (unscheduled)
+
+Inspecting individual TCP segments, UDP datagrams and IP fragments needs
+packet capture (libpcap / BPF), which needs CGO and admin rights. That breaks
+the single-binary rule, so if it is built it ships as a **separate program**
+(e.g. `cmd/peeling-sniffer`) that can feed the same API. Revisit only once
+A5–A6 show that stream-level capture is not enough.
+
+---
+
+## Track B — UI / UX
+
+**Design workflow:** new screens (B3 views, B4 toolbox, the hold queue in A2,
+the stream view in A5) are mocked up in **Claude Design** first, using the
+current GUI (screenshots or `web/`) as the visual baseline, then handed back
+for implementation. Small components go straight to code.
+
+### B1 — Body viewers + live exchanges
+
+**Scope**
+- Viewer picked by content type, with a manual override:
+  - JSON: collapsible tree, search, copy path/value.
+  - Streams: SSE and NDJSON shown as an event list with timestamps.
+  - Media: images inline; audio/video via `<audio>`/`<video>` from the
+    captured bytes (shows a notice when the body is truncated by `BodyCap`).
+  - Fallbacks: text, hex (as today).
+- Decompression of `gzip` / `deflate` / `br` / `zstd` bodies for display.
+  Recommended in the backend (stdlib + pure-Go brotli/zstd), exposed as an
+  extra decoded field or query flag; decide in the session.
+- **Live exchanges:** an exchange appears when it starts and updates as it
+  streams, instead of only after it finishes (today a long SSE stream shows up
+  only when it closes). Additive SSE event types in `docs/api.md`.
+
+**Files:** `web/src/components/viewers/` *(new)*, `web/src/body.ts`,
+`web/src/useLiveExchanges.ts`, `internal/capture`, `internal/api`, `docs/api.md`.
+
+### B2 — Richer filters + saved searches
+
+**Scope**
+- Filter bar: method, status-range chips (2xx/3xx/4xx/5xx and exact), host
+  glob, path contains, time window, "has body", "errored only".
+- A typed query syntax as an alternative (e.g. `host:*.api.dev status:5xx method:POST`).
+- Filter state synced to the URL so a filter is a shareable link.
+- History of recent searches and named saved filters (localStorage first;
+  server-side once settings are shared with C3's VS Code extension).
+- Uses A4's server-side search when SQLite is on.
+
+**Files:** `web/src/components/FilterBar.tsx` *(new)*,
+`web/src/useFilteredExchanges.ts` *(new)*.
+
+### B3 — Alternate views
+
+**Scope**
+- View switcher: **List** (current), **Timeline / waterfall** (lanes per host,
+  bars scaled by `duration_ms`, aligned on `started_at`), **Domain-grouped**
+  (collapsible `host → path → exchanges` with counts and error badges).
+- All views share one filtered dataset from B2's hook.
+- Designed in Claude Design before implementation.
+
+**Files:** `web/src/views/` *(new)*: `ListView.tsx`, `TimelineView.tsx`,
+`DomainGroupedView.tsx`.
+
+### B4 — Toolbox + custom shortcut buttons
+
+**Scope**
+- Toolbox panel: base64 / URL / hex encode-decode, JWT decode, timestamp
+  convert, diff two exchanges.
+- Custom shortcut buttons in the toolbar: the user binds a button (and
+  optionally a keyboard shortcut) to an action such as replay selected, apply
+  a saved filter, toggle a throttle profile, toggle a breakpoint, clear.
+- Shortcut config persisted (localStorage first, server-side later as in B2).
+
+**Files:** `web/src/components/Toolbox.tsx`, `ShortcutBar.tsx` *(new)*.
+
+### B5 — Phone pairing page
+
+Scoped to a web page only (no companion native app), per decision on 2026-04-23.
+
+**Scope**
 - `GET /pair` (served by `internal/api`) renders a page with:
-  - A QR encoding `{proxy: "<lan-ip>:8080", ca_sha256: "…", ca_url: "http://<lan-ip>:9090/api/ca"}`.
-  - The host's detected LAN IP, with a picker if multi-homed.
-  - Per-platform install instructions (iOS Settings flow, Android
-    user-trust flow, etc.) rendered from a lookup table.
-- QR generated server-side via `github.com/skip2/go-qrcode` (zero-dep).
-- Server-rendered Go template is preferred over a client-side route to
-  keep the pairing page reachable even when the SPA bundle is broken.
+  - a QR encoding `{proxy: "<lan-ip>:8080", ca_sha256: "…", ca_url: "http://<lan-ip>:9090/api/ca"}`;
+  - the host's LAN IP, with a picker if multi-homed;
+  - per-platform install instructions (iOS, Android user-trust store, …).
+- Requires the LAN opt-in from Track 0; the page explains how to turn it on.
+- QR generated server-side via `github.com/skip2/go-qrcode`; server-rendered Go
+  template so the page works even if the SPA bundle is broken.
 
-**Files**
+**Files:** `internal/api/pair.go` *(new)*.
 
-- `internal/api/pair.go` *(new)*.
-- Optional: `web/src/pages/Pair.tsx` if a client-side version is later preferred.
+---
 
-A native companion mobile app that consumes the QR and automates proxy +
-CA install is **considered but deferred** — it's a full second product
-and can be revisited once the server-side pairing experience is proven.
+## Track C — Third-party use
 
-## Files created in Phase 1 (historical)
+### C1 — MCP server (read-only)
 
-- `go.mod`, `cmd/peeling-machine/main.go`
-- `internal/ca/{ca.go,ca_test.go}`
-- `internal/proxy/{proxy.go,connect.go,proxy_test.go}`
-- `internal/transport/transport.go`
-- `internal/capture/{store.go,store_test.go}`
-- `internal/api/{server.go,stream.go,server_test.go}`
-- `internal/config/config.go`
-- `docs/api.md` — the contract Phase 2 built against.
-- Updated `CLAUDE.md` architecture section.
+**Scope**
+- `peeling-machine mcp` subcommand speaking MCP over stdio, talking to the
+  running instance over the API with the Track 0 token. Built with the
+  official Go MCP SDK.
+- Tools: list/search exchanges (filters), get exchange (headers + decoded body,
+  capped), get stats. Read-only in this step.
+- Sensitive headers (`Authorization`, `Cookie`, `Set-Cookie`, …) are
+  redacted by default, with an opt-out flag.
+- `docs/mcp.md` *(new)*: setup for Claude Code and other MCP clients.
 
-## Files created in Phase 2 (historical)
+### C2 — HAR / cURL + MCP actions
 
-- `web/` — Vite + React + TS app (pnpm), components under `web/src/components`.
-- `web/embed.go` — `//go:embed all:dist`, exposes `DistFS()`.
-- `internal/api/server.go` — added SPA handler with index fallback.
-- Updated `CLAUDE.md` and `README.md` to document the GUI workflow.
+**Scope**
+- HAR export (`GET /api/export.har`, honoring filters) and import.
+- "Copy as cURL" in the detail pane.
+- MCP gains action tools as A ships: replay, edit & resend, manage breakpoints
+  and the hold queue, manage rewrite rules. Behind `--mcp-allow-write`.
+
+### C3 — Headless/CI mode, then VS Code extension
+
+**Scope — headless/CI**
+- A mode for automated tests: record to a HAR (or SQLite) file on exit, plus
+  a container image.
+
+**Scope — VS Code extension**
+- Start/stop the proxy, show the GUI in a webview, commands for replay and
+  filters.
+- Route VS Code debug sessions through the proxy automatically by setting
+  `HTTP(S)_PROXY` and CA trust variables (`NODE_EXTRA_CA_CERTS`,
+  `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, …) in the launch environment.
+- Lives in its own directory (e.g. `vscode/`), not inside `web/`.
+
+---
+
+## Parked ideas (unscheduled)
+
+- User scripts that inspect or modify traffic as it passes (mitmproxy-addon
+  style), probably via an embedded JS or Wasm runtime.
+- Native mobile companion app for pairing (deferred 2026-04-23).
+- Go `.so` plugins for upstream transports (deferred in 3c; platform-fragile).
+- HTTP/2 between client and proxy (today the decrypted client side speaks HTTP/1.1).
+
+---
+
+## Shipped
+
+Details live in `CLAUDE.md` (architecture) and `docs/walkthrough/` (history).
+
+| Phase | Commit | What shipped |
+| --- | --- | --- |
+| 1 — Go core + API | `10b917f` | Root CA + on-demand leaf certs (`internal/ca`), HTTP + CONNECT MITM proxy (`internal/proxy`), pluggable `transport.RoundTripper`, ring-buffer capture store with SSE fan-out (`internal/capture`), REST + SSE API on a second port (`internal/api`), `ca export` subcommand, contract frozen in `docs/api.md`. |
+| 2 — React GUI | `8e9bd22` | Vite + React + TS app in `web/` (pnpm), live list, detail pane, JSON pretty-print / hex body viewer, embedded via `//go:embed` and served by the API port with SPA fallback. |
+| 3a — CA-download safety interstitial | `82eab07` | Two-checkbox modal before CA download, per-OS uninstall links, README `## Security`, CLI `WARN:` banner. `/api/ca` stays raw PEM. |
+| 3b — Upstream proxy chaining | `335bb70` | `transport.HTTP()` (with basic auth from URL) and `transport.SOCKS5()`, `--upstream-http` / `--upstream-socks5` flags. |
+| 3c — Rule-based upstream dispatch | `2368938` | `--proxies-config` JSON rules (host glob → `via`), first match wins, poll-based hot reload that keeps the previous ruleset on a bad edit. Schema in `docs/proxies.md`. |
+| Fix — streaming forwarding | `2872313` | Bodies stream through (only the stored copy is capped), body-less requests forward `http.NoBody`, mid-body upstream failures abort the client, protocol upgrades (WebSocket) are tunneled with only the handshake captured. |
