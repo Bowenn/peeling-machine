@@ -465,8 +465,10 @@ edit (the hold stays held); `404` when not held.
 Drops the client's connection without a response (as if the network failed)
 and records the exchange as finished with `error`
 (`"aborted at request breakpoint"` / `"aborted at response breakpoint"`). A
-request-phase abort never reaches upstream. Returns the same result object
-with `outcome: "aborted"`; `404` when not held.
+request-phase abort never reaches upstream; a response-phase abort keeps the
+upstream `status` and `resp_headers` on the exchange (the client got none of
+it). Returns the same result object with `outcome: "aborted"`; `404` when not
+held.
 
 #### `POST /api/held/release`
 
