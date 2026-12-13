@@ -11,9 +11,11 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Captures are exposed over a REST + Server-Sent Events API on a second port.
 - Root CA is auto-generated on first run; per-host leaf certs are signed on demand. CA download is gated behind a two-checkbox interstitial and the CLI `ca export` emits a `WARN:` banner on stderr.
 - A React + TypeScript GUI (in `web/`) is embedded into the Go binary via `//go:embed` and served from the API port — `go build` ships a single self-contained binary.
+- Exchanges show up in the GUI the moment they start and update while they stream — an open SSE stream or long download is visible (status, headers, body so far, elapsed time) before it ends.
+- Bodies open in a viewer picked from the content type, with a manual switch: a collapsible JSON tree with search and copy path / copy value; SSE and NDJSON as an event list with per-event arrival times; images, audio and video inline (with a notice when the capture was truncated); plain text and hex as fallbacks. `gzip`, `deflate`, `br` and `zstd` bodies are shown decoded, with a toggle back to the raw bytes.
 - The proxy can chain upstream via a single `--upstream-http` / `--upstream-socks5`, or via a JSON rules file (`--proxies-config`) that maps host globs to upstreams with hot reload.
 
-Still planned, in three tracks: capture & network control (replay, breakpoints with manual request ordering, rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (body viewers, filters, views, toolbox, phone pairing), and third-party use (MCP server for AI agents, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned, in three tracks: capture & network control (replay, breakpoints with manual request ordering, rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (filters, views, toolbox, phone pairing), and third-party use (MCP server for AI agents, VS Code extension). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -138,15 +140,18 @@ The GUI contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/exchanges?limit=100` | newest-first list of captured exchanges |
-| `GET` | `/api/exchanges/{id}` | full detail for one exchange |
+| `GET` | `/api/exchanges/{id}` | full detail for one exchange; `?decode=1` adds bodies with `Content-Encoding` undone |
 | `DELETE` | `/api/exchanges` | clear the in-memory buffer |
-| `GET` | `/api/stream` | Server-Sent Events — one event per new exchange |
+| `GET` | `/api/stream` | Server-Sent Events — one event per finished exchange; `?live=1` adds `exchange_started` / `exchange_updated` |
 | `GET` | `/api/ca` | download the root CA as PEM |
 | `GET` | `/api/health` | liveness probe |
 
 ```bash
 # Follow new traffic live:
 curl -N http://localhost:9090/api/stream
+
+# ...including exchanges still in flight:
+curl -N 'http://localhost:9090/api/stream?live=1'
 ```
 
 ## Architecture at a glance

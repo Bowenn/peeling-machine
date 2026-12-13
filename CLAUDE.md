@@ -94,9 +94,10 @@ Follow the existing history (`git log --oneline`):
 
 ## GUI notes
 
-- The React app is a single-page dashboard: toolbar (filter / method / clear / CA download / SSE status), request list, detail pane with Request/Response tabs, headers table, and body viewer that auto-pretty-prints JSON and hex-dumps binary payloads.
-- `src/useLiveExchanges.ts` combines `GET /api/exchanges` for backfill with an `EventSource` on `/api/stream`; de-duplicates by `id` in case the two overlap.
-- Bodies from the API are base64-encoded `[]byte`. `src/body.ts` decodes to UTF-8 when possible, falling back to a hex preview.
+- The React app is a single-page dashboard: toolbar (filter / method / clear / CA download / SSE status), request list, detail pane with Request/Response tabs, headers table, and a body pane.
+- The body pane is `src/components/viewers/BodyViewer.tsx`: `detectViewer` in `src/body.ts` picks JSON / Events / Media / Text / Hex from the content type and bytes, and a segmented switch overrides it. Compressed bodies are fetched decoded via `?decode=1` (`src/useDecodedBodies.ts`); SSE / NDJSON arrival times come from `resp_timing`, which counts raw captured bytes, so they are dropped when showing a decoded body.
+- `src/useLiveExchanges.ts` opens `/api/stream?live=1` first, then backfills with `GET /api/exchanges`, merging by `id`; a non-`done` snapshot never replaces a `done` one. Frames are batched per animation frame.
+- Bodies from the API are base64-encoded `[]byte`; `src/body.ts` has the byte / UTF-8 helpers.
 - In dev, Vite proxies `/api` → `:9090` (see `web/vite.config.ts`), so the browser sees a single origin either way (served by Go in prod, proxied by Vite in dev).
 
 ## Out of scope (current phase)
