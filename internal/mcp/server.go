@@ -45,9 +45,11 @@ func NewServer(o Options) *mcp.Server {
 	if now == nil {
 		now = time.Now
 	}
-	logger := o.Logger
-	if logger == nil {
-		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	// The SDK logs every session start and end at Info; only pass its
+	// warnings and errors on.
+	sdkLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if o.Logger != nil {
+		sdkLogger = slog.New(minLevel{o.Logger.Handler(), slog.LevelWarn})
 	}
 	version := o.Version
 	if version == "" {
@@ -56,7 +58,7 @@ func NewServer(o Options) *mcp.Server {
 	h := &handlers{c: o.Client, search: clientSearch{c: o.Client, now: now}, redactor: o.Redactor, now: now}
 
 	s := mcp.NewServer(&mcp.Implementation{Name: "peeling-machine", Title: "Peeling Machine", Version: version},
-		&mcp.ServerOptions{Instructions: instructions, Logger: logger})
+		&mcp.ServerOptions{Instructions: instructions, Logger: sdkLogger})
 
 	readOnly := func(title string) *mcp.ToolAnnotations {
 		f := false
@@ -416,4 +418,22 @@ func (h *handlers) wait(ctx context.Context, _ *mcp.CallToolRequest, in WaitInpu
 		err = errors.New("event stream ended without a match")
 	}
 	return nil, WaitOutput{}, err
+}
+
+// minLevel drops records below level before they reach h.
+type minLevel struct {
+	slog.Handler
+	level slog.Level
+}
+
+func (m minLevel) Enabled(ctx context.Context, l slog.Level) bool {
+	return l >= m.level && m.Handler.Enabled(ctx, l)
+}
+
+func (m minLevel) WithAttrs(as []slog.Attr) slog.Handler {
+	return minLevel{m.Handler.WithAttrs(as), m.level}
+}
+
+func (m minLevel) WithGroup(name string) slog.Handler {
+	return minLevel{m.Handler.WithGroup(name), m.level}
 }
