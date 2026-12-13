@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/bowen/peeling-machine/internal/breakpoint"
 	"github.com/bowen/peeling-machine/internal/ca"
 	"github.com/bowen/peeling-machine/internal/capture"
 	"github.com/bowen/peeling-machine/web"
@@ -27,6 +28,8 @@ type Server struct {
 	// Token is required on /api/* (see auth.go). Empty disables the token
 	// check; main always sets it from LoadOrCreateToken.
 	Token string
+	// Breakpoints backs /api/breakpoints and /api/held; nil makes them 503.
+	Breakpoints *breakpoint.Manager
 	// Replayer backs the replay endpoints; nil makes them answer 503.
 	Replayer Replayer
 
@@ -44,6 +47,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/exchanges/{id}", s.getExchange)
 	mux.HandleFunc("POST /api/exchanges/{id}/replay", s.replayExchange)
 	mux.HandleFunc("POST /api/replay", s.replayAdHoc)
+	mux.HandleFunc("GET /api/breakpoints", s.listBreakpoints)
+	mux.HandleFunc("POST /api/breakpoints", s.addBreakpoint)
+	mux.HandleFunc("DELETE /api/breakpoints", s.clearBreakpoints)
+	mux.HandleFunc("PUT /api/breakpoints/{id}", s.updateBreakpoint)
+	mux.HandleFunc("DELETE /api/breakpoints/{id}", s.deleteBreakpoint)
+	mux.HandleFunc("GET /api/held", s.listHeld)
+	mux.HandleFunc("POST /api/held/release", s.releaseHeldInOrder)
+	mux.HandleFunc("GET /api/held/{id}", s.getHeld)
+	mux.HandleFunc("POST /api/held/{id}/release", s.releaseHeld)
+	mux.HandleFunc("POST /api/held/{id}/abort", s.abortHeld)
 	mux.HandleFunc("GET /api/stream", s.streamExchanges)
 	mux.HandleFunc("GET /api/ca", s.downloadCA)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -159,7 +172,7 @@ func withCORS(h http.Handler) http.Handler {
 		if isLocalOrigin(origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		}
 		if r.Method == http.MethodOptions {

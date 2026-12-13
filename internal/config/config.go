@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -16,6 +17,7 @@ type Config struct {
 	UpstreamHTTP   string
 	UpstreamSOCKS5 string
 	ProxiesConfig  string
+	HoldTimeout    time.Duration
 }
 
 func Default() (Config, error) {
@@ -31,6 +33,8 @@ func Default() (Config, error) {
 		CADir:      filepath.Join(home, ".peeling-machine"),
 		BufferSize: 1000,
 		BodyCap:    1 << 20,
+		// A breakpoint hold nobody decides is released after this long.
+		HoldTimeout: 2 * time.Minute,
 	}, nil
 }
 
