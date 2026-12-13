@@ -74,29 +74,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 // The response body is streamed to the client (flushed per read) while a
 // capped copy is kept for capture.
 func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
-	ex := s.Store.Begin("http", r)
-	reqBody, err := prepareRequestBody(r, s.BodyCap)
+	out := r.Clone(r.Context())
+	out.RequestURI = ""
+	ex, upgrade, err := s.beginExchange("http", out, 0, true)
 	if err != nil {
-		s.Store.SetError(ex, err)
-		s.Store.Finish(ex)
 		http.Error(w, "read request body: "+err.Error(), http.StatusBadGateway)
 		return
 	}
-	s.Store.SetReqBody(ex, reqBody, s.BodyCap)
 
-	out := r.Clone(r.Context())
-	out.RequestURI = ""
-	upgrade := isUpgrade(r.Header)
-	if upgrade {
-		stripHopByHopKeepUpgrade(out.Header)
-	} else {
-		stripHopByHop(out.Header)
-	}
-
-	resp, err := s.Upstream.RoundTrip(out)
+	resp, err := s.roundTrip(ex, out)
 	if err != nil {
-		s.Store.SetError(ex, err)
-		s.Store.Finish(ex)
 		http.Error(w, "upstream: "+err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -216,25 +203,12 @@ func (s *Server) serveDecrypted(ctx context.Context, conn net.Conn, authority st
 		req.RequestURI = ""
 		req = req.WithContext(ctx)
 
-		ex := s.Store.Begin("https", req)
-		reqBody, berr := prepareRequestBody(req, s.BodyCap)
+		ex, upgrade, berr := s.beginExchange("https", req, 0, true)
 		if berr != nil {
-			s.Store.SetError(ex, berr)
-			s.Store.Finish(ex)
 			return
 		}
-		s.Store.SetReqBody(ex, reqBody, s.BodyCap)
-
-		upgrade := isUpgrade(req.Header)
-		if upgrade {
-			stripHopByHopKeepUpgrade(req.Header)
-		} else {
-			stripHopByHop(req.Header)
-		}
-		resp, err := s.Upstream.RoundTrip(req)
+		resp, err := s.roundTrip(ex, req)
 		if err != nil {
-			s.Store.SetError(ex, err)
-			s.Store.Finish(ex)
 			writeBadGateway(conn, err)
 			return
 		}
@@ -303,6 +277,74 @@ func (s *Server) writeStreamedResponse(conn net.Conn, req *http.Request, resp *h
 	// On an upstream read error the response is incomplete (no final chunk /
 	// short Content-Length); closing the conn makes the client see a failure.
 	return werr == nil && rec.err == nil && !out.Close
+}
+
+// Replay sends req upstream with no client connection attached and records
+// it as a new exchange whose ReplayOf is replayOf (0 for none). It is the
+// request-reissuing path behind the API's replay endpoints and goes through
+// the same seams as live traffic: beginExchange (capture, http.NoBody for an
+// empty body, hop-by-hop stripping) and the upstream RoundTripper.
+//
+// Upgrades are not tunneled: Upgrade/Connection are stripped like any other
+// hop-by-hop header. The response body is read only up to the capture cap —
+// nobody is waiting for the rest, so a stream (SSE, long download) ends the
+// replay once the cap is hit and the capture is marked truncated. Cancel
+// req's context to give up earlier. The returned exchange is already
+// finished and published; its Error says whether the replay failed.
+func (s *Server) Replay(req *http.Request, replayOf uint64) *capture.Exchange {
+	req.RequestURI = ""
+	ex, _, err := s.beginExchange(req.URL.Scheme, req, replayOf, false)
+	if err != nil {
+		return ex
+	}
+	resp, err := s.roundTrip(ex, req)
+	if err != nil {
+		return ex
+	}
+	defer resp.Body.Close()
+	var body []byte
+	var rerr error
+	if bodyAllowed(req.Method, resp.StatusCode) {
+		body, rerr = io.ReadAll(io.LimitReader(resp.Body, captureLimit(s.BodyCap)))
+	}
+	s.finishCapture(ex, resp.StatusCode, resp.Header.Clone(), body, rerr)
+	return ex
+}
+
+// beginExchange records the request half of a new exchange and readies req
+// for the upstream: the body is peeked for capture (http.NoBody when empty)
+// and hop-by-hop headers are stripped — except Upgrade/Connection when
+// allowUpgrade is set and req asks for a protocol switch, which it reports.
+// On error the exchange is already finished with that error.
+func (s *Server) beginExchange(scheme string, req *http.Request, replayOf uint64, allowUpgrade bool) (*capture.Exchange, bool, error) {
+	ex := s.Store.Begin(scheme, req)
+	ex.ReplayOf = replayOf
+	body, err := prepareRequestBody(req, s.BodyCap)
+	if err != nil {
+		s.Store.SetError(ex, err)
+		s.Store.Finish(ex)
+		return ex, false, err
+	}
+	s.Store.SetReqBody(ex, body, s.BodyCap)
+
+	upgrade := allowUpgrade && isUpgrade(req.Header)
+	if upgrade {
+		stripHopByHopKeepUpgrade(req.Header)
+	} else {
+		stripHopByHop(req.Header)
+	}
+	return ex, upgrade, nil
+}
+
+// roundTrip forwards req through the upstream seam. On failure the exchange
+// is finished with the error and the caller only has to tell its client.
+func (s *Server) roundTrip(ex *capture.Exchange, req *http.Request) (*http.Response, error) {
+	resp, err := s.Upstream.RoundTrip(req)
+	if err != nil {
+		s.Store.SetError(ex, err)
+		s.Store.Finish(ex)
+	}
+	return resp, err
 }
 
 // finishCapture records the response half of an exchange and publishes it.

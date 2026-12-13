@@ -30,6 +30,7 @@ type Exchange struct {
 	RespBody       []byte    `json:"resp_body,omitempty"`
 	RespTruncated  bool      `json:"resp_truncated,omitempty"`
 	Error          string    `json:"error,omitempty"`
+	ReplayOf       uint64    `json:"replay_of,omitempty"` // ID of the exchange this one replays; 0 = not a replay
 
 	startedMono time.Time
 }
