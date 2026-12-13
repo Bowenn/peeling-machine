@@ -22,6 +22,13 @@ const apiTarget = process.env.PEELING_MACHINE_API_URL || 'http://127.0.0.1:9090'
 // Same rule as the Go API's cookie check: refuse anything the browser marks
 // as cross-origin (Sec-Fetch-Site), or whose Origin isn't this dev server.
 // A page on another localhost port is "same-site", which is not enough.
+// Only this machine gets the token: with `vite --host` the dev server is on
+// the LAN, and a LAN client's request would otherwise look same-origin.
+function fromLoopback(req: IncomingMessage): boolean {
+  const a = req.socket.remoteAddress ?? '';
+  return a === '::1' || a.startsWith('127.') || a.startsWith('::ffff:127.');
+}
+
 function sameOrigin(req: IncomingMessage): boolean {
   const site = req.headers['sec-fetch-site'];
   if (site && site !== 'same-origin' && site !== 'none') return false;
@@ -56,7 +63,8 @@ export default defineConfig({
         changeOrigin: false,
         configure: (proxy) => {
           proxy.on('proxyReq', (proxyReq, req) => {
-            if (!sameOrigin(req)) return; // forwarded without a token: the API answers 401
+            // Otherwise forwarded without a token: the API answers 401.
+            if (!fromLoopback(req) || !sameOrigin(req)) return;
             const token = readToken();
             if (token) proxyReq.setHeader('Authorization', `Bearer ${token}`);
           });

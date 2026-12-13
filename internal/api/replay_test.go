@@ -290,7 +290,7 @@ func TestReplayRequiresToken(t *testing.T) {
 	s.Replayer = proxy.New("", s.CA, s.Store, &http.Transport{}, 1<<20, nil)
 	src := recordSource(s, "GET", origin.URL+"/", "", nil, false)
 	_, port, _ := strings.Cut(strings.TrimPrefix(ts.URL, "http://"), ":")
-	cookie := &http.Cookie{Name: "pm_token_" + port, Value: testToken}
+	cookie := &http.Cookie{Name: "pm_session_" + port, Value: s.sessionSecret()}
 
 	for _, path := range []string{"/api/replay", "/api/exchanges/" + strconv.FormatUint(src.ID, 10) + "/replay"} {
 		before := len(origin.seen)

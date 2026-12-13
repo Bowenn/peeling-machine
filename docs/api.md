@@ -38,10 +38,17 @@ cat ~/.peeling-machine/api-token   # same thing
         http://127.0.0.1:9090/api/exchanges
    ```
 
-2. The GUI cookie `pm_token_<port>` (e.g. `pm_token_9090`; the port keeps two
-   instances on one machine apart), set with `HttpOnly; SameSite=Strict;
-   Path=/; Max-Age=2592000`. Browsers send it automatically with `fetch` and
-   `EventSource`, so the GUI code never touches the token.
+2. The GUI session cookie `pm_session_<port>` (e.g. `pm_session_9090`; the
+   port keeps two instances on one machine apart), set with `HttpOnly;
+   SameSite=Strict; Path=/; Max-Age=2592000`. Browsers send it automatically
+   with `fetch` and `EventSource`, so the GUI code never touches the token.
+
+   The cookie's value is **not** the token. It is a random 32-byte secret
+   that the server makes at startup and keeps only in memory, so a leaked
+   cookie can't be used as a bearer token and stops working when the process
+   exits. Restarting the server signs every browser out: on this machine the
+   next page load sets a fresh cookie; other devices open the token link
+   again. The token itself is never accepted as a cookie value.
 
    On `/api/*` the cookie only counts for a **same-origin** request: one whose
    `Sec-Fetch-Site` is absent, `same-origin` or `none`, and whose `Origin`,
@@ -52,20 +59,26 @@ cat ~/.peeling-machine/api-token   # same thing
 
 **How the browser gets the cookie.**
 
-- Any GUI page (a non-`/api/*`, non-`/assets/*` path) served to a **loopback**
-  peer sets the cookie. Opening `http://127.0.0.1:9090/` on the same machine
-  just works.
+- A **top-level navigation** to any GUI page (a non-`/api/*`, non-`/assets/*`
+  path) from a **loopback** peer sets the cookie. Opening
+  `http://127.0.0.1:9090/` on the same machine just works. A request the
+  browser marks as something else (`Sec-Fetch-Mode` other than `navigate`, or
+  `Sec-Fetch-Dest` other than `document`: a `fetch`, an `iframe`, a script
+  or image tag on another page) is still served but gets no cookie. Clients
+  that send neither header (`curl`, older browsers) get the cookie.
 - A **non-loopback** peer (a phone after the LAN opt-in) without a valid
   cookie gets a `401` "Token required" HTML page instead of the GUI. Opening
-  `/?token=<token>` once sets the cookie and answers `303 See Other` to the
+  `/?token=<token>` once (from any peer) exchanges the token for the session
+  cookie and answers `303 See Other` to the
   same path without the `token` parameter. A wrong token gets the `401` page
   again. `peeling-machine api url` prints this link, and startup prints one
   per LAN address when the API is bound beyond loopback.
 - `/assets/*` (hashed build output) is never gated.
 - In the Vite dev server (`:5173`) the page isn't served by Go, so there is no
   cookie; the Vite proxy reads the token file and adds the `Authorization`
-  header to `/api` requests instead, applying the same same-origin rule.
-  Cross-origin requests are forwarded without it and get `401`.
+  header to `/api` requests instead, applying the same same-origin rule and
+  only for peers on loopback (so `vite --host` doesn't hand the token to the
+  LAN). Other requests are forwarded without it and get `401`.
 
 Because loopback peers are trusted with the cookie, the proxy never forwards
 into it:
@@ -78,6 +91,16 @@ into it:
   that resolves to one of them) fail the same way. That keeps the Vite dev
   server and other loopback-only services off the LAN when the proxy is on
   it. Clients on this machine can still proxy to local dev servers.
+
+  Names are checked when the request arrives, whatever the upstream: the
+  proxy resolves the name itself (at most 5 s) before handing the request on,
+  so the check holds with `--upstream-http`, `--upstream-socks5` and
+  `--proxies-config`, where the upstream would otherwise do the resolving
+  (an upstream on this machine, such as `ssh -D`, would connect back into
+  loopback). A name this machine's resolver reports as not found is passed
+  on, since the upstream may know it; any other lookup failure refuses the
+  request. Direct connections are checked again at dial time, which also
+  catches a name whose DNS answer changes between the two lookups.
 
 **Failures.** A missing or wrong token on `/api/*` answers
 `401 Unauthorized` with `WWW-Authenticate: Bearer realm="peeling-machine"`

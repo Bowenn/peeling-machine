@@ -3,9 +3,11 @@ package transport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // ErrSelfRequest is returned for a request aimed at one of Peeling Machine's
@@ -49,19 +51,40 @@ func clientIsRemote(ctx context.Context) bool {
 //     server, which adds the API token; databases; other dev servers) must
 //     not become reachable from the LAN just because the proxy is.
 //
-// This matters for the API: it hands the GUI token cookie to loopback peers,
-// and a request forwarded by the proxy arrives from loopback. Without the
-// guard, any client allowed to use the proxy (a phone after the LAN opt-in)
-// could fetch http://127.0.0.1:9090/ through it and collect the token. It
-// also stops the proxy from looping into itself.
+// This matters for the API: it hands the GUI session cookie to loopback
+// peers, and a request forwarded by the proxy arrives from loopback. Without
+// the guard, any client allowed to use the proxy (a phone after the LAN
+// opt-in) could fetch http://127.0.0.1:9090/ through it and collect a
+// session. It also stops the proxy from looping into itself.
 //
 // For rule 1 a destination is "this machine" when its host is loopback (see
 // isLoopbackHost) or the host part of one of addrs. Other names that happen
 // to resolve to loopback are left to the API's Host allowlist, which rejects
 // them. Local clients may still reach other loopback ports, so debugging a
 // local dev server through the proxy keeps working.
+//
+// For rule 2 the guard also resolves the destination name itself (with the
+// request's context, capped at resolveTimeout) and refuses it if any
+// address is loopback or unspecified. HTTP and SOCKS5 upstreams resolve
+// names on the upstream, so a check at dial time (Direct's) would never see
+// them; an upstream on this machine (ssh -D, a local corporate or VPN
+// proxy) would otherwise carry 127.0.0.1.nip.io back into our loopback.
+// A name our resolver reports as not found passes, since an upstream may
+// know names this machine doesn't; any other lookup failure refuses. A name
+// that changes its answer between our lookup and the upstream's (DNS
+// rebinding with a short TTL) is not covered for chained upstreams; Direct
+// re-checks the dialled address.
 func GuardSelf(rt RoundTripper, addrs ...string) RoundTripper {
-	g := &selfGuard{rt: rt, ports: map[string]bool{}, names: map[string]bool{}}
+	return guardSelf(rt, net.DefaultResolver.LookupIPAddr, addrs...)
+}
+
+// resolveTimeout bounds the guard's own DNS lookup for remote clients.
+const resolveTimeout = 5 * time.Second
+
+type lookupFunc func(ctx context.Context, host string) ([]net.IPAddr, error)
+
+func guardSelf(rt RoundTripper, lookup lookupFunc, addrs ...string) RoundTripper {
+	g := &selfGuard{rt: rt, lookup: lookup, ports: map[string]bool{}, names: map[string]bool{}}
 	for _, a := range addrs {
 		host, port, err := net.SplitHostPort(a)
 		if err != nil || port == "" {
@@ -76,9 +99,10 @@ func GuardSelf(rt RoundTripper, addrs ...string) RoundTripper {
 }
 
 type selfGuard struct {
-	rt    RoundTripper
-	ports map[string]bool
-	names map[string]bool
+	rt     RoundTripper
+	lookup lookupFunc
+	ports  map[string]bool
+	names  map[string]bool
 }
 
 func (g *selfGuard) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -95,11 +119,40 @@ func (g *selfGuard) RoundTrip(r *http.Request) (*http.Response, error) {
 		if g.ports[port] && (loopback || g.names[host]) {
 			return nil, ErrSelfRequest
 		}
-		if loopback && clientIsRemote(r.Context()) {
-			return nil, ErrLoopbackFromRemote
+		if clientIsRemote(r.Context()) {
+			if loopback {
+				return nil, ErrLoopbackFromRemote
+			}
+			if err := g.refuseLoopbackName(r.Context(), host); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return g.rt.RoundTrip(r)
+}
+
+// refuseLoopbackName resolves host and fails if any of its addresses is
+// loopback or unspecified. IP literals were already judged by isLoopbackHost.
+func (g *selfGuard) refuseLoopbackName(ctx context.Context, host string) error {
+	if host == "" || net.ParseIP(host) != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, resolveTimeout)
+	defer cancel()
+	ips, err := g.lookup(ctx, host)
+	if err != nil {
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+			return nil
+		}
+		return fmt.Errorf("refusing to proxy a request from another machine: cannot resolve %s to check for loopback: %w", host, err)
+	}
+	for _, ip := range ips {
+		if ip.IP.IsLoopback() || ip.IP.IsUnspecified() {
+			return fmt.Errorf("%w (%s resolves to %s)", ErrLoopbackFromRemote, host, ip.IP)
+		}
+	}
+	return nil
 }
 
 func normHost(h string) string { return strings.ToLower(strings.TrimSuffix(h, ".")) }

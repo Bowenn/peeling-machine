@@ -20,9 +20,10 @@ import (
 // (~/.peeling-machine/api-token by default).
 const TokenFileName = "api-token"
 
-// tokenCookieMaxAge keeps a phone's cookie across browser restarts. Loopback
-// clients get the cookie re-set on every page load anyway.
-const tokenCookieMaxAge = 30 * 24 * 60 * 60
+// sessionCookieMaxAge keeps a phone's cookie across browser restarts while
+// this process runs (the session secret dies with the process). Loopback
+// browsers get the cookie re-set on every page load anyway.
+const sessionCookieMaxAge = 30 * 24 * 60 * 60
 
 // TokenPath returns where the API token lives for a given CA directory.
 func TokenPath(dir string) string { return filepath.Join(dir, TokenFileName) }
@@ -80,11 +81,17 @@ var publicAPIPaths = map[string]bool{
 //  1. The Host header must be a loopback name, an IP literal, or the host of
 //     the configured API address. This blocks DNS rebinding: a rebound
 //     attacker page sends its own domain name as Host.
-//  2. /api/* (except publicAPIPaths and CORS preflights) needs the token, as
-//     `Authorization: Bearer <token>` or the GUI cookie.
-//  3. GUI pages served to a loopback client set the token cookie, so the
-//     embedded GUI works with no pasting. Non-loopback clients (a phone after
-//     the LAN opt-in) must first open `/?token=<token>`.
+//  2. /api/* (except publicAPIPaths and CORS preflights) needs
+//     `Authorization: Bearer <token>` or the GUI session cookie.
+//  3. A top-level navigation to a GUI page from a loopback client sets the
+//     session cookie, so the embedded GUI works with no pasting. Non-loopback
+//     clients (a phone after the LAN opt-in) must first open
+//     `/?token=<token>`, which swaps the token for the same cookie.
+//
+// The cookie never carries the token: its value is a random per-process
+// secret (see sessionSecret), so whoever picks it up (any local process can
+// fetch / from loopback) gets a session that ends with this process, not the
+// long-lived token from the 0600 token file.
 //
 // An empty s.Token disables steps 2 and 3; main always sets one.
 func (s *Server) guard(h http.Handler) http.Handler {
@@ -119,7 +126,7 @@ func (s *Server) guard(h http.Handler) http.Handler {
 				s.tokenRequired(w, "That token is not valid.")
 				return
 			}
-			s.setTokenCookie(w, r)
+			s.setSessionCookie(w, r)
 			q.Del("token")
 			// Same path, token dropped. "//host" or "/\\host" would be
 			// read by browsers as another origin, so those go to "/".
@@ -132,7 +139,9 @@ func (s *Server) guard(h http.Handler) http.Handler {
 			return
 		}
 		if isLoopbackRemote(r) {
-			s.setTokenCookie(w, r)
+			if isTopLevelNavigation(r) {
+				s.setSessionCookie(w, r)
+			}
 		} else if !s.authorized(r, false) {
 			s.tokenRequired(w, "")
 			return
@@ -169,7 +178,7 @@ func normalizeHost(hostport string) string {
 	return strings.ToLower(h)
 }
 
-// authorized accepts a bearer token, or the GUI cookie. For API calls
+// authorized accepts a bearer token, or the GUI session cookie. For API calls
 // (csrf=true) the cookie only counts on a same-origin request: cookies are
 // scoped by site, not port, so SameSite=Strict still sends ours with a
 // request from a page on another localhost port. Browsers can't forge the
@@ -179,8 +188,8 @@ func (s *Server) authorized(r *http.Request, csrf bool) bool {
 		scheme, tok, ok := strings.Cut(v, " ")
 		return ok && strings.EqualFold(scheme, "Bearer") && s.tokenEqual(strings.TrimSpace(tok))
 	}
-	if c, err := r.Cookie(tokenCookieName(r)); err == nil {
-		return s.tokenEqual(c.Value) && (!csrf || sameOriginRequest(r))
+	if c, err := r.Cookie(sessionCookieName(r)); err == nil {
+		return s.sessionEqual(c.Value) && (!csrf || sameOriginRequest(r))
 	}
 	return false
 }
@@ -208,24 +217,58 @@ func (s *Server) tokenEqual(got string) bool {
 	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) == 1
 }
 
-// tokenCookieName includes the port: cookies are not port-scoped, so two
-// instances on one machine would otherwise overwrite each other's cookie.
-func tokenCookieName(r *http.Request) string {
-	if _, port, err := net.SplitHostPort(r.Host); err == nil && port != "" {
-		return "pm_token_" + port
-	}
-	return "pm_token"
+func (s *Server) sessionEqual(got string) bool {
+	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(s.sessionSecret())) == 1
 }
 
-func (s *Server) setTokenCookie(w http.ResponseWriter, r *http.Request) {
+// sessionSecret is the GUI cookie's value: 32 random bytes, hex, made once
+// per process and never written to disk. A restart signs every browser out;
+// loopback browsers get a fresh cookie on their next page load, other
+// devices open the token link again.
+func (s *Server) sessionSecret() string {
+	s.sessionOnce.Do(func() {
+		raw := make([]byte, 32)
+		if _, err := rand.Read(raw); err != nil {
+			panic("api: no randomness for the session secret: " + err.Error())
+		}
+		s.session = hex.EncodeToString(raw)
+	})
+	return s.session
+}
+
+// sessionCookieName includes the port: cookies are not port-scoped, so two
+// instances on one machine would otherwise overwrite each other's cookie.
+func sessionCookieName(r *http.Request) string {
+	if _, port, err := net.SplitHostPort(r.Host); err == nil && port != "" {
+		return "pm_session_" + port
+	}
+	return "pm_session"
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     tokenCookieName(r),
-		Value:    s.Token,
+		Name:     sessionCookieName(r),
+		Value:    s.sessionSecret(),
 		Path:     "/",
-		MaxAge:   tokenCookieMaxAge,
+		MaxAge:   sessionCookieMaxAge,
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
 	})
+}
+
+// isTopLevelNavigation reports whether the browser marks r as the user
+// opening a page: Sec-Fetch-Mode "navigate" and Sec-Fetch-Dest "document".
+// A fetch, iframe, image or script load from some other page gets no cookie.
+// A header the client did not send (curl, older browsers) is not held
+// against it, so those still work.
+func isTopLevelNavigation(r *http.Request) bool {
+	if m := r.Header.Get("Sec-Fetch-Mode"); m != "" && m != "navigate" {
+		return false
+	}
+	if d := r.Header.Get("Sec-Fetch-Dest"); d != "" && d != "document" {
+		return false
+	}
+	return true
 }
 
 func isLoopbackRemote(r *http.Request) bool {

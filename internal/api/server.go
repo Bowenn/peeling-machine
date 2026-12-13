@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/bowen/peeling-machine/internal/ca"
 	"github.com/bowen/peeling-machine/internal/capture"
@@ -31,6 +32,10 @@ type Server struct {
 	Replayer Replayer
 
 	http *http.Server
+
+	// session is the GUI cookie's value; see sessionSecret in auth.go.
+	sessionOnce sync.Once
+	session     string
 }
 
 func New(addr string, store *capture.Store, c *ca.CA) *Server {
