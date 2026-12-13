@@ -1,6 +1,6 @@
 // Package web embeds the built React GUI (web/dist) into the Go binary so
 // `go build` produces a single-file distribution. The dev workflow uses Vite
-// (`npm run dev`) and proxies /api to the Go server — the embedded bundle is
+// (`pnpm run dev`) and proxies /api to the Go server — the embedded bundle is
 // only consulted in production builds.
 package web
 
