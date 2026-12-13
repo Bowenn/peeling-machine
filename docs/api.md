@@ -51,6 +51,32 @@ Newest-first listing of captured exchanges. `limit` default 100.
 
 Full detail for one exchange. `404` if evicted from the ring.
 
+#### `?decode=1` — bodies with `Content-Encoding` undone
+
+Adds `req_decoded` / `resp_decoded` to the detail object. Each is present only
+when that side has a body and a `Content-Encoding` other than `identity`.
+Without the flag the response is unchanged.
+
+```jsonc
+{
+  /* ...Exchange fields, resp_body still the raw captured bytes... */
+  "resp_decoded": {
+    "encoding": "gzip",      // the Content-Encoding value that was undone ("gzip, br" = br applied last)
+    "body": "base64...",     // decoded bytes, same encoding rules as every body
+    "truncated": false,      // decoded output stopped at the 8 MiB decode cap
+    "error": ""              // set when decoding failed part-way; body holds what was recovered
+  }
+}
+```
+
+- Codings: `gzip` / `x-gzip`, `deflate` (zlib-wrapped or raw), `br`, `zstd`.
+  An unknown coding yields `error` and no `body`.
+- Only the stored capture is decoded, on demand; the forwarded bytes are never
+  touched. A capture truncated by `BodyCap` usually decodes to a prefix plus
+  `"error": "unexpected EOF"`.
+- Decoding is a query flag rather than an always-present field so list and
+  SSE payloads stay the size of the capture.
+
 ### `DELETE /api/exchanges`
 
 Clears the in-memory buffer. Responds `204 No Content`.

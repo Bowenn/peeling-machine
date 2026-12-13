@@ -85,6 +85,10 @@ func (s *Server) getExchange(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
+	if wantDecode(r) {
+		writeJSON(w, http.StatusOK, withDecoded(ex))
+		return
+	}
 	writeJSON(w, http.StatusOK, ex)
 }
 
