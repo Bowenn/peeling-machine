@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -11,9 +12,42 @@ import (
 // own listeners.
 var ErrSelfRequest = errors.New("refusing to proxy a request to peeling-machine's own listener")
 
-// GuardSelf wraps rt so the proxy refuses requests addressed to its own
-// listeners on this machine: the given listen addresses ("host:port", e.g.
-// the API and proxy addresses).
+// ErrLoopbackFromRemote is returned when a client on another machine asks
+// the proxy for a loopback destination on this one.
+var ErrLoopbackFromRemote = errors.New("refusing to proxy a request from another machine to this machine's loopback")
+
+type clientAddrKey struct{}
+
+// WithClientAddr records the network address of the client a request is
+// being forwarded for (the proxy's peer). GuardSelf reads it.
+func WithClientAddr(ctx context.Context, addr string) context.Context {
+	return context.WithValue(ctx, clientAddrKey{}, addr)
+}
+
+// clientIsRemote reports whether ctx records a client that is not on
+// loopback. Requests with no recorded client (made in-process, e.g. by the
+// API) count as local.
+func clientIsRemote(ctx context.Context) bool {
+	addr, _ := ctx.Value(clientAddrKey{}).(string)
+	if addr == "" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	ip := net.ParseIP(host)
+	return ip == nil || !ip.IsLoopback()
+}
+
+// GuardSelf wraps rt so the proxy refuses two kinds of request:
+//
+//  1. Any request addressed to its own listeners on this machine: the given
+//     listen addresses ("host:port", e.g. the API and proxy addresses).
+//  2. A request from a client on another machine (see WithClientAddr) to any
+//     loopback destination here. Loopback-only services (the Vite dev
+//     server, which adds the API token; databases; other dev servers) must
+//     not become reachable from the LAN just because the proxy is.
 //
 // This matters for the API: it hands the GUI token cookie to loopback peers,
 // and a request forwarded by the proxy arrives from loopback. Without the
@@ -21,10 +55,11 @@ var ErrSelfRequest = errors.New("refusing to proxy a request to peeling-machine'
 // could fetch http://127.0.0.1:9090/ through it and collect the token. It
 // also stops the proxy from looping into itself.
 //
-// A destination counts as "this machine" when its host is localhost (or a
-// *.localhost name), a loopback or unspecified IP literal, or the host part
-// of one of addrs. Other names that happen to resolve to loopback are left
-// to the API's Host allowlist, which rejects them.
+// For rule 1 a destination is "this machine" when its host is loopback (see
+// isLoopbackHost) or the host part of one of addrs. Other names that happen
+// to resolve to loopback are left to the API's Host allowlist, which rejects
+// them. Local clients may still reach other loopback ports, so debugging a
+// local dev server through the proxy keeps working.
 func GuardSelf(rt RoundTripper, addrs ...string) RoundTripper {
 	g := &selfGuard{rt: rt, ports: map[string]bool{}, names: map[string]bool{}}
 	for _, a := range addrs {
@@ -33,7 +68,7 @@ func GuardSelf(rt RoundTripper, addrs ...string) RoundTripper {
 			continue
 		}
 		g.ports[port] = true
-		if h := strings.ToLower(strings.TrimSuffix(host, ".")); h != "" {
+		if h := normHost(host); h != "" {
 			g.names[h] = true
 		}
 	}
@@ -55,16 +90,24 @@ func (g *selfGuard) RoundTrip(r *http.Request) (*http.Response, error) {
 				port = "443"
 			}
 		}
-		if g.ports[port] && g.isThisMachine(r.URL.Hostname()) {
+		host := normHost(r.URL.Hostname())
+		loopback := isLoopbackHost(host)
+		if g.ports[port] && (loopback || g.names[host]) {
 			return nil, ErrSelfRequest
+		}
+		if loopback && clientIsRemote(r.Context()) {
+			return nil, ErrLoopbackFromRemote
 		}
 	}
 	return g.rt.RoundTrip(r)
 }
 
-func (g *selfGuard) isThisMachine(host string) bool {
-	h := strings.ToLower(strings.TrimSuffix(host, "."))
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") || g.names[h] {
+func normHost(h string) string { return strings.ToLower(strings.TrimSuffix(h, ".")) }
+
+// isLoopbackHost: localhost, *.localhost, or a loopback or unspecified IP
+// literal (connecting to 0.0.0.0 / :: reaches this machine).
+func isLoopbackHost(h string) bool {
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
 		return true
 	}
 	ip := net.ParseIP(h)

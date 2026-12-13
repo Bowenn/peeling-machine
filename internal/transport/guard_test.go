@@ -1,8 +1,12 @@
 package transport
 
 import (
+	"context"
 	"errors"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -63,5 +67,65 @@ func TestGuardSelfWildcardBind(t *testing.T) {
 		if _, err := g.RoundTrip(req); !errors.Is(err, ErrSelfRequest) {
 			t.Errorf("addr %s: loopback request not blocked: %v", addr, err)
 		}
+	}
+}
+
+func TestGuardSelfRemoteClientToLoopback(t *testing.T) {
+	g := GuardSelf(&recordRT{}, "127.0.0.1:9090")
+	try := func(client, url string) error {
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		if client != "" {
+			req = req.WithContext(WithClientAddr(req.Context(), client))
+		}
+		_, err := g.RoundTrip(req)
+		return err
+	}
+	// A phone on the LAN must not reach loopback-only services, e.g. the
+	// Vite dev server that injects the API token.
+	for _, u := range []string{"http://127.0.0.1:5173/api/exchanges", "http://localhost:3000/", "http://[::1]:5432/", "http://0.0.0.0:5173/"} {
+		if err := try("192.168.1.20:51000", u); !errors.Is(err, ErrLoopbackFromRemote) {
+			t.Errorf("remote client -> %s: err=%v, want ErrLoopbackFromRemote", u, err)
+		}
+	}
+	// The same client may still browse the internet and the LAN.
+	for _, u := range []string{"http://example.com/", "http://192.168.1.5:3000/"} {
+		if err := try("192.168.1.20:51000", u); err != nil {
+			t.Errorf("remote client -> %s: %v", u, err)
+		}
+	}
+	// Local clients (and in-process callers with no client recorded) may
+	// reach other loopback ports.
+	for _, c := range []string{"127.0.0.1:50000", "[::1]:50000", ""} {
+		if err := try(c, "http://127.0.0.1:5173/"); err != nil {
+			t.Errorf("client %q -> loopback dev server: %v", c, err)
+		}
+	}
+	if clientIsRemote(context.Background()) {
+		t.Error("no recorded client must count as local")
+	}
+}
+
+// TestDirectRefusesLoopbackDialForRemote: a name that resolves to loopback
+// gets past GuardSelf's by-name check, so Direct() checks the resolved
+// address for remote clients. "localhost" stands in for such a name here;
+// the dial-time check never sees the name, only 127.0.0.1 / ::1.
+func TestDirectRefusesLoopbackDialForRemote(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer origin.Close()
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(origin.URL, "http://"))
+	url := "http://localhost:" + port + "/"
+
+	rt := Direct()
+	req, _ := http.NewRequest(http.MethodGet, url, nil)
+	resp, err := rt.RoundTrip(req) // local client: pooled conn now exists
+	if err != nil {
+		t.Fatalf("local client: %v", err)
+	}
+	resp.Body.Close()
+
+	req, _ = http.NewRequest(http.MethodGet, url, nil)
+	req = req.WithContext(WithClientAddr(req.Context(), "192.168.1.20:51000"))
+	if _, err := rt.RoundTrip(req); !errors.Is(err, ErrLoopbackFromRemote) {
+		t.Fatalf("remote client to a loopback-resolving name: err=%v, want ErrLoopbackFromRemote", err)
 	}
 }
