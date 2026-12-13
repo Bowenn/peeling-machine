@@ -12,7 +12,7 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Root CA is auto-generated on first run; per-host leaf certs are signed on demand. CA download is gated behind a two-checkbox interstitial and the CLI `ca export` emits a `WARN:` banner on stderr.
 - A React + TypeScript GUI (in `web/`) is embedded into the Go binary via `//go:embed` and served from the API port — `go build` ships a single self-contained binary.
 - The proxy can chain upstream via a single `--upstream-http` / `--upstream-socks5`, or via a JSON rules file (`--proxies-config`) that maps host globs to upstreams with hot reload.
-- Both ports listen on loopback only by default, and the API requires a token. The GUI on the same machine gets it automatically; see [API access](#api-access).
+- Both ports listen on loopback only by default, and the API requires a token. The GUI on the same machine is signed in automatically; see [API access](#api-access).
 - Any captured request can be replayed, unchanged or edited (method, URL, headers, body), from the GUI or the API. Replays go through the same upstream and capture path as live traffic and show up as new exchanges marked ↻ and linked to their original.
 
 Still planned, in three tracks: capture & network control (breakpoints with manual request ordering, rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (body viewers, filters, views, toolbox, phone pairing), and third-party use (MCP server for AI agents, VS Code extension). See [`docs/plan.md`](docs/plan.md).
@@ -31,7 +31,7 @@ go build ./...
 # Run (proxy on 127.0.0.1:8080, API + GUI on 127.0.0.1:9090, CA and API token stored in ~/.peeling-machine)
 go run ./cmd/peeling-machine
 
-# Open the GUI (no token to paste: the page sets it as a cookie for this machine)
+# Open the GUI (no token to paste: the page gives this machine's browser a session cookie)
 open http://127.0.0.1:9090/
 
 # Print the root CA path so you can install it into your OS / browser trust store
@@ -89,7 +89,7 @@ Startup prints a `WARN:` for each port and one GUI link per LAN address, like `h
 
 1. Set the Wi-Fi HTTP proxy to your computer's LAN address, port `8080`.
 2. Download the CA from `http://<your-ip>:9090/api/ca` (no token needed) and install it. Read [Security](#security) first.
-3. To use the GUI on the phone, open the printed link once. It stores the token as a cookie and drops it from the URL. Without it the phone sees a "Token required" page. `peeling-machine api url --api-addr <your-ip>:9090` prints the link again.
+3. To use the GUI on the phone, open the printed link once. It swaps the token for a session cookie and drops it from the URL; after restarting Peeling Machine, open the link again. Without it the phone sees a "Token required" page. `peeling-machine api url --api-addr <your-ip>:9090` prints the link again.
 
 Only do this on a network you trust: anyone who can reach the proxy port can use it as an open proxy, and their traffic is captured. Stop the process or go back to the defaults when you're done.
 
@@ -188,13 +188,13 @@ Before you install the CA, understand:
 The API serves decrypted traffic, so it is locked down:
 
 - **Loopback by default.** `--proxy-addr` / `--api-addr` default to `127.0.0.1`. Other interfaces are an explicit opt-in that prints a `WARN:` (see [Phones and other devices](#phones-and-other-devices-lan-opt-in)).
-- **API token.** Generated on first run in `~/.peeling-machine/api-token` (mode `0600`) and required on `/api/*`, except `/api/ca` and `/api/health`. Scripts send `Authorization: Bearer $(peeling-machine api token)`. The GUI gets it as an `HttpOnly`, `SameSite=Strict` cookie when a page is served to a browser on the same machine. Other devices must open the token link once. Delete the file to rotate the token.
+- **API token.** Generated on first run in `~/.peeling-machine/api-token` (mode `0600`) and required on `/api/*`, except `/api/ca` and `/api/health`. Scripts send `Authorization: Bearer $(peeling-machine api token)`. The GUI never sees the token: when a browser on the same machine opens a page, it gets an `HttpOnly`, `SameSite=Strict` session cookie holding a separate random secret that lives only as long as the server process. Other devices trade the token for that cookie by opening the token link once (again after each restart). Delete the file to rotate the token.
 - **DNS-rebinding protection.** The API port only answers `Host` headers that are `localhost`, an IP address, or the `--api-addr` host.
 - **CORS.** Only exact `localhost` / `127.0.0.1` / `[::1]` origins, without credentials. `http://localhost.evil.com` doesn't match.
 - **CSRF.** The cookie only counts on same-origin requests (`Sec-Fetch-Site` / `Origin`), so a page on another `localhost` port can't act through it. The Vite dev proxy adds the token only to same-origin requests.
 - **No proxying into itself.** The proxy refuses requests to its own API or proxy port on this machine (`502`), so a device using the proxy can't pick up the GUI cookie through it. Clients on other machines can't reach this machine's loopback through the proxy at all, which keeps Vite and other local-only services off the LAN.
 
-What the token does *not* cover: programs running as you on the same machine can read the token file, or load the GUI from loopback and receive the cookie. It keeps out web pages and other devices, not local software.
+What the token does *not* cover: programs running as you on the same machine can read the token file. Any local program (including other users' on a shared machine) can load the GUI from loopback and receive a session cookie, which works on the API until the server exits; it does not reveal the token. It keeps out web pages and other devices, not local software.
 
 Full details in [`docs/api.md`](docs/api.md#authentication).
 
