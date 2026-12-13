@@ -1,6 +1,10 @@
 // Mirrors internal/capture.Exchange — see docs/api.md.
 export type HeaderPair = [string, string];
 
+// pending: request forwarded, no response yet; receiving: headers in, body
+// streaming; done: finished (successfully or with error).
+export type ExchangeState = 'pending' | 'receiving' | 'done';
+
 export interface Exchange {
   id: number;
   started_at: string;
@@ -17,4 +21,25 @@ export interface Exchange {
   resp_body?: string;
   resp_truncated?: boolean;
   error?: string;
+  // Absent on servers that predate live exchanges; treat that as 'done'.
+  state?: ExchangeState;
+  // Stream content types only: [captured bytes so far, ms since started_at].
+  resp_timing?: [number, number][];
+}
+
+// A body with its Content-Encoding undone (GET /api/exchanges/{id}?decode=1).
+export interface DecodedBody {
+  encoding: string;
+  body?: string;
+  truncated?: boolean;
+  error?: string;
+}
+
+export interface DecodedExchange extends Exchange {
+  req_decoded?: DecodedBody;
+  resp_decoded?: DecodedBody;
+}
+
+export function isDone(ex: Exchange): boolean {
+  return (ex.state ?? 'done') === 'done';
 }
