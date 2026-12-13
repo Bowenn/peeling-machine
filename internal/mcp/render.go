@@ -1,0 +1,259 @@
+package mcp
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/bowen/peeling-machine/internal/capture"
+)
+
+// Summary is one exchange in a list: enough to pick one for get_exchange.
+type Summary struct {
+	ID            uint64    `json:"id"`
+	StartedAt     time.Time `json:"started_at"`
+	Method        string    `json:"method"`
+	URL           string    `json:"url"`
+	Status        int       `json:"status" jsonschema:"response status; 0 when there is no response (yet, or because of an error)"`
+	State         string    `json:"state" jsonschema:"pending (no response yet), receiving (body still streaming) or done"`
+	DurationMS    int64     `json:"duration_ms"`
+	ContentType   string    `json:"content_type,omitempty" jsonschema:"response Content-Type"`
+	ReqBytes      int       `json:"req_bytes" jsonschema:"captured request body size"`
+	RespBytes     int       `json:"resp_bytes" jsonschema:"captured response body size (still encoded, if compressed)"`
+	ReqTruncated  bool      `json:"req_truncated,omitempty" jsonschema:"request body was longer than the capture cap"`
+	RespTruncated bool      `json:"resp_truncated,omitempty" jsonschema:"response body was longer than the capture cap"`
+	Error         string    `json:"error,omitempty" jsonschema:"upstream failure, if any"`
+	ReplayOf      uint64    `json:"replay_of,omitempty" jsonschema:"id of the exchange this one replays"`
+}
+
+func exchangeURL(ex *Exchange) string {
+	scheme := ex.Scheme
+	if scheme == "" {
+		scheme = "http"
+	}
+	return scheme + "://" + ex.Host + ex.Path
+}
+
+func summarize(ex *Exchange) Summary {
+	return Summary{
+		ID:            ex.ID,
+		StartedAt:     ex.StartedAt,
+		Method:        ex.Method,
+		URL:           exchangeURL(ex),
+		Status:        ex.Status,
+		State:         ex.State,
+		DurationMS:    ex.DurationMS,
+		ContentType:   headerValue(ex.RespHeaders, "Content-Type"),
+		ReqBytes:      len(ex.ReqBody),
+		RespBytes:     len(ex.RespBody),
+		ReqTruncated:  ex.ReqTruncated,
+		RespTruncated: ex.RespTruncated,
+		Error:         ex.Error,
+		ReplayOf:      ex.ReplayOf,
+	}
+}
+
+// Body rendering limits.
+const (
+	DefaultMaxBodyBytes = 16 << 10
+	MaxMaxBodyBytes     = 1 << 20
+	hexPreviewBytes     = 256
+)
+
+// renderOptions controls renderDetail.
+type renderOptions struct {
+	part     string // "both" | "request" | "response" | "none"
+	maxBody  int
+	redactor *Redactor
+}
+
+// renderDetail is the text an agent gets from get_exchange.
+func renderDetail(d *Detail, o renderOptions) string {
+	ex := &d.Exchange
+	var b strings.Builder
+	fmt.Fprintf(&b, "Exchange %d: %s %s\n", ex.ID, ex.Method, exchangeURL(ex))
+	status := "no response"
+	if ex.Status != 0 {
+		status = fmt.Sprintf("%d %s", ex.Status, http.StatusText(ex.Status))
+	}
+	fmt.Fprintf(&b, "Status: %s | state: %s | duration: %d ms | started: %s\n",
+		status, ex.State, ex.DurationMS, ex.StartedAt.UTC().Format(time.RFC3339Nano))
+	if ex.ReplayOf != 0 {
+		fmt.Fprintf(&b, "Replay of exchange %d\n", ex.ReplayOf)
+	}
+	if ex.Error != "" {
+		fmt.Fprintf(&b, "Error: %s\n", ex.Error)
+	}
+
+	anyRedacted := false
+	section := func(title string, h capture.Header, body []byte, truncated bool, dec *capture.DecodedBody, showBody bool) {
+		rh, red := o.redactor.Header(h)
+		anyRedacted = anyRedacted || red
+		fmt.Fprintf(&b, "\n=== %s headers ===\n", title)
+		writeHeaders(&b, rh)
+		if showBody {
+			fmt.Fprintf(&b, "\n=== %s body ===\n", title)
+			b.WriteString(renderBody(body, truncated, dec, headerValue(h, "Content-Type"), o.maxBody))
+		}
+	}
+	showReq := o.part == "both" || o.part == "request"
+	showResp := o.part == "both" || o.part == "response"
+	section("Request", ex.ReqHeaders, ex.ReqBody, ex.ReqTruncated, d.ReqDecoded, showReq)
+	if ex.Status != 0 || len(ex.RespHeaders) > 0 {
+		section("Response", ex.RespHeaders, ex.RespBody, ex.RespTruncated, d.RespDecoded, showResp)
+	} else {
+		b.WriteString("\n=== Response ===\n(none")
+		if ex.State != capture.StateDone {
+			b.WriteString(" yet: the exchange is still in flight")
+		}
+		b.WriteString(")\n")
+	}
+	if anyRedacted {
+		b.WriteString("\nNote: sensitive header values are shown as [redacted]. The user can restart the MCP server with --mcp-show-secrets to reveal them.\n")
+	}
+	return b.String()
+}
+
+func writeHeaders(b *strings.Builder, h capture.Header) {
+	if len(h) == 0 {
+		b.WriteString("(none)\n")
+		return
+	}
+	// The API does not keep the order between header names; sort by name for
+	// a stable view, keeping repeated values in their received order.
+	hs := append(capture.Header(nil), h...)
+	sort.SliceStable(hs, func(i, j int) bool { return strings.ToLower(hs[i][0]) < strings.ToLower(hs[j][0]) })
+	for _, kv := range hs {
+		fmt.Fprintf(b, "%s: %s\n", kv[0], kv[1])
+	}
+}
+
+// renderBody turns a captured body into agent-readable text: decoded if it
+// had a Content-Encoding, pretty-printed if JSON, a hex preview if binary,
+// and never longer than max bytes (plus notes).
+func renderBody(raw []byte, captureTruncated bool, dec *capture.DecodedBody, contentType string, max int) string {
+	var notes []string
+	body := raw
+	if dec != nil {
+		switch {
+		case len(dec.Body) > 0:
+			body = dec.Body
+			notes = append(notes, fmt.Sprintf("decoded from Content-Encoding %q (%d bytes captured on the wire)", dec.Encoding, len(raw)))
+			if dec.Error != "" {
+				notes = append(notes, fmt.Sprintf("decoding stopped early (%s); this is what was recovered", dec.Error))
+			}
+			if dec.Truncated {
+				notes = append(notes, "decoded output stopped at the API's 8 MiB decode cap")
+			}
+		case dec.Error != "":
+			notes = append(notes, fmt.Sprintf("could not undo Content-Encoding %q (%s); showing the raw captured bytes", dec.Encoding, dec.Error))
+		}
+	}
+	if len(body) == 0 {
+		return "(empty)\n"
+	}
+	if captureTruncated {
+		notes = append(notes, fmt.Sprintf("the capture is incomplete: the real body was longer than the %d bytes Peeling Machine stored (--body-cap)", len(raw)))
+	}
+
+	var b strings.Builder
+	desc := fmt.Sprintf("%d bytes", len(body))
+	if contentType != "" {
+		desc += ", " + contentType
+	}
+
+	if isText(body) {
+		text := string(body)
+		pretty := false
+		if looksJSON(contentType, body) {
+			var buf bytes.Buffer
+			if json.Indent(&buf, body, "", "  ") == nil {
+				text, pretty = buf.String(), true
+			}
+		}
+		if pretty {
+			desc += ", JSON pretty-printed"
+		}
+		fmt.Fprintf(&b, "(%s)\n", desc)
+		for _, n := range notes {
+			fmt.Fprintf(&b, "[%s]\n", n)
+		}
+		shown := text
+		if len(text) > max {
+			shown = cutUTF8(text, max)
+		}
+		b.WriteString(shown)
+		if !strings.HasSuffix(shown, "\n") {
+			b.WriteByte('\n')
+		}
+		if len(shown) < len(text) {
+			what := "body"
+			if pretty {
+				what = "pretty-printed body"
+			}
+			fmt.Fprintf(&b, "[truncated: showing the first %d of %d bytes of the %s; call again with a larger max_body_bytes (up to %d) to see more]\n",
+				len(shown), len(text), what, MaxMaxBodyBytes)
+		}
+		return b.String()
+	}
+
+	n := min(len(body), hexPreviewBytes, max)
+	fmt.Fprintf(&b, "(%s, binary)\n", desc)
+	for _, note := range notes {
+		fmt.Fprintf(&b, "[%s]\n", note)
+	}
+	b.WriteString(hex.Dump(body[:n]))
+	if n < len(body) {
+		fmt.Fprintf(&b, "[binary body: hex dump of the first %d of %d bytes]\n", n, len(body))
+	}
+	return b.String()
+}
+
+// isText reports whether body is UTF-8 text: valid UTF-8 (a rune cut by the
+// capture cap at the very end is allowed) without NUL bytes or many other
+// control characters.
+func isText(body []byte) bool {
+	if bytes.IndexByte(body, 0) >= 0 {
+		return false
+	}
+	check := body
+	for i := 0; i < utf8.UTFMax-1 && len(check) > 0 && !utf8.Valid(check); i++ {
+		check = check[:len(check)-1]
+	}
+	if !utf8.Valid(check) {
+		return false
+	}
+	ctrl := 0
+	for _, c := range check {
+		if c < 0x20 && c != '\n' && c != '\r' && c != '\t' && c != '\f' && c != 0x1b {
+			ctrl++
+		}
+	}
+	return ctrl*100 <= len(check) // at most 1%
+}
+
+func looksJSON(contentType string, body []byte) bool {
+	if strings.Contains(strings.ToLower(contentType), "json") && !strings.Contains(strings.ToLower(contentType), "ndjson") &&
+		!strings.Contains(strings.ToLower(contentType), "jsonl") && !strings.Contains(strings.ToLower(contentType), "json-seq") {
+		return true
+	}
+	t := bytes.TrimSpace(body)
+	return len(t) > 0 && (t[0] == '{' || t[0] == '[')
+}
+
+// cutUTF8 returns s cut to at most n bytes without splitting a rune.
+func cutUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
