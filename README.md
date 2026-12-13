@@ -12,8 +12,9 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Root CA is auto-generated on first run; per-host leaf certs are signed on demand. CA download is gated behind a two-checkbox interstitial and the CLI `ca export` emits a `WARN:` banner on stderr.
 - A React + TypeScript GUI (in `web/`) is embedded into the Go binary via `//go:embed` and served from the API port — `go build` ships a single self-contained binary.
 - The proxy can chain upstream via a single `--upstream-http` / `--upstream-socks5`, or via a JSON rules file (`--proxies-config`) that maps host globs to upstreams with hot reload.
+- Any captured request can be replayed, unchanged or edited (method, URL, headers, body), from the GUI or the API. Replays go through the same upstream and capture path as live traffic and show up as new exchanges marked ↻ and linked to their original.
 
-Still planned, in three tracks: capture & network control (replay, breakpoints with manual request ordering, rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (body viewers, filters, views, toolbox, phone pairing), and third-party use (MCP server for AI agents, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned, in three tracks: capture & network control (breakpoints with manual request ordering, rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (body viewers, filters, views, toolbox, phone pairing), and third-party use (MCP server for AI agents, VS Code extension). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -111,6 +112,37 @@ For finer control, point `--proxies-config` at a JSON file that maps host globs 
 
 Rules are evaluated top to bottom, first match wins, and edits to the file are picked up within a couple of seconds — no restart. A broken edit keeps the previous ruleset serving. Full schema in [`docs/proxies.md`](docs/proxies.md).
 
+## Replaying requests
+
+Select an exchange in the GUI, then:
+
+- **↻ Replay** sends the captured request again, unchanged.
+- **Edit & Replay** opens an editor for the method, URL, headers (toggle, edit, add, remove) and body, then sends your version. ⌘/Ctrl + Enter sends.
+
+Either way the result is a new exchange marked **↻** in the list; its detail pane links back to the original ("replay of #N"). Replays use the current upstream setting (direct, `--upstream-*` or `--proxies-config`) and the same capture cap as live traffic. A few things to know:
+
+- If the original request body was larger than `--body-cap`, only its first part was stored. Replay asks before sending that truncated body; Edit & Replay warns and sends what is in the editor.
+- The response is read only up to `--body-cap`, so replaying an endless stream (SSE) finishes once the cap is reached and is marked truncated.
+- WebSocket upgrades are not replayed as tunnels; binary request bodies can be resent but not edited.
+
+From a script (both endpoints need `Content-Type: application/json`):
+
+```bash
+# Re-send exchange 42 unchanged
+curl -X POST -H 'Content-Type: application/json' http://localhost:9090/api/exchanges/42/replay
+
+# Send an edited request (body is base64) and link it to exchange 42
+curl -X POST -H 'Content-Type: application/json' http://localhost:9090/api/replay -d '{
+  "method": "PUT",
+  "url": "https://api.example.com/items/1",
+  "headers": [["Content-Type", "application/json"]],
+  "body": "'"$(printf '{"n":2}' | base64)"'",
+  "replay_of": 42
+}'
+```
+
+Both return the new exchange as JSON, with `replay_of` set. Details in [`docs/api.md`](docs/api.md).
+
 ## Security
 
 Peeling Machine's root CA is an **attack primitive**. Any device that trusts it will accept forged certificates for **any** hostname from this process, which lets Peeling Machine decrypt every TLS connection on that device — not just traffic you intentionally route through the proxy.
@@ -140,6 +172,8 @@ The GUI contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 | `GET` | `/api/exchanges?limit=100` | newest-first list of captured exchanges |
 | `GET` | `/api/exchanges/{id}` | full detail for one exchange |
 | `DELETE` | `/api/exchanges` | clear the in-memory buffer |
+| `POST` | `/api/exchanges/{id}/replay` | re-send a captured request; returns the new exchange (`replay_of` set) |
+| `POST` | `/api/replay` | send an ad-hoc / edited request (method, url, headers, base64 body) |
 | `GET` | `/api/stream` | Server-Sent Events — one event per new exchange |
 | `GET` | `/api/ca` | download the root CA as PEM |
 | `GET` | `/api/health` | liveness probe |
