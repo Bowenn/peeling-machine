@@ -85,6 +85,9 @@ func run(args []string) error {
 	if err != nil {
 		return fmt.Errorf("upstream: %w", err)
 	}
+	// Never forward to our own listeners: the API trusts loopback peers with
+	// the GUI cookie, and proxied requests arrive from loopback.
+	upstream = transport.GuardSelf(upstream, cfg.APIAddr, cfg.ProxyAddr)
 
 	token, err := api.LoadOrCreateToken(cfg.CADir)
 	if err != nil {
