@@ -76,8 +76,9 @@ cat ~/.peeling-machine/api-token   # same thing
 - `/assets/*` (hashed build output) is never gated.
 - In the Vite dev server (`:5173`) the page isn't served by Go, so there is no
   cookie; the Vite proxy reads the token file and adds the `Authorization`
-  header to `/api` requests instead, applying the same same-origin rule.
-  Cross-origin requests are forwarded without it and get `401`.
+  header to `/api` requests instead, applying the same same-origin rule and
+  only for peers on loopback (so `vite --host` doesn't hand the token to the
+  LAN). Other requests are forwarded without it and get `401`.
 
 Because loopback peers are trusted with the cookie, the proxy never forwards
 into it:
@@ -90,12 +91,16 @@ into it:
   that resolves to one of them) fail the same way. That keeps the Vite dev
   server and other loopback-only services off the LAN when the proxy is on
   it. Clients on this machine can still proxy to local dev servers.
-  For such clients the proxy resolves the destination name itself (at most
-  5 s) before handing the request to any upstream, so the check holds with
-  `--upstream-http`, `--upstream-socks5` and `--proxies-config` too, where
-  the upstream would otherwise do the resolving. A name this machine's
-  resolver reports as not found is passed on (the upstream may know it);
-  any other lookup failure refuses the request.
+
+  Names are checked when the request arrives, whatever the upstream: the
+  proxy resolves the name itself (at most 5 s) before handing the request on,
+  so the check holds with `--upstream-http`, `--upstream-socks5` and
+  `--proxies-config`, where the upstream would otherwise do the resolving
+  (an upstream on this machine, such as `ssh -D`, would connect back into
+  loopback). A name this machine's resolver reports as not found is passed
+  on, since the upstream may know it; any other lookup failure refuses the
+  request. Direct connections are checked again at dial time, which also
+  catches a name whose DNS answer changes between the two lookups.
 
 **Failures.** A missing or wrong token on `/api/*` answers
 `401 Unauthorized` with `WWW-Authenticate: Bearer realm="peeling-machine"`

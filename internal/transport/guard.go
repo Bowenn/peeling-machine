@@ -67,10 +67,11 @@ func clientIsRemote(ctx context.Context) bool {
 // request's context, capped at resolveTimeout) and refuses it if any
 // address is loopback or unspecified. HTTP and SOCKS5 upstreams resolve
 // names on the upstream, so a check at dial time (Direct's) would never see
-// them; an upstream running on this machine would otherwise carry
-// 127.0.0.1.nip.io to our loopback. A name our resolver reports as not
-// found passes, since an upstream may know names this machine doesn't. A
-// name that changes its answer between our lookup and the upstream's (DNS
+// them; an upstream on this machine (ssh -D, a local corporate or VPN
+// proxy) would otherwise carry 127.0.0.1.nip.io back into our loopback.
+// A name our resolver reports as not found passes, since an upstream may
+// know names this machine doesn't; any other lookup failure refuses. A name
+// that changes its answer between our lookup and the upstream's (DNS
 // rebinding with a short TTL) is not covered for chained upstreams; Direct
 // re-checks the dialled address.
 func GuardSelf(rt RoundTripper, addrs ...string) RoundTripper {
