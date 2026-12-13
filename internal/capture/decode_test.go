@@ -116,6 +116,20 @@ func TestDecodeBodyErrors(t *testing.T) {
 	}
 }
 
+func TestDecodeBodyStackLimits(t *testing.T) {
+	if _, _, err := DecodeBody("gzip, gzip, gzip, gzip", []byte("x"), 100); !errors.Is(err, ErrUnsupportedEncoding) {
+		t.Fatalf("too many codings: %v", err)
+	}
+	// An intermediate layer may not emit more than layerBudget*max bytes,
+	// even when the final layer turns it into almost no output: here the
+	// intermediate stream is ~2 MiB of empty gzip members.
+	intermediate := bytes.Repeat(gzipBytes(t, nil), 100000)
+	out, _, err := DecodeBody("gzip, gzip", gzipBytes(t, intermediate), 1000)
+	if !errors.Is(err, errLayerBudget) || len(out) != 0 {
+		t.Fatalf("want errLayerBudget, got %v (%d bytes)", err, len(out))
+	}
+}
+
 func TestHasContentCoding(t *testing.T) {
 	for v, want := range map[string]bool{"": false, "identity": false, " gzip ": true, "identity, br": true} {
 		if got := HasContentCoding(v); got != want {

@@ -27,8 +27,19 @@ type DecodedBody struct {
 // ErrUnsupportedEncoding is returned for a content coding DecodeBody does not know.
 var ErrUnsupportedEncoding = errors.New("unsupported content encoding")
 
-// zstdMaxMemory bounds the window a zstd frame may ask the decoder to allocate.
-const zstdMaxMemory = 64 << 20
+const (
+	// zstdMaxWindow is the largest window a zstd frame may ask for; RFC 9659
+	// caps HTTP zstd at 8 MiB.
+	zstdMaxWindow = 8 << 20
+	// maxCodings bounds stacked codings ("gzip, br, ..."); real servers use one.
+	maxCodings = 3
+	// layerBudget is how many bytes an intermediate layer may emit, as a
+	// multiple of the output cap, so a stack of codings cannot burn CPU on a
+	// huge hidden intermediate stream that yields little final output.
+	layerBudget = 4
+)
+
+var errLayerBudget = errors.New("intermediate decoded stream exceeds budget")
 
 // DecodeBody undoes the codings in a Content-Encoding header value (applied
 // left to right, so undone right to left) and returns at most max bytes of
@@ -38,6 +49,12 @@ const zstdMaxMemory = 64 << 20
 // should show out even when err != nil.
 func DecodeBody(contentEncoding string, body []byte, max int64) (out []byte, truncated bool, err error) {
 	codings := parseCodings(contentEncoding)
+	if len(codings) > maxCodings {
+		return nil, false, fmt.Errorf("%w: more than %d stacked codings", ErrUnsupportedEncoding, maxCodings)
+	}
+	if max <= 0 {
+		max = 1
+	}
 	var r io.Reader = bytes.NewReader(body)
 	var closers []func()
 	defer func() {
@@ -46,6 +63,9 @@ func DecodeBody(contentEncoding string, body []byte, max int64) (out []byte, tru
 		}
 	}()
 	for i := len(codings) - 1; i >= 0; i-- {
+		if i < len(codings)-1 {
+			r = &budgetReader{r: r, left: layerBudget * max}
+		}
 		switch codings[i] {
 		case "gzip", "x-gzip":
 			zr, err := gzip.NewReader(r)
@@ -58,7 +78,7 @@ func DecodeBody(contentEncoding string, body []byte, max int64) (out []byte, tru
 		case "br":
 			r = brotli.NewReader(r)
 		case "zstd":
-			zr, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(zstdMaxMemory))
+			zr, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(zstdMaxWindow))
 			if err != nil {
 				return nil, false, fmt.Errorf("zstd: %w", err)
 			}
@@ -68,14 +88,29 @@ func DecodeBody(contentEncoding string, body []byte, max int64) (out []byte, tru
 			return nil, false, fmt.Errorf("%w: %q", ErrUnsupportedEncoding, codings[i])
 		}
 	}
-	if max <= 0 {
-		max = 1
-	}
 	out, err = io.ReadAll(io.LimitReader(r, max+1))
 	if int64(len(out)) > max {
 		return out[:max], true, nil
 	}
 	return out, false, err
+}
+
+// budgetReader fails once more than left bytes have been read through it.
+type budgetReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (b *budgetReader) Read(p []byte) (int, error) {
+	if b.left <= 0 {
+		return 0, errLayerBudget
+	}
+	if int64(len(p)) > b.left {
+		p = p[:b.left]
+	}
+	n, err := b.r.Read(p)
+	b.left -= int64(n)
+	return n, err
 }
 
 // Values returns every value of the named header, case-insensitively, in order.
