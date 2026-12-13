@@ -8,7 +8,7 @@ Peeling Machine is a local HTTP/HTTPS debugging proxy. It MITM-intercepts TLS us
 
 The codebase splits along two deliberately separated boundaries:
 
-- **Go core** (this repo): proxy, CA, capture store, API. Lives on two localhost ports.
+- **Go core** (this repo): proxy, CA, capture store, API. Lives on two loopback ports (`127.0.0.1:8080` / `127.0.0.1:9090`); other interfaces are an explicit opt-in.
 - **React GUI** (`web/`): Vite + React + TypeScript. Built artifacts in `web/dist` are embedded into the Go binary (`//go:embed` in `web/embed.go`) and served by `internal/api` at non-`/api/*` paths. Consumes the API contract in `docs/api.md`.
 
 ## Common Commands
@@ -17,8 +17,8 @@ The codebase splits along two deliberately separated boundaries:
 # Build everything
 go build ./...
 
-# Run the full test suite
-go test ./...
+# Run the full test suite (always with -race; it must pass)
+go test -race ./...
 
 # Run a single package's tests
 go test ./internal/proxy
@@ -26,8 +26,12 @@ go test ./internal/proxy
 # Run a single test by name
 go test ./internal/proxy -run TestHTTPSConnectIntercept
 
-# Run the proxy (defaults: proxy :8080, API :9090, CA under ~/.peeling-machine)
+# Run the proxy (defaults: proxy 127.0.0.1:8080, API 127.0.0.1:9090, CA + API token under ~/.peeling-machine)
 go run ./cmd/peeling-machine
+
+# Print the API token (for curl, scripts, the MCP server) / the GUI link with the token (for a phone)
+go run ./cmd/peeling-machine api token
+go run ./cmd/peeling-machine api url
 
 # Print root CA cert path (for installing into OS/browser trust store)
 go run ./cmd/peeling-machine ca export
@@ -46,7 +50,7 @@ The GUI uses pnpm; do not commit `package-lock.json` or `yarn.lock` (both are gi
 
 ## Architecture — the big picture
 
-The proxy is one `http.Server` on `:8080`; HTTPS is handled by hijacking `CONNECT`:
+The proxy is one `http.Server` on `127.0.0.1:8080`; HTTPS is handled by hijacking `CONNECT`:
 
 1. `cmd/peeling-machine` wires together `ca → capture → transport → proxy → api` and runs two goroutines (proxy port + API port).
 2. `internal/ca` — root CA is generated on first run under `~/.peeling-machine`; leaf certs are signed on demand (one ECDSA leaf key reused across all hosts) and cached in a `sync.Map`. The leaf key is re-generated per process — it never touches disk.
@@ -56,14 +60,16 @@ The proxy is one `http.Server` on `:8080`; HTTPS is handled by hijacking `CONNEC
    - Hop-by-hop headers (`Connection`, `Proxy-Connection`, `Upgrade`, etc.) are stripped in both directions per RFC 7230 §6.1.
 4. `internal/transport` — pluggable upstream. `Direct()` goes straight to origin; `HTTP(url)` chains through an upstream HTTP proxy (basic auth via URL userinfo → `Proxy-Authorization`); `SOCKS5(addr)` dials through a SOCKS5 proxy via `golang.org/x/net/proxy` wired as `DialContext`. `RulesFromFile(path, log)` loads a JSON rules file (schema in `docs/proxies.md`) whose entries map host globs to `via` strings (`direct` / `http[s]://…` / `socks5[h]://…`), then wraps the ruleset with a poll-based hot-reload watcher — a broken edit logs and keeps the previous ruleset. CLI precedence: `--proxies-config` > `--upstream-http` > `--upstream-socks5` > direct. The rest of the code holds only `RoundTripper`, so future chain types stay a one-line swap.
 5. `internal/capture` — bounded ring buffer of `Exchange` records (default 1000) plus a fanout `Subscribe()` channel. Proxy calls `Begin → SetReqBody → SetResponse → Finish`; `Finish` pushes to subscribers with a non-blocking send so a slow SSE client can't stall the proxy path.
-6. `internal/api` — separate `http.Server` on `:9090` (so the proxy port only speaks proxy protocol). Endpoints are frozen in `docs/api.md`. This server also mounts the embedded SPA at `/`: non-`/api/*` paths are served from `web.DistFS()`, with a fallback to `index.html` so the React app owns client-side routes. `assets/*` keeps strict 404s — hashed asset names must not be rewritten.
-7. `web/` — Vite + React + TypeScript GUI. `web/embed.go` uses `//go:embed all:dist` to bake the built app into the Go binary. A committed stub `web/dist/index.html` ensures `go build` works before the first `npm run build`; it is overwritten by every real build.
+6. `internal/api` — separate `http.Server` on `127.0.0.1:9090` (so the proxy port only speaks proxy protocol). Endpoints are frozen in `docs/api.md`. `auth.go` guards the whole port: a `Host` allowlist (localhost, IP literals, the configured API host) blocks DNS rebinding, and `/api/*` needs the token from `~/.peeling-machine/api-token` as `Authorization: Bearer` or the `pm_token_<port>` cookie. Serving a GUI page to a loopback peer sets that cookie; non-loopback peers must open `/?token=…` first. `/api/ca` and `/api/health` stay public. CORS allows exact loopback origins only, without credentials. This server also mounts the embedded SPA at `/`: non-`/api/*` paths are served from `web.DistFS()`, with a fallback to `index.html` so the React app owns client-side routes. `assets/*` keeps strict 404s — hashed asset names must not be rewritten.
+7. `web/` — Vite + React + TypeScript GUI. `web/embed.go` uses `//go:embed all:dist` to bake the built app into the Go binary. A committed placeholder `web/dist/index.html` (a "build the GUI with pnpm" page) ensures `go build` works before the first `pnpm run build`. Every real build overwrites it: run `git checkout web/dist/index.html` before committing, so the hashed build never lands in git.
 
 ## Key invariants
 
 - **Two ports, two roles.** `:8080` is a proxy listener and must never serve API traffic; `:9090` is the API and must never accept proxy requests. Keep handlers cleanly separated.
 - **Capture path must not block on consumers.** `capture.Store.Finish` fans out with `select { case ch <- ex: default: }` — preserve that. A hung SSE client must not back up the proxy.
 - **The `transport.RoundTripper` seam is the only place upstream proxy chaining plugs in.** Don't leak `http.Transport` into `internal/proxy`.
+- **Loopback is trusted only because the proxy can't reach the API.** The API gives the GUI cookie to loopback peers, and proxied requests arrive from loopback, so `main` wraps the upstream in `transport.GuardSelf(…, APIAddr, ProxyAddr)`. Anything new that sends requests on a user's behalf (replay, MCP) must go through that wrapped transport.
+- **Every `/api/*` route needs the token** unless it's added to `publicAPIPaths` in `internal/api/auth.go` on purpose. New routes get this for free from `guard`; tests that build `Server` without a `Token` run with auth off.
 - **Bodies are streamed; only the capture is capped.** `BodyCap` (default 1 MiB) bounds what gets stored + shown — `truncated=true` means the real body was longer. The forwarded body is never cut: responses stream to the client through a `TeeReader` into a `capBuffer` (`internal/proxy/body.go`), chunked when length is unknown, so SSE / long-poll / huge downloads work and memory stays O(BodyCap). Request bodies are peeked up to the cap, then the rest streams.
 - **A body-less request must forward `http.NoBody`.** Any non-nil empty reader makes Go's HTTP/2 transport send HEADERS without END_STREAM plus an empty DATA frame; some CDNs (seen on Baidu) reset such streams mid-response.
 - **Upstream body failures must surface as client failures.** If the upstream body errors mid-stream, abort the client connection (`panic(http.ErrAbortHandler)` on the plain path, drop the conn on the CONNECT path) — never deliver a short body that looks complete.
@@ -71,15 +77,16 @@ The proxy is one `http.Server` on `:8080`; HTTPS is handled by hijacking `CONNEC
 
 ## API contract
 
-`docs/api.md` is the contract between this Go core and the Phase 2 React GUI. Treat it as a schema: changes there should be paired with changes to `internal/api` and `internal/capture.Exchange`.
+`docs/api.md` is the contract between this Go core and its clients (the React GUI, scripts, and later the MCP server). Treat it as a schema: changes there should be paired with changes to `internal/api` and `internal/capture.Exchange`.
 
 ## Testing conventions
 
 - `internal/ca`: verify root is `IsCA`, reload produces identical cert, leaf chains to root and is cached.
 - `internal/capture`: ring wrap, eviction from `byID`, subscribe delivery, cancel-is-idempotent.
 - `internal/proxy`: two `httptest` servers (origin + proxy) with a shared trust pool — this is how HTTPS interception is exercised without a real CA install. `forwarding_test.go` pins the forwarding invariants: body-less GET reaches an HTTP/2 origin with `ContentLength==0`, mid-body upstream failure is a client read error, SSE first event arrives while the origin is still streaming, >10 MiB bodies pass intact with a capped capture, and raw bytes echo after a `101` on both the HTTPS and plain paths.
-- `internal/api`: hit endpoints through `httptest.Server`; SSE tests need a short `time.Sleep` before pushing to let the subscriber register.
-- `internal/transport`: `HTTP()` is exercised with an "upstream" `httptest` server that records the absolute-form RequestURI and forwards to a second origin server — proves the chain and that URL userinfo becomes `Proxy-Authorization`. `SOCKS5()` is tested at the constructor level (input parsing / error cases); wire-level SOCKS5 behavior is covered by `golang.org/x/net/proxy`. `Ruleset` / `WatchedRules` tests cover glob matching, JSON schema (happy path + all error cases with `DisallowUnknownFields`), first-match-wins dispatch via two `httptest` upstreams, synchronous `Reload()`, reload-failure-keeps-previous, and the poll goroutine end-to-end (short interval + explicit mtime bump so the test is portable across filesystems with coarse mtime granularity).
+- Run everything with `go test -race ./...`; the suite must stay race-clean. Don't let tests write fields a running goroutine reads; take them as constructor parameters (see `rulesFromFile` in `internal/transport/rules.go`).
+- `internal/api`: hit endpoints through `httptest.Server`; SSE tests need a short `time.Sleep` before pushing to let the subscriber register. `newAPI` runs with auth off; `auth_test.go` uses `newTokenAPI` for the token, cookie, Host allowlist and CORS cases (non-loopback peers via `httptest.NewRecorder` with a LAN `RemoteAddr`).
+- `internal/transport`: `HTTP()` is exercised with an "upstream" `httptest` server that records the absolute-form RequestURI and forwards to a second origin server — proves the chain and that URL userinfo becomes `Proxy-Authorization`. `SOCKS5()` is tested at the constructor level (input parsing / error cases); wire-level SOCKS5 behavior is covered by `golang.org/x/net/proxy`. `Ruleset` / `WatchedRules` tests cover glob matching, JSON schema (happy path + all error cases with `DisallowUnknownFields`), first-match-wins dispatch via two `httptest` upstreams, synchronous `Reload()`, reload-failure-keeps-previous, warn-once on broken edits and missing files, and the poll goroutine end-to-end (short interval passed to `rulesFromFile` + explicit mtime bump so the test is portable across filesystems with coarse mtime granularity). `GuardSelf` is table-tested against loopback / unspecified / `localhost` destinations on the guarded ports.
 
 ## Commit messages
 
@@ -97,8 +104,8 @@ Follow the existing history (`git log --oneline`):
 - The React app is a single-page dashboard: toolbar (filter / method / clear / CA download / SSE status), request list, detail pane with Request/Response tabs, headers table, and body viewer that auto-pretty-prints JSON and hex-dumps binary payloads.
 - `src/useLiveExchanges.ts` combines `GET /api/exchanges` for backfill with an `EventSource` on `/api/stream`; de-duplicates by `id` in case the two overlap.
 - Bodies from the API are base64-encoded `[]byte`. `src/body.ts` decodes to UTF-8 when possible, falling back to a hex preview.
-- In dev, Vite proxies `/api` → `:9090` (see `web/vite.config.ts`), so the browser sees a single origin either way (served by Go in prod, proxied by Vite in dev).
+- In dev, Vite proxies `/api` → `127.0.0.1:9090` (see `web/vite.config.ts`), so the browser sees a single origin either way (served by Go in prod, proxied by Vite in dev). The GUI code never handles the token: in prod it's an HttpOnly cookie, in dev the Vite proxy reads `~/.peeling-machine/api-token` and adds `Authorization: Bearer`. `PEELING_MACHINE_CA_DIR` / `PEELING_MACHINE_API_URL` override the token location and target.
 
 ## Out of scope (current phase)
 
-No persistence, no request replay / breakpoints / rewrite rules. These are tracked in `docs/plan.md`, not implemented here. Phases 1–3c and the streaming fix are shipped. Future work is split into three tracks (A capture & network control, B UI/UX, C third-party use: MCP, VS Code) plus a Track 0 hardening item, run in the order of the plan's Sequence table. Next up: Track 0 (localhost-only defaults, CORS/Host checks, API token), then A1 (replay).
+No persistence, no request replay / breakpoints / rewrite rules. These are tracked in `docs/plan.md`, not implemented here. Phases 1–3c, the streaming fix and Track 0 (hardening: loopback defaults, exact CORS, Host allowlist, API token) are shipped. Future work is split into three tracks (A capture & network control, B UI/UX, C third-party use: MCP, VS Code), run in the order of the plan's Sequence table.
