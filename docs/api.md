@@ -1,7 +1,7 @@
 # Peeling Machine — API Contract
 
 The Go backend exposes this contract to the React GUI and to other local
-clients (scripts, and later the MCP server). Changes require updating this
+clients (scripts, and the MCP server in [`mcp.md`](mcp.md)). Changes require updating this
 file together with `internal/api` and `internal/capture.Exchange`.
 
 ## Transport
