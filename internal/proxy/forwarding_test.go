@@ -68,18 +68,26 @@ func newPlainClient(t *testing.T, bodyCap int64) (*capture.Store, *http.Client) 
 	return store, &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
 }
 
-// waitForCapture polls until n exchanges are recorded; Finish can land a hair
-// after the client has its response.
+// waitForCapture polls until n exchanges are recorded and finished; Finish
+// can land a hair after the client has its response, and exchanges are
+// listed from the moment they start.
 func waitForCapture(t *testing.T, store *capture.Store, n int) []*capture.Exchange {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if exs := store.List(0); len(exs) >= n {
+		exs := store.List(0)
+		done := 0
+		for _, ex := range exs {
+			if ex.State == capture.StateDone {
+				done++
+			}
+		}
+		if done >= n && done == len(exs) {
 			return exs
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("want %d captures, got %d", n, len(store.List(0)))
+	t.Fatalf("want %d finished captures, got %d", n, len(store.List(0)))
 	return nil
 }
 

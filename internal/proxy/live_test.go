@@ -1,6 +1,8 @@
 package proxy
 
 import (
+	"bytes"
+	"compress/gzip"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -89,4 +91,47 @@ func TestStreamingExchangeIsLiveBeforeFinish(t *testing.T) {
 		store, client := newPlainClient(t, 1<<20)
 		check(t, store, client, origin.URL+"/events", release)
 	})
+}
+
+// Decoding is for display only: the client must receive the origin's
+// compressed bytes untouched, while the captured copy decodes to the plain
+// body.
+func TestCompressedBodyForwardedRawAndCaptureDecodes(t *testing.T) {
+	plain := strings.Repeat(`{"k":"compressible"}`, 200)
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	zw.Write([]byte(plain))
+	zw.Close()
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = w.Write(gz.Bytes())
+	}))
+	defer origin.Close()
+	store, client := newPlainClient(t, 1<<20)
+	// The client asks for gzip itself, so neither hop decompresses transparently.
+	client.Transport.(*http.Transport).DisableCompression = true
+
+	req, _ := http.NewRequest("GET", origin.URL+"/z", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !bytes.Equal(got, gz.Bytes()) || resp.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("client got %d bytes (encoding %q), want the origin's %d gzip bytes",
+			len(got), resp.Header.Get("Content-Encoding"), gz.Len())
+	}
+
+	ex := waitForCapture(t, store, 1)[0]
+	if !bytes.Equal(ex.RespBody, gz.Bytes()) {
+		t.Fatal("capture must hold the raw compressed bytes")
+	}
+	out, trunc, err := capture.DecodeBody(strings.Join(ex.RespHeaders.Values("Content-Encoding"), ", "), ex.RespBody, 1<<20)
+	if err != nil || trunc || string(out) != plain {
+		t.Fatalf("decoded capture: err=%v trunc=%v len=%d", err, trunc, len(out))
+	}
 }
