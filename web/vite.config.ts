@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import type { IncomingMessage } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defineConfig } from 'vite';
@@ -8,13 +9,30 @@ import react from '@vitejs/plugin-react';
 // GUI gets it as a cookie when Go serves the page; in dev Vite serves the
 // page, so the proxy below adds `Authorization: Bearer <token>` itself.
 // The token is re-read on every request, so it works even if the Go server
-// creates it after Vite starts. Set PEELING_MACHINE_CA_DIR if you run Go
+// creates it after Vite starts. It is only added to same-origin requests (see
+// sameOrigin), so a page on another origin can't use Vite as a token-adding
+// relay. Set PEELING_MACHINE_CA_DIR if you run Go
 // with a non-default --ca-dir.
 const caDir = process.env.PEELING_MACHINE_CA_DIR || join(homedir(), '.peeling-machine');
 const tokenPath = join(caDir, 'api-token');
 // Where the Go API listens; override with PEELING_MACHINE_API_URL if you run
 // it with a non-default --api-addr.
 const apiTarget = process.env.PEELING_MACHINE_API_URL || 'http://127.0.0.1:9090';
+
+// Same rule as the Go API's cookie check: refuse anything the browser marks
+// as cross-origin (Sec-Fetch-Site), or whose Origin isn't this dev server.
+// A page on another localhost port is "same-site", which is not enough.
+function sameOrigin(req: IncomingMessage): boolean {
+  const site = req.headers['sec-fetch-site'];
+  if (site && site !== 'same-origin' && site !== 'none') return false;
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
 
 function readToken(): string | undefined {
   try {
@@ -37,7 +55,8 @@ export default defineConfig({
         target: apiTarget,
         changeOrigin: false,
         configure: (proxy) => {
-          proxy.on('proxyReq', (proxyReq) => {
+          proxy.on('proxyReq', (proxyReq, req) => {
+            if (!sameOrigin(req)) return; // forwarded without a token: the API answers 401
             const token = readToken();
             if (token) proxyReq.setHeader('Authorization', `Bearer ${token}`);
           });
