@@ -6,6 +6,7 @@
 //	peeling-machine ca export        # print root CA cert path
 //	peeling-machine api token        # print the API token
 //	peeling-machine api url          # print the GUI link with the token
+//	peeling-machine mcp [flags]      # MCP server on stdio (docs/mcp.md)
 package main
 
 import (
@@ -27,6 +28,7 @@ import (
 	"github.com/bowen/peeling-machine/internal/ca"
 	"github.com/bowen/peeling-machine/internal/capture"
 	"github.com/bowen/peeling-machine/internal/config"
+	"github.com/bowen/peeling-machine/internal/mcp"
 	"github.com/bowen/peeling-machine/internal/proxy"
 	"github.com/bowen/peeling-machine/internal/transport"
 )
@@ -45,6 +47,8 @@ func run(args []string) error {
 			return runCA(args[1:])
 		case "api":
 			return runAPI(args[1:])
+		case "mcp":
+			return runMCP(args[1:])
 		case "run":
 			args = args[1:]
 		}
@@ -70,7 +74,7 @@ func run(args []string) error {
 	if fs.NArg() > 0 {
 		// Without this, `peeling-machine foo --api-addr x` would silently
 		// ignore every flag after the stray word.
-		return fmt.Errorf("unexpected argument %q (subcommands: run, ca export, api token, api url)", fs.Arg(0))
+		return fmt.Errorf("unexpected argument %q (subcommands: run, ca export, api token, api url, mcp)", fs.Arg(0))
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -304,4 +308,18 @@ func runAPI(args []string) error {
 		return fmt.Errorf("unknown api subcommand %q", sub)
 	}
 	return nil
+}
+
+// runMCP serves the read-only MCP tools on stdio against a running instance
+// (internal/mcp, docs/mcp.md).
+func runMCP(args []string) error {
+	cfg, err := config.Default()
+	if err != nil {
+		return err
+	}
+	err = mcp.Main(args, cfg.CADir, api.TokenFileName, os.Stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	return err
 }
