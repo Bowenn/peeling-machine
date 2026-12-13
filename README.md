@@ -153,14 +153,16 @@ Either way the result is a new exchange marked **↻** in the list; its detail p
 - The response is read only up to `--body-cap`, so replaying an endless stream (SSE) finishes once the cap is reached and is marked truncated.
 - WebSocket upgrades are not replayed as tunnels; binary request bodies can be resent but not edited.
 
-From a script (both endpoints need `Content-Type: application/json`):
+From a script (both endpoints need the [API token](#api-access)):
 
 ```bash
+AUTH="Authorization: Bearer $(peeling-machine api token)"
+
 # Re-send exchange 42 unchanged
-curl -X POST -H 'Content-Type: application/json' http://localhost:9090/api/exchanges/42/replay
+curl -X POST -H "$AUTH" http://localhost:9090/api/exchanges/42/replay
 
 # Send an edited request (body is base64) and link it to exchange 42
-curl -X POST -H 'Content-Type: application/json' http://localhost:9090/api/replay -d '{
+curl -X POST -H "$AUTH" -H 'Content-Type: application/json' http://localhost:9090/api/replay -d '{
   "method": "PUT",
   "url": "https://api.example.com/items/1",
   "headers": [["Content-Type", "application/json"]],

@@ -58,12 +58,7 @@ export async function replayExchange(
   opts: { allowTruncated?: boolean } = {},
 ): Promise<Exchange> {
   const q = opts.allowTruncated ? '?allow_truncated=true' : '';
-  // The server requires a JSON content type on replays (forces a CORS
-  // preflight for cross-site callers), even though this POST has no body.
-  const r = await fetch(`/api/exchanges/${id}/replay${q}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-  });
+  const r = await fetch(`/api/exchanges/${id}/replay${q}`, { method: 'POST' });
   if (!r.ok) throw await apiError(r, `replay ${id}`);
   return r.json();
 }

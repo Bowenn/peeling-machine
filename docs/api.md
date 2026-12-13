@@ -184,7 +184,7 @@ Responses:
   `/api/stream`). An upstream failure is still `200`: the exchange carries
   `error` and `status: 0`, the same as a failed live request.
 - `400` invalid id · `404` id not in the ring · `409` truncated request body
-  · `415` missing JSON content type · `503` replay not configured on this server.
+  · `503` replay not configured on this server.
 
 ### `POST /api/replay`
 
@@ -206,15 +206,18 @@ records it as a new exchange.
   is sent). `Content-Length` and `Transfer-Encoding` headers are ignored; the
   body decides them. An empty body is sent as no body at all.
 - Responses: `200` with the new `Exchange` (upstream failures included, as
-  above), `400` for invalid JSON / URL / method / header name or value, `415`
-  missing JSON content type, `503` when replay is not configured.
+  above), `400` for invalid JSON / URL / method / header name or value, `503`
+  when replay is not configured.
 
 Behavior shared by both replay endpoints:
 
-- Both require `Content-Type: application/json` (`415` otherwise), even the
-  body-less `/api/exchanges/{id}/replay`. A cross-site page can send a
-  text/plain or form POST without a CORS preflight; a JSON content type forces
-  the preflight. With curl: `-H 'Content-Type: application/json'`.
+- Both need the API token like every other `/api/*` route (see
+  [Authentication](#authentication)); the GUI cookie only counts on
+  same-origin requests, so a cross-site page cannot trigger a replay.
+- The replay is attributed to the API caller: a caller on another machine
+  (after the LAN opt-in) cannot replay into this machine's loopback, and no
+  replay can target Peeling Machine's own ports. Such a replay is recorded
+  with `error` set, like the same request sent through the proxy.
 - The request goes through the same path as live traffic: the current
   upstream transport (direct, `--upstream-*` or `--proxies-config` rules), the
   same capture (`--body-cap`), and the same hop-by-hop stripping

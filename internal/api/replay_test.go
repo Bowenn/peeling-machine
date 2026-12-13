@@ -14,6 +14,7 @@ import (
 
 	"github.com/bowen/peeling-machine/internal/capture"
 	"github.com/bowen/peeling-machine/internal/proxy"
+	"github.com/bowen/peeling-machine/internal/transport"
 )
 
 // seenRequest is what the echo origin observed.
@@ -251,29 +252,75 @@ func TestReplayAdHoc(t *testing.T) {
 	}
 }
 
-// Without application/json a cross-site page could POST without a preflight.
-func TestReplayRequiresJSONContentType(t *testing.T) {
-	origin := newEchoOrigin(t)
-	s, ts := newReplayAPI(t, 1<<20)
-	src := recordSource(s, "GET", origin.URL+"/", "", nil, false)
-	for _, ct := range []string{"", "text/plain", "application/x-www-form-urlencoded"} {
-		for _, path := range []string{"/api/replay", "/api/exchanges/" + strconv.FormatUint(src.ID, 10) + "/replay"} {
-			req, _ := http.NewRequest("POST", ts.URL+path, strings.NewReader(`{"url":"`+origin.URL+`/"}`))
-			if ct != "" {
-				req.Header.Set("Content-Type", ct)
-			}
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp.Body.Close()
-			if resp.StatusCode != http.StatusUnsupportedMediaType {
-				t.Fatalf("%s with %q: want 415, got %d", path, ct, resp.StatusCode)
-			}
+// A replay records the API caller as the client, so transport.GuardSelf
+// refuses a remote caller's replay into this machine's loopback, exactly as
+// it would refuse the same request sent through the proxy.
+func TestReplayFromRemoteCallerCannotReachLoopback(t *testing.T) {
+	origin := newEchoOrigin(t) // listens on 127.0.0.1
+	s, _ := newAPI(t)
+	s.Replayer = proxy.New("", s.CA, s.Store, transport.GuardSelf(&http.Transport{}), 1<<20, nil)
+	h := s.Handler()
+
+	send := func(remote string) capture.Exchange {
+		b, _ := json.Marshal(map[string]any{"url": origin.URL + "/"})
+		req := httptest.NewRequest("POST", "/api/replay", bytes.NewReader(b))
+		req.Host = "127.0.0.1:9090"
+		req.RemoteAddr = remote
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 200 {
+			t.Fatalf("%s: status %d %s", remote, rec.Code, rec.Body)
 		}
+		return decodeExchange(t, rec.Body.Bytes())
 	}
-	if len(origin.seen) != 0 {
-		t.Fatal("rejected replay reached the origin")
+
+	if ex := send("192.0.2.7:5555"); !strings.Contains(ex.Error, "loopback") || len(origin.seen) != 0 {
+		t.Fatalf("remote caller reached loopback: err=%q", ex.Error)
+	}
+	if ex := send("127.0.0.1:5555"); ex.Error != "" || ex.Status != 200 {
+		t.Fatalf("local caller: err=%q status=%d", ex.Error, ex.Status)
+	}
+}
+
+// Replay routes sit behind the API guard: no token or a cross-site cookie
+// must not make the proxy send anything.
+func TestReplayRequiresToken(t *testing.T) {
+	origin := newEchoOrigin(t)
+	s, ts := newTokenAPI(t)
+	s.Replayer = proxy.New("", s.CA, s.Store, &http.Transport{}, 1<<20, nil)
+	src := recordSource(s, "GET", origin.URL+"/", "", nil, false)
+	_, port, _ := strings.Cut(strings.TrimPrefix(ts.URL, "http://"), ":")
+	cookie := &http.Cookie{Name: "pm_token_" + port, Value: testToken}
+
+	for _, path := range []string{"/api/replay", "/api/exchanges/" + strconv.FormatUint(src.ID, 10) + "/replay"} {
+		before := len(origin.seen)
+		send := func(setup func(*http.Request)) int {
+			req, _ := http.NewRequest("POST", ts.URL+path, strings.NewReader(`{"url":"`+origin.URL+`/"}`))
+			req.Header.Set("Content-Type", "application/json")
+			setup(req)
+			resp := do(t, nil, req)
+			resp.Body.Close()
+			return resp.StatusCode
+		}
+		if got := send(func(*http.Request) {}); got != http.StatusUnauthorized {
+			t.Fatalf("%s without token: %d", path, got)
+		}
+		if got := send(func(r *http.Request) {
+			r.AddCookie(cookie)
+			r.Header.Set("Sec-Fetch-Site", "cross-site")
+			r.Header.Set("Origin", "https://evil.example")
+		}); got != http.StatusUnauthorized {
+			t.Fatalf("%s with cross-site cookie: %d", path, got)
+		}
+		if len(origin.seen) != before {
+			t.Fatalf("%s: refused replay reached the origin", path)
+		}
+		if got := send(func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+testToken) }); got != http.StatusOK {
+			t.Fatalf("%s with bearer: %d", path, got)
+		}
+		if got := send(func(r *http.Request) { r.AddCookie(cookie); r.Header.Set("Sec-Fetch-Site", "same-origin") }); got != http.StatusOK {
+			t.Fatalf("%s with same-origin cookie: %d", path, got)
+		}
 	}
 }
 
