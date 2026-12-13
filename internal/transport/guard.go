@@ -60,8 +60,17 @@ func clientIsRemote(ctx context.Context) bool {
 // to resolve to loopback are left to the API's Host allowlist, which rejects
 // them. Local clients may still reach other loopback ports, so debugging a
 // local dev server through the proxy keeps working.
+//
+// For rule 2, hostnames from remote clients are also resolved here, so a
+// name pointing at loopback (127.0.0.1.nip.io) is refused whichever upstream
+// is in use. That matters for a loopback upstream proxy (ssh -D, a local
+// corporate proxy), which would otherwise connect back into this machine.
+// A name that doesn't resolve here passes: it may only exist behind the
+// upstream. The upstream resolves again later, so a DNS server that answers
+// differently the second time can still win against a loopback upstream;
+// Direct() closes that gap for direct connections by checking at dial time.
 func GuardSelf(rt RoundTripper, addrs ...string) RoundTripper {
-	g := &selfGuard{rt: rt, ports: map[string]bool{}, names: map[string]bool{}}
+	g := &selfGuard{rt: rt, ports: map[string]bool{}, names: map[string]bool{}, lookup: net.DefaultResolver.LookupIPAddr}
 	for _, a := range addrs {
 		host, port, err := net.SplitHostPort(a)
 		if err != nil || port == "" {
@@ -76,9 +85,10 @@ func GuardSelf(rt RoundTripper, addrs ...string) RoundTripper {
 }
 
 type selfGuard struct {
-	rt    RoundTripper
-	ports map[string]bool
-	names map[string]bool
+	rt     RoundTripper
+	ports  map[string]bool
+	names  map[string]bool
+	lookup func(ctx context.Context, host string) ([]net.IPAddr, error)
 }
 
 func (g *selfGuard) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -95,11 +105,29 @@ func (g *selfGuard) RoundTrip(r *http.Request) (*http.Response, error) {
 		if g.ports[port] && (loopback || g.names[host]) {
 			return nil, ErrSelfRequest
 		}
-		if loopback && clientIsRemote(r.Context()) {
-			return nil, ErrLoopbackFromRemote
+		if clientIsRemote(r.Context()) {
+			if loopback || g.resolvesToLoopback(r.Context(), host) {
+				return nil, ErrLoopbackFromRemote
+			}
 		}
 	}
 	return g.rt.RoundTrip(r)
+}
+
+func (g *selfGuard) resolvesToLoopback(ctx context.Context, host string) bool {
+	if host == "" || net.ParseIP(host) != nil {
+		return false // IP literals were already judged by isLoopbackHost
+	}
+	addrs, err := g.lookup(ctx, host)
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if a.IP.IsLoopback() || a.IP.IsUnspecified() {
+			return true
+		}
+	}
+	return false
 }
 
 func normHost(h string) string { return strings.ToLower(strings.TrimSuffix(h, ".")) }

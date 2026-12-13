@@ -129,3 +129,38 @@ func TestDirectRefusesLoopbackDialForRemote(t *testing.T) {
 		t.Fatalf("remote client to a loopback-resolving name: err=%v, want ErrLoopbackFromRemote", err)
 	}
 }
+
+// TestGuardSelfResolvesNamesForRemote: with an upstream proxy (not Direct),
+// only GuardSelf stands between a LAN client and a name that resolves to
+// this machine's loopback.
+func TestGuardSelfResolvesNamesForRemote(t *testing.T) {
+	inner := &recordRT{}
+	g := GuardSelf(inner, "127.0.0.1:9090").(*selfGuard)
+	g.lookup = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		switch host {
+		case "rebind.example":
+			return []net.IPAddr{{IP: net.ParseIP("93.184.215.14")}, {IP: net.ParseIP("127.0.0.1")}}, nil
+		case "public.example":
+			return []net.IPAddr{{IP: net.ParseIP("93.184.215.14")}}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	try := func(client, url string) error {
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		req = req.WithContext(WithClientAddr(req.Context(), client))
+		_, err := g.RoundTrip(req)
+		return err
+	}
+	if err := try("192.168.1.20:51000", "http://rebind.example:5173/"); !errors.Is(err, ErrLoopbackFromRemote) {
+		t.Fatalf("remote -> loopback-resolving name: %v", err)
+	}
+	for _, u := range []string{"http://public.example/", "http://only-behind-upstream.corp/"} {
+		if err := try("192.168.1.20:51000", u); err != nil {
+			t.Fatalf("remote -> %s: %v", u, err)
+		}
+	}
+	// Local clients aren't resolved or restricted.
+	if err := try("127.0.0.1:50000", "http://rebind.example:5173/"); err != nil {
+		t.Fatalf("local -> loopback-resolving name: %v", err)
+	}
+}
