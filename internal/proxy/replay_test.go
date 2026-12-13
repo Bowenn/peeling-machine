@@ -65,8 +65,9 @@ func TestReplayBodylessGetReachesH2OriginWithoutBody(t *testing.T) {
 	if ex.ReplayOf != 7 || ex.Scheme != "https" || ex.Method != "GET" || ex.Path != "/a?b=1" {
 		t.Fatalf("exchange fields: %+v", ex)
 	}
-	if got, ok := store.Get(ex.ID); !ok || got != ex {
-		t.Fatal("replay was not recorded in the store")
+	// Get returns a snapshot copy, so compare contents, not pointers.
+	if got, ok := store.Get(ex.ID); !ok || got.ReplayOf != 7 || got.State != capture.StateDone || string(got.RespBody) != "ok v" {
+		t.Fatalf("replay was not recorded in the store: ok=%v %+v", ok, got)
 	}
 }
 

@@ -12,10 +12,13 @@ import (
 // large the real body is.
 
 // capBuffer keeps the first limit bytes written to it and discards the rest.
-// Writes never fail, so it is safe as the side of a TeeReader.
+// Writes never fail, so it is safe as the side of a TeeReader. onGrow, when
+// set, sees the buffer every time it grows (live capture updates); it must
+// not keep a reference that it writes through.
 type capBuffer struct {
-	buf   []byte
-	limit int64
+	buf    []byte
+	limit  int64
+	onGrow func(buf []byte)
 }
 
 func (c *capBuffer) Write(p []byte) (int, error) {
@@ -24,6 +27,9 @@ func (c *capBuffer) Write(p []byte) (int, error) {
 			room = int64(len(p))
 		}
 		c.buf = append(c.buf, p[:room]...)
+		if c.onGrow != nil && room > 0 {
+			c.onGrow(c.buf)
+		}
 	}
 	return len(p), nil
 }

@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { Exchange, HeaderPair } from '../types';
-import { decodeBody, findHeader, prettyPrintIfJSON } from '../body';
+import { isDone } from '../types';
 import { ApiError, replayExchange } from '../api';
+import { useDecodedBodies } from '../useDecodedBodies';
+import { useNow } from '../useNow';
+import { BodyViewer } from './viewers/BodyViewer';
 
 interface Props {
   exchange: Exchange | undefined;
@@ -25,6 +28,9 @@ export function ExchangeDetail({
   const [replayError, setReplayError] = useState<string | null>(null);
 
   useEffect(() => setReplayError(null), [exchange?.id]);
+  const decoded = useDecodedBodies(exchange);
+  const live = exchange ? !isDone(exchange) : false;
+  const now = useNow(live);
 
   if (!exchange) {
     return (
@@ -52,6 +58,8 @@ export function ExchangeDetail({
       setReplaying(false);
     }
   }
+
+  const elapsed = live ? Math.max(exchange.duration_ms, now - new Date(exchange.started_at).getTime()) : exchange.duration_ms;
 
   return (
     <div className="detail">
@@ -82,12 +90,15 @@ export function ExchangeDetail({
         <div className="meta-line">
           <span>#{exchange.id}</span>
           <span>{new Date(exchange.started_at).toLocaleTimeString()}</span>
-          <span>{exchange.duration_ms} ms</span>
+          <span>{elapsed} ms</span>
           {exchange.error ? (
             <span className="error">error: {exchange.error}</span>
+          ) : exchange.state === 'pending' ? (
+            <span className="live-text">waiting for response…</span>
           ) : (
             <span>status: {exchange.status}</span>
           )}
+          {exchange.state === 'receiving' && <span className="live-text">streaming…</span>}
           {exchange.replay_of ? (
             originalAvailable ? (
               <button
@@ -123,18 +134,36 @@ export function ExchangeDetail({
       </div>
 
       {tab === 'request' ? (
-        <Side
-          headers={exchange.req_headers}
-          body={exchange.req_body}
-          truncated={exchange.req_truncated}
-        />
+        <Side key={`${exchange.id}-req`} headers={exchange.req_headers}>
+          <BodyViewer
+            headers={exchange.req_headers}
+            body={exchange.req_body}
+            truncated={!!exchange.req_truncated}
+            decoded={decoded.data?.req_decoded}
+            decodeLoading={decoded.loading}
+            decodeError={decoded.error}
+            startedAt={exchange.started_at}
+            live={false}
+          />
+        </Side>
       ) : (
-        <Side
-          headers={exchange.resp_headers}
-          body={exchange.resp_body}
-          truncated={exchange.resp_truncated}
-          errorMsg={exchange.error}
-        />
+        <Side key={`${exchange.id}-resp`} headers={exchange.resp_headers} errorMsg={exchange.error}>
+          {exchange.state === 'pending' ? (
+            <div className="dim">Waiting for the response…</div>
+          ) : (
+            <BodyViewer
+              headers={exchange.resp_headers}
+              body={exchange.resp_body}
+              truncated={!!exchange.resp_truncated}
+              decoded={decoded.data?.resp_decoded}
+              decodeLoading={decoded.loading}
+              decodeError={decoded.error}
+              timing={exchange.resp_timing}
+              startedAt={exchange.started_at}
+              live={live}
+            />
+          )}
+        </Side>
       )}
     </div>
   );
@@ -142,19 +171,13 @@ export function ExchangeDetail({
 
 function Side({
   headers,
-  body,
-  truncated,
   errorMsg,
+  children,
 }: {
   headers: HeaderPair[] | undefined;
-  body: string | undefined;
-  truncated: boolean | undefined;
   errorMsg?: string;
+  children: React.ReactNode;
 }) {
-  const ct = findHeader(headers, 'content-type');
-  const decoded = decodeBody(body);
-  const display = decoded.isBinary ? decoded.text : prettyPrintIfJSON(decoded.text, ct);
-
   return (
     <div className="side">
       <section className="headers">
@@ -173,20 +196,9 @@ function Side({
       </section>
 
       <section className="body">
-        <h3>
-          Body{' '}
-          <span className="dim">
-            ({decoded.byteLength} bytes
-            {truncated ? ', truncated' : ''}
-            {decoded.isBinary ? ', binary — hex preview' : ''})
-          </span>
-        </h3>
+        <h3>Body</h3>
         {errorMsg && <div className="error-box">{errorMsg}</div>}
-        {decoded.byteLength === 0 && !errorMsg ? (
-          <div className="dim">(empty)</div>
-        ) : (
-          <pre className="body-pre">{display}</pre>
-        )}
+        {children}
       </section>
     </div>
   );
