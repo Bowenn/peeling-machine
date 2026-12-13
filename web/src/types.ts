@@ -2,8 +2,26 @@
 export type HeaderPair = [string, string];
 
 // pending: request forwarded, no response yet; receiving: headers in, body
-// streaming; done: finished (successfully or with error).
-export type ExchangeState = 'pending' | 'receiving' | 'done';
+// streaming; held: paused at a breakpoint (see `hold`); done: finished
+// (successfully or with error).
+export type ExchangeState = 'pending' | 'receiving' | 'held' | 'done';
+
+export type HoldPhase = 'request' | 'response';
+export type HoldOutcome = 'released' | 'edited' | 'timeout' | 'aborted' | 'client_gone';
+
+// A breakpoint hold on an exchange (current one, or finished with outcome).
+export interface HoldInfo {
+  id: number;
+  phase: HoldPhase;
+  rule_id: number;
+  held_at: string;
+  expires_at: string;
+}
+
+export interface HoldRecord extends HoldInfo {
+  released_at: string;
+  outcome: HoldOutcome;
+}
 
 export interface Exchange {
   id: number;
@@ -26,6 +44,11 @@ export interface Exchange {
   // Stream content types only: [captured bytes so far, ms since started_at].
   resp_timing?: [number, number][];
   replay_of?: number; // set on replays: id of the exchange this one resends
+  hold?: HoldInfo; // while state is 'held'
+  holds?: HoldRecord[]; // finished holds, oldest first
+  // Change counter: of two snapshots of one exchange, the higher rev is newer.
+  // Absent on servers that predate breakpoints.
+  rev?: number;
 }
 
 // A body with its Content-Encoding undone (GET /api/exchanges/{id}?decode=1).
@@ -52,4 +75,52 @@ export interface ReplayRequest {
   headers: HeaderPair[];
   body?: string; // base64
   replay_of?: number;
+}
+
+// Breakpoint rule — see docs/api.md "Breakpoints and the hold queue".
+export interface BreakpointRule {
+  id: number;
+  enabled: boolean;
+  phase: HoldPhase;
+  host?: string;
+  path?: string;
+  method?: string;
+  timeout_ms?: number;
+  name?: string;
+}
+
+// An item in the hold queue (GET /api/held, /api/held/{id}).
+export interface HeldItem {
+  id: number;
+  exchange_id: number;
+  phase: HoldPhase;
+  rule_id: number;
+  held_at: string;
+  expires_at: string;
+  method: string;
+  url: string;
+  status?: number;
+  headers: HeaderPair[];
+  body?: string; // base64, detail only
+  body_size: number;
+  body_truncated?: boolean;
+  body_complete: boolean;
+  body_allowed: boolean;
+}
+
+// Body of POST /api/held/{id}/release; absent fields keep what is held.
+export interface HoldEdit {
+  method?: string;
+  url?: string;
+  status?: number;
+  headers?: HeaderPair[];
+  body?: string; // base64
+}
+
+export interface HoldResult {
+  id: number;
+  exchange_id: number;
+  phase: HoldPhase;
+  outcome: HoldOutcome;
+  handed_off: boolean;
 }

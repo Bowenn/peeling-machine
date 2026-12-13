@@ -93,12 +93,21 @@ export function ExchangeDetail({
           <span>{elapsed} ms</span>
           {exchange.error ? (
             <span className="error">error: {exchange.error}</span>
-          ) : exchange.state === 'pending' ? (
+          ) : exchange.state === 'pending' || (exchange.state === 'held' && exchange.hold?.phase === 'request') ? (
             <span className="live-text">waiting for response…</span>
           ) : (
             <span>status: {exchange.status}</span>
           )}
           {exchange.state === 'receiving' && <span className="live-text">streaming…</span>}
+          {exchange.state === 'held' && exchange.hold && (
+            <span className="held-text">⏸ held at {exchange.hold.phase} breakpoint</span>
+          )}
+          {exchange.holds?.map((h) => (
+            <span key={h.id} className="dim" title={`hold #${h.id}, rule #${h.rule_id}`}>
+              ⏸ {h.phase} hold {((new Date(h.released_at).getTime() - new Date(h.held_at).getTime()) / 1000).toFixed(1)}s,{' '}
+              {h.outcome.replace('_', ' ')}
+            </span>
+          ))}
           {exchange.replay_of ? (
             originalAvailable ? (
               <button

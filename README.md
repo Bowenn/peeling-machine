@@ -4,7 +4,7 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 
 ## Status
 
-**Phases 1–2 + 3a–3c and Track 0 (hardening) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
+**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers) and A2 (breakpoints) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
 
 - HTTP and HTTPS traffic routed through the proxy is captured with full headers and bodies (stored copy capped at 1 MiB per body, flagged `truncated`).
 - Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap. WebSocket (`ws://` / `wss://`) upgrades are tunneled; only the handshake is captured.
@@ -16,8 +16,9 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - The proxy can chain upstream via a single `--upstream-http` / `--upstream-socks5`, or via a JSON rules file (`--proxies-config`) that maps host globs to upstreams with hot reload.
 - Both ports listen on loopback only by default, and the API requires a token. The GUI on the same machine is signed in automatically; see [API access](#api-access).
 - Any captured request can be replayed, unchanged or edited (method, URL, headers, body), from the GUI or the API. Replays go through the same upstream and capture path as live traffic and show up as new exchanges marked ↻ and linked to their original.
+- Breakpoints pause matching traffic before it goes upstream or before the response reaches the client. Held requests and responses can be inspected, edited, aborted, or released **in an order you choose**, which is how you reproduce race conditions in your own apps. Every hold auto-releases after a timeout.
 
-Still planned, in three tracks: capture & network control (breakpoints with manual request ordering, rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (filters, views, toolbox, phone pairing), and third-party use (MCP server for AI agents, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned, in three tracks: capture & network control (rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (filters, views, toolbox, phone pairing), and third-party use (MCP server for AI agents, VS Code extension). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -54,6 +55,7 @@ The repo ships a placeholder `web/dist/index.html` (a page that says to build th
 | `--upstream-http` | *(none)* | chain through an HTTP upstream proxy (e.g. `http://user:pass@host:8080`) |
 | `--upstream-socks5` | *(none)* | chain through a SOCKS5 proxy (e.g. `host:1080` or `socks5://user:pass@host:1080`) |
 | `--proxies-config` | *(none)* | JSON rules file for per-host upstream dispatch — see [`docs/proxies.md`](docs/proxies.md). Overrides the two flags above. |
+| `--hold-timeout` | `2m` | how long a breakpoint hold waits before it is released unchanged (rules can set their own) |
 
 ### Subcommands
 
@@ -175,6 +177,42 @@ curl -X POST -H "$AUTH" -H 'Content-Type: application/json' http://localhost:909
 
 Both return the new exchange as JSON, with `replay_of` set. Details in [`docs/api.md`](docs/api.md).
 
+## Breakpoints and request ordering
+
+Click **⏸ Breakpoints** in the toolbar. Add a rule: a phase, plus optional method, host glob (`*.example.com`) and path glob (`/api/*`, where `*` also crosses `/`):
+
+- **Request** phase pauses after the request is captured, before anything is sent upstream.
+- **Response** phase pauses when the upstream response headers arrive, before anything reaches the client. The body keeps downloading into a buffer meanwhile (up to `--body-cap`), so you can look at it.
+
+Matching exchanges stop in the **Held** queue (and get a ⏸ badge in the list). For each one you can:
+
+- **Release** it unchanged.
+- **Edit…** then release: method, URL, headers and body for a request; status, headers and body for a response. Only what you change is sent: a response released with header edits still streams its real body, while an edited body replaces it (exactly as typed, with a fresh `Content-Length`).
+- **Abort**: the client's connection is dropped with no response, as if the network failed, and the exchange is recorded with an error.
+
+To reproduce a race, let several requests pile up, drag them (or use ↑/↓) into the order you want, untick any you want to keep holding, and press **Release in this order**. Each one is let go only after the previous one is on the wire: its request written upstream, or its response written to the client. Two concurrent requests A and B, released B first, reach your server as B then A.
+
+Things to know:
+
+- **One connection is serial.** HTTP/1.1 sends one request at a time per connection, so you can reorder requests on different connections (separate `curl` runs, a browser's parallel connections), not two requests queued on the same keep-alive connection.
+- **Every hold times out** (`--hold-timeout`, default 2 minutes, or the rule's own timeout) and is then released unchanged, so a forgotten breakpoint can't hang your app.
+- Breakpoints also catch replays; the replay finishes once its hold ends. WebSocket upgrades are never held at the response phase.
+- Rules live in memory and are gone after a restart.
+
+From a script:
+
+```bash
+AUTH="Authorization: Bearer $(peeling-machine api token)"
+# Hold every response from /api/* for up to 30 s
+curl -H "$AUTH" -H 'Content-Type: application/json' http://localhost:9090/api/breakpoints \
+     -d '{"enabled": true, "phase": "response", "path": "/api/*", "timeout_ms": 30000}'
+curl -H "$AUTH" http://localhost:9090/api/held                    # what is held (hold ids)
+curl -H "$AUTH" -X POST http://localhost:9090/api/held/release \
+     -H 'Content-Type: application/json' -d '{"order": [7, 3]}'   # 7 goes first, then 3
+```
+
+Full details (edits, results, events) in [`docs/api.md`](docs/api.md#breakpoints-and-the-hold-queue).
+
 ## Security
 
 Peeling Machine's root CA is an **attack primitive**. Any device that trusts it will accept forged certificates for **any** hostname from this process, which lets Peeling Machine decrypt every TLS connection on that device — not just traffic you intentionally route through the proxy.
@@ -221,6 +259,10 @@ The contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 | `DELETE` | `/api/exchanges` | yes | clear the in-memory buffer |
 | `POST` | `/api/exchanges/{id}/replay` | yes | re-send a captured request; returns the new exchange (`replay_of` set) |
 | `POST` | `/api/replay` | yes | send an ad-hoc / edited request (method, url, headers, base64 body) |
+| `GET` `POST` `DELETE` | `/api/breakpoints` | yes | list / add / clear breakpoint rules; `PUT` / `DELETE /api/breakpoints/{id}` edit or remove one |
+| `GET` | `/api/held` | yes | the hold queue; `GET /api/held/{id}` adds the body |
+| `POST` | `/api/held/{id}/release` · `/api/held/{id}/abort` | yes | release one hold (optionally with edits) or drop its connection |
+| `POST` | `/api/held/release` | yes | release holds in an explicit order: `{"order": [ids…]}` |
 | `GET` | `/api/stream` | yes | Server-Sent Events — one event per finished exchange; `?live=1` adds `exchange_started` / `exchange_updated` |
 | `GET` | `/api/ca` | no | download the root CA as PEM |
 | `GET` | `/api/health` | no | liveness probe |
@@ -247,7 +289,8 @@ Layout:
 ```
 cmd/peeling-machine   CLI entrypoint, wires everything together
 internal/ca           root CA generate-or-load + on-demand leaf certs
-internal/proxy        HTTP + HTTPS MITM proxy, CONNECT handler
+internal/proxy        HTTP + HTTPS MITM proxy, CONNECT handler, breakpoint pause points
+internal/breakpoint   breakpoint rules and the hold queue (release / edit / abort / ordered release)
 internal/transport    pluggable upstream RoundTripper (direct today, chained proxies later)
 internal/capture      bounded ring buffer + fanout of Exchange records
 internal/api          REST + SSE server for the GUI; also serves the embedded SPA

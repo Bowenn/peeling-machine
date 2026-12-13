@@ -1,4 +1,12 @@
-import type { DecodedExchange, Exchange, ReplayRequest } from './types';
+import type {
+  BreakpointRule,
+  DecodedExchange,
+  Exchange,
+  HeldItem,
+  HoldEdit,
+  HoldResult,
+  ReplayRequest,
+} from './types';
 
 // When bundled and served by Go, the app is same-origin as the API (:9090).
 // In Vite dev, Vite proxies /api → :9090 (see vite.config.ts). Either way
@@ -86,4 +94,56 @@ export async function sendReplay(req: ReplayRequest): Promise<Exchange> {
   });
   if (!r.ok) throw await apiError(r, 'replay');
   return r.json();
+}
+
+// --- Breakpoints and the hold queue (docs/api.md) ---
+
+async function jsonCall<T>(what: string, url: string, init: RequestInit = {}, body?: unknown): Promise<T> {
+  if (body !== undefined) {
+    init.headers = { 'Content-Type': 'application/json' };
+    init.body = JSON.stringify(body);
+  }
+  const r = await fetch(url, init);
+  if (!r.ok) throw await apiError(r, what);
+  if (r.status === 204) return undefined as T;
+  return r.json();
+}
+
+export interface BreakpointList {
+  rules: BreakpointRule[];
+  default_timeout_ms: number;
+}
+
+export const listBreakpoints = () => jsonCall<BreakpointList>('list breakpoints', '/api/breakpoints');
+
+export const addBreakpoint = (rule: Omit<BreakpointRule, 'id'>) =>
+  jsonCall<BreakpointRule>('add breakpoint', '/api/breakpoints', { method: 'POST' }, rule);
+
+export const updateBreakpoint = (rule: BreakpointRule) =>
+  jsonCall<BreakpointRule>('update breakpoint', `/api/breakpoints/${rule.id}`, { method: 'PUT' }, rule);
+
+export const deleteBreakpoint = (id: number) =>
+  jsonCall<void>('delete breakpoint', `/api/breakpoints/${id}`, { method: 'DELETE' });
+
+export async function listHeld(): Promise<HeldItem[]> {
+  const j = await jsonCall<{ held: HeldItem[] }>('list held', '/api/held');
+  return j.held ?? [];
+}
+
+export const getHeld = (id: number) => jsonCall<HeldItem>(`held ${id}`, `/api/held/${id}`);
+
+export const releaseHeld = (id: number, edit?: HoldEdit) =>
+  jsonCall<HoldResult>(`release ${id}`, `/api/held/${id}/release`, { method: 'POST' }, edit);
+
+export const abortHeld = (id: number) =>
+  jsonCall<HoldResult>(`abort ${id}`, `/api/held/${id}/abort`, { method: 'POST' });
+
+export async function releaseHeldInOrder(order: number[]): Promise<HoldResult[]> {
+  const j = await jsonCall<{ released: HoldResult[] }>(
+    'release in order',
+    '/api/held/release',
+    { method: 'POST' },
+    { order },
+  );
+  return j.released;
 }

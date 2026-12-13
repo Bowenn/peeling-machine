@@ -11,6 +11,9 @@ interface Props {
   methodFilter: string;
   onMethodFilterChange: (v: string) => void;
   methods: string[];
+  heldCount: number;
+  breakpointsOpen: boolean;
+  onToggleBreakpoints: () => void;
   onClear: () => void;
 }
 
@@ -23,6 +26,9 @@ export function Toolbar({
   methodFilter,
   onMethodFilterChange,
   methods,
+  heldCount,
+  breakpointsOpen,
+  onToggleBreakpoints,
   onClear,
 }: Props) {
   const [caModalOpen, setCaModalOpen] = useState(false);
@@ -65,6 +71,16 @@ export function Toolbar({
       </span>
 
       <div className="spacer" />
+
+      <button
+        className={`btn bp-toggle ${heldCount > 0 ? 'has-held' : ''}`}
+        onClick={onToggleBreakpoints}
+        aria-pressed={breakpointsOpen}
+        title="Breakpoints and held requests"
+      >
+        ⏸ Breakpoints
+        {heldCount > 0 && <span className="bp-count">{heldCount}</span>}
+      </button>
 
       <button className="btn" onClick={() => setCaModalOpen(true)}>
         Download CA

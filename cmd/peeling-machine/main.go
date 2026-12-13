@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/bowen/peeling-machine/internal/api"
+	"github.com/bowen/peeling-machine/internal/breakpoint"
 	"github.com/bowen/peeling-machine/internal/ca"
 	"github.com/bowen/peeling-machine/internal/capture"
 	"github.com/bowen/peeling-machine/internal/config"
@@ -64,6 +65,7 @@ func run(args []string) error {
 	fs.StringVar(&cfg.UpstreamHTTP, "upstream-http", cfg.UpstreamHTTP, "chain through an HTTP upstream proxy, e.g. http://user:pass@host:8080")
 	fs.StringVar(&cfg.UpstreamSOCKS5, "upstream-socks5", cfg.UpstreamSOCKS5, "chain through a SOCKS5 proxy, e.g. host:1080 or socks5://user:pass@host:1080")
 	fs.StringVar(&cfg.ProxiesConfig, "proxies-config", cfg.ProxiesConfig, "JSON rules file for per-host upstream dispatch (see docs/proxies.md); overrides --upstream-http/--upstream-socks5")
+	fs.DurationVar(&cfg.HoldTimeout, "hold-timeout", cfg.HoldTimeout, "default time a breakpoint hold waits before it is released as-is (rules can set their own)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -99,6 +101,9 @@ func run(args []string) error {
 	apiSrv := api.New(cfg.APIAddr, store, rootCA)
 	apiSrv.Token = token
 	apiSrv.Replayer = proxySrv
+	holds := breakpoint.NewManager(cfg.HoldTimeout)
+	proxySrv.Breakpoints = holds
+	apiSrv.Breakpoints = holds
 
 	warnNonLoopback(cfg, token)
 	logger.Info("peeling-machine starting",

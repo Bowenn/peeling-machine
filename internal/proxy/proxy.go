@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 
+	"github.com/bowen/peeling-machine/internal/breakpoint"
 	"github.com/bowen/peeling-machine/internal/ca"
 	"github.com/bowen/peeling-machine/internal/capture"
 	"github.com/bowen/peeling-machine/internal/transport"
@@ -28,6 +29,8 @@ type Server struct {
 	Upstream transport.RoundTripper
 	BodyCap  int64
 	Logger   *slog.Logger
+	// Breakpoints pauses matching exchanges (see hold.go); nil disables them.
+	Breakpoints *breakpoint.Manager
 
 	http *http.Server
 }
@@ -86,7 +89,10 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := s.roundTrip(ex, out)
+	resp, err := s.forward(ex, out, upgrade)
+	if errors.Is(err, errHoldAborted) {
+		panic(http.ErrAbortHandler) // drop the client connection
+	}
 	if err != nil {
 		http.Error(w, "upstream: "+err.Error(), http.StatusBadGateway)
 		return
@@ -95,12 +101,24 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		s.tunnelUpgradeHTTP(w, ex, resp)
 		return
 	}
+	resp, handoff, err := s.holdResponse(ex, out, resp)
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	if handoff != nil {
+		defer handoff()
+	}
 	defer resp.Body.Close()
 
 	captured := resp.Header.Clone()
 	stripHopByHop(resp.Header)
 	copyHeader(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
+	if handoff != nil {
+		// Send a released response's head now rather than with its first
+		// body bytes, so it reaches the client before the handoff.
+		_ = http.NewResponseController(w).Flush()
+	}
 
 	cb := s.liveCapture(ex, resp.StatusCode, captured)
 	rec := &errRecorder{r: io.TeeReader(resp.Body, cb)}
@@ -211,7 +229,10 @@ func (s *Server) serveDecrypted(ctx context.Context, conn net.Conn, authority st
 		if berr != nil {
 			return
 		}
-		resp, err := s.roundTrip(ex, req)
+		resp, err := s.forward(ex, req, upgrade)
+		if errors.Is(err, errHoldAborted) {
+			return // closing the conn is the abort
+		}
 		if err != nil {
 			writeBadGateway(conn, err)
 			return
@@ -237,7 +258,15 @@ func (s *Server) serveDecrypted(ctx context.Context, conn net.Conn, authority st
 			return
 		}
 
-		if !s.writeStreamedResponse(conn, req, resp, ex) {
+		resp, handoff, err := s.holdResponse(ex, req, resp)
+		if err != nil {
+			return
+		}
+		keep := s.writeStreamedResponse(conn, req, resp, ex)
+		if handoff != nil {
+			handoff()
+		}
+		if !keep {
 			return
 		}
 	}
@@ -311,9 +340,16 @@ func (s *Server) Replay(req *http.Request, replayOf uint64) *capture.Exchange {
 	if err != nil {
 		return ex
 	}
-	resp, err := s.roundTrip(ex, req)
+	resp, err := s.forward(ex, req, false)
 	if err != nil {
 		return ex
+	}
+	resp, handoff, err := s.holdResponse(ex, req, resp)
+	if err != nil {
+		return ex
+	}
+	if handoff != nil {
+		defer handoff()
 	}
 	defer resp.Body.Close()
 	var body []byte
