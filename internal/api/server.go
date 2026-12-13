@@ -99,6 +99,10 @@ func (s *Server) downloadCA(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) streamExchanges(w http.ResponseWriter, r *http.Request) {
+	if wantLive(r) {
+		s.streamLive(w, r)
+		return
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)

@@ -1,13 +1,50 @@
 // Package capture records HTTP exchanges that pass through the proxy and
 // fans them out to subscribers (the SSE stream, tests, etc.).
+//
+// An exchange is published twice over its life: once it is started (request
+// captured, see SetReqBody) it sits in the ring and subscribers see it
+// change; Finish completes it. Every read (List, Get, events) returns a
+// snapshot copy taken under the store lock, because the proxy keeps writing
+// to the live exchange while it streams.
 package capture
 
 import (
+	"mime"
 	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
 )
+
+// Exchange lifecycle states, in order.
+const (
+	StatePending   = "pending"   // request captured, waiting for response headers
+	StateReceiving = "receiving" // response headers in, body still streaming
+	StateDone      = "done"      // finished, successfully or with Error
+)
+
+// EventKind says what happened to the Exchange carried by an Event.
+type EventKind string
+
+const (
+	EventStarted  EventKind = "started"  // the request was captured and forwarded
+	EventUpdated  EventKind = "updated"  // response headers arrived or more body was captured
+	EventFinished EventKind = "finished" // final state; same moment Subscribe delivers
+)
+
+// Event is one change to an exchange, delivered by SubscribeEvents. Exchange
+// is a snapshot: later changes never show up in it.
+type Event struct {
+	Kind     EventKind
+	Exchange *Exchange
+}
+
+// DefaultUpdateInterval is how often, at most, a streaming exchange emits an
+// EventUpdated.
+const DefaultUpdateInterval = 250 * time.Millisecond
+
+// maxTimingMarks bounds RespTiming per exchange.
+const maxTimingMarks = 4096
 
 // Header is a flat [name, value] pair list preserving order and duplicates.
 type Header [][2]string
@@ -15,23 +52,30 @@ type Header [][2]string
 // Exchange is a single request/response round trip captured by the proxy.
 // Body fields are truncated to the store's byte cap; Truncated flags say so.
 type Exchange struct {
-	ID             uint64    `json:"id"`
-	StartedAt      time.Time `json:"started_at"`
-	DurationMS     int64     `json:"duration_ms"`
-	Scheme         string    `json:"scheme"`
-	Method         string    `json:"method"`
-	Host           string    `json:"host"`
-	Path           string    `json:"path"`
-	ReqHeaders     Header    `json:"req_headers"`
-	ReqBody        []byte    `json:"req_body,omitempty"`
-	ReqTruncated   bool      `json:"req_truncated,omitempty"`
-	Status         int       `json:"status"`
-	RespHeaders    Header    `json:"resp_headers,omitempty"`
-	RespBody       []byte    `json:"resp_body,omitempty"`
-	RespTruncated  bool      `json:"resp_truncated,omitempty"`
-	Error          string    `json:"error,omitempty"`
+	ID            uint64     `json:"id"`
+	StartedAt     time.Time  `json:"started_at"`
+	DurationMS    int64      `json:"duration_ms"`
+	Scheme        string     `json:"scheme"`
+	Method        string     `json:"method"`
+	Host          string     `json:"host"`
+	Path          string     `json:"path"`
+	ReqHeaders    Header     `json:"req_headers"`
+	ReqBody       []byte     `json:"req_body,omitempty"`
+	ReqTruncated  bool       `json:"req_truncated,omitempty"`
+	Status        int        `json:"status"`
+	RespHeaders   Header     `json:"resp_headers,omitempty"`
+	RespBody      []byte     `json:"resp_body,omitempty"`
+	RespTruncated bool       `json:"resp_truncated,omitempty"`
+	Error         string     `json:"error,omitempty"`
+	State         string     `json:"state"`                 // StatePending | StateReceiving | StateDone
+	RespTiming    [][2]int64 `json:"resp_timing,omitempty"` // stream bodies only: [captured bytes so far, ms since started_at] per upstream read
 
 	startedMono time.Time
+	published   bool        // in the ring (or evicted from it) and visible to readers
+	timed       bool        // response is a stream type; record RespTiming
+	dirty       bool        // changed since the last EventUpdated
+	lastEmit    time.Time   // when the last EventUpdated went out
+	timer       *time.Timer // pending trailing EventUpdated
 }
 
 // Store is a bounded ring buffer of Exchanges with live subscribers.
@@ -44,7 +88,11 @@ type Store struct {
 	count       int
 	byID        map[uint64]*Exchange
 	subscribers map[int]chan *Exchange
+	eventSubs   map[int]chan Event
 	subSeq      int
+
+	// UpdateInterval throttles EventUpdated per exchange; set it before use.
+	UpdateInterval time.Duration
 
 	nextID atomic.Uint64
 }
@@ -58,6 +106,9 @@ func NewStore(capacity int) *Store {
 		ring:        make([]*Exchange, capacity),
 		byID:        make(map[uint64]*Exchange, capacity),
 		subscribers: map[int]chan *Exchange{},
+		eventSubs:   map[int]chan Event{},
+
+		UpdateInterval: DefaultUpdateInterval,
 	}
 }
 
@@ -73,17 +124,91 @@ func (s *Store) Begin(scheme string, r *http.Request) *Exchange {
 		Host:        r.Host,
 		Path:        r.URL.RequestURI(),
 		ReqHeaders:  flattenHeader(r.Header),
+		State:       StatePending,
 	}
 	return ex
 }
 
-// SetReqBody records the request body, honoring cap.
+// SetReqBody records the request body, honoring cap. The request half is
+// then complete, so the exchange is published as started: it enters the ring
+// and subscribers get an EventStarted.
 func (s *Store) SetReqBody(ex *Exchange, body []byte, cap int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	ex.ReqBody, ex.ReqTruncated = truncate(body, cap)
+	if !ex.published {
+		s.insertLocked(ex)
+		s.emitLocked(EventStarted, ex)
+	}
+}
+
+// SetResponseHead records the status and headers as soon as they arrive,
+// before the body streams, and emits an EventUpdated right away.
+func (s *Store) SetResponseHead(ex *Exchange, status int, h http.Header) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ex.Status = status
+	ex.RespHeaders = flattenHeader(h)
+	ex.State = StateReceiving
+	ex.timed = isStreamType(h.Get("Content-Type"))
+	if ex.published {
+		s.emitLocked(EventUpdated, ex)
+		ex.lastEmit = time.Now()
+		ex.dirty = false
+	}
+}
+
+// UpdateRespBody records the response body captured so far (honoring cap)
+// while it streams. Subscribers get at most one EventUpdated per
+// UpdateInterval, and a trailing one so the last bytes before a pause show up.
+func (s *Store) UpdateRespBody(ex *Exchange, body []byte, cap int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ex.State == StateDone {
+		return
+	}
+	ex.RespBody, ex.RespTruncated = truncate(body, cap)
+	if ex.timed {
+		mark := [2]int64{int64(len(ex.RespBody)), time.Since(ex.startedMono).Milliseconds()}
+		if n := len(ex.RespTiming); n > 0 && ex.RespTiming[n-1][1] == mark[1] {
+			ex.RespTiming[n-1] = mark
+		} else if n < maxTimingMarks {
+			ex.RespTiming = append(ex.RespTiming, mark)
+		}
+	}
+	if !ex.published {
+		return
+	}
+	ex.dirty = true
+	wait := s.UpdateInterval - time.Since(ex.lastEmit)
+	if wait <= 0 {
+		s.emitLocked(EventUpdated, ex)
+		ex.lastEmit = time.Now()
+		ex.dirty = false
+		return
+	}
+	if ex.timer == nil {
+		ex.timer = time.AfterFunc(wait, func() { s.flushUpdate(ex) })
+	}
+}
+
+// flushUpdate is the trailing edge of the UpdateRespBody throttle.
+func (s *Store) flushUpdate(ex *Exchange) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ex.timer = nil
+	if ex.State == StateDone || !ex.dirty {
+		return
+	}
+	s.emitLocked(EventUpdated, ex)
+	ex.lastEmit = time.Now()
+	ex.dirty = false
 }
 
 // SetResponse records response fields, honoring cap on the body.
 func (s *Store) SetResponse(ex *Exchange, resp *http.Response, body []byte, cap int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	ex.Status = resp.StatusCode
 	ex.RespHeaders = flattenHeader(resp.Header)
 	ex.RespBody, ex.RespTruncated = truncate(body, cap)
@@ -92,15 +217,33 @@ func (s *Store) SetResponse(ex *Exchange, resp *http.Response, body []byte, cap 
 // SetError stores a transport-level error message on the exchange.
 func (s *Store) SetError(ex *Exchange, err error) {
 	if err != nil {
+		s.mu.Lock()
 		ex.Error = err.Error()
+		s.mu.Unlock()
 	}
 }
 
-// Finish finalizes the exchange, adds it to the ring, and fans out to subscribers.
+// Finish finalizes the exchange, adds it to the ring if it was never started
+// (e.g. the request body could not be read), and fans out to subscribers.
 func (s *Store) Finish(ex *Exchange) {
-	ex.DurationMS = time.Since(ex.startedMono).Milliseconds()
-
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ex.timer != nil {
+		ex.timer.Stop()
+		ex.timer = nil
+	}
+	ex.DurationMS = time.Since(ex.startedMono).Milliseconds()
+	ex.State = StateDone
+	if !ex.published {
+		s.insertLocked(ex)
+	}
+	s.emitLocked(EventFinished, ex)
+}
+
+// insertLocked puts ex in the ring, evicting the oldest entry when full.
+// An exchange evicted while still in flight is not re-inserted by Finish.
+func (s *Store) insertLocked(ex *Exchange) {
+	ex.published = true
 	if old := s.ring[s.next]; old != nil {
 		delete(s.byID, old.ID)
 	}
@@ -110,19 +253,41 @@ func (s *Store) Finish(ex *Exchange) {
 	if s.count < s.capacity {
 		s.count++
 	}
-	subs := make([]chan *Exchange, 0, len(s.subscribers))
-	for _, ch := range s.subscribers {
-		subs = append(subs, ch)
-	}
-	s.mu.Unlock()
+}
 
-	for _, ch := range subs {
+// emitLocked fans a snapshot of ex out to subscribers. Sends never block: a
+// slow subscriber drops events rather than stalling the proxy path. Sending
+// under the lock keeps one exchange's events in order.
+func (s *Store) emitLocked(kind EventKind, ex *Exchange) {
+	if len(s.eventSubs) == 0 && (kind != EventFinished || len(s.subscribers) == 0) {
+		return
+	}
+	snap := snapshot(ex)
+	for _, ch := range s.eventSubs {
 		select {
-		case ch <- ex:
+		case ch <- Event{Kind: kind, Exchange: snap}:
 		default:
-			// Slow subscriber: drop rather than block the proxy path.
 		}
 	}
+	if kind == EventFinished {
+		for _, ch := range s.subscribers {
+			select {
+			case ch <- snap:
+			default:
+			}
+		}
+	}
+}
+
+// snapshot copies ex for readers outside the lock. Body slices are shared:
+// the proxy only ever appends past their length or replaces them.
+func snapshot(ex *Exchange) *Exchange {
+	c := *ex
+	c.timer = nil
+	if c.State != StateDone {
+		c.DurationMS = time.Since(c.startedMono).Milliseconds()
+	}
+	return &c
 }
 
 // List returns up to limit newest Exchanges, newest first.
@@ -141,7 +306,7 @@ func (s *Store) List(limit int) []*Exchange {
 		if s.ring[idx] == nil {
 			break
 		}
-		out = append(out, s.ring[idx])
+		out = append(out, snapshot(s.ring[idx]))
 		idx--
 		if idx < 0 {
 			idx += s.capacity
@@ -154,7 +319,10 @@ func (s *Store) Get(id uint64) (*Exchange, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	ex, ok := s.byID[id]
-	return ex, ok
+	if !ok {
+		return nil, false
+	}
+	return snapshot(ex), true
 }
 
 func (s *Store) Clear() {
@@ -187,6 +355,43 @@ func (s *Store) Subscribe() (<-chan *Exchange, func()) {
 		s.mu.Unlock()
 	}
 	return ch, cancel
+}
+
+// SubscribeEvents is Subscribe for the whole life of an exchange: started,
+// throttled updates while it streams, and finished. Same non-blocking rules.
+func (s *Store) SubscribeEvents() (<-chan Event, func()) {
+	ch := make(chan Event, 256)
+	s.mu.Lock()
+	s.subSeq++
+	id := s.subSeq
+	s.eventSubs[id] = ch
+	s.mu.Unlock()
+
+	cancel := func() {
+		s.mu.Lock()
+		if _, ok := s.eventSubs[id]; ok {
+			delete(s.eventSubs, id)
+			close(ch)
+		}
+		s.mu.Unlock()
+	}
+	return ch, cancel
+}
+
+// isStreamType reports whether a Content-Type is an event stream whose
+// arrival times are worth keeping (SSE, NDJSON / JSON Lines).
+func isStreamType(ct string) bool {
+	mt, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return false
+	}
+	switch mt {
+	case "text/event-stream", "application/x-ndjson", "application/ndjson",
+		"application/jsonl", "application/x-jsonlines", "application/json-seq",
+		"application/stream+json":
+		return true
+	}
+	return false
 }
 
 func flattenHeader(h http.Header) Header {
