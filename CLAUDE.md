@@ -105,7 +105,7 @@ Follow the existing history (`git log --oneline`):
 
 - The React app is a single-page dashboard: toolbar (filter / method / clear / CA download / SSE status), request list, detail pane with Request/Response tabs, headers table, and a body pane.
 - The body pane is `src/components/viewers/BodyViewer.tsx`: `detectViewer` in `src/body.ts` picks JSON / Events / Media / Text / Hex from the content type and bytes, and a segmented switch overrides it. Compressed bodies are fetched decoded via `?decode=1` (`src/useDecodedBodies.ts`); SSE / NDJSON arrival times come from `resp_timing`, which counts raw captured bytes, so they are dropped when showing a decoded body.
-- `src/useLiveExchanges.ts` opens `/api/stream?live=1` first, then backfills with `GET /api/exchanges`, merging by `id`; a non-`done` snapshot never replaces a `done` one. Frames are batched per animation frame.
+- `src/useLiveExchanges.ts` opens `/api/stream?live=1` first, then backfills with `GET /api/exchanges`, merging by `id` and keeping whichever snapshot is further along (state, then body length), so a stale backfill never overwrites a newer stream frame. Frames are batched on a 50 ms timer (not rAF, which hidden tabs pause).
 - Bodies from the API are base64-encoded `[]byte`; `src/body.ts` has the byte / UTF-8 helpers.
 - In dev, Vite proxies `/api` → `127.0.0.1:9090` (see `web/vite.config.ts`), so the browser sees a single origin either way (served by Go in prod, proxied by Vite in dev). The GUI code never handles the token: in prod it's an HttpOnly cookie, in dev the Vite proxy reads `~/.peeling-machine/api-token` and adds `Authorization: Bearer`. `PEELING_MACHINE_CA_DIR` / `PEELING_MACHINE_API_URL` override the token location and target.
 

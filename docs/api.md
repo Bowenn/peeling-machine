@@ -302,7 +302,10 @@ is exactly as above (finished exchanges only).
 | `exchange` | the exchange finished (`state: "done"`) — same frame as without `live=1` | final Exchange |
 
 - Every frame carries the full Exchange snapshot so far (not a delta); merge by `id`,
-  and never let a non-`done` frame replace a `done` one.
+  keeping whichever snapshot is further along (`pending` < `receiving` < `done`,
+  then the longer `resp_body`). A backfill from `/api/exchanges` can be older
+  than a frame that already arrived, and a non-`done` frame must never replace
+  a `done` one.
 - Body updates are throttled per exchange to one every 250 ms, with a trailing
   update so the last bytes before a pause are delivered. The header update is
   sent immediately. Updates stop once the captured body reaches the body cap.

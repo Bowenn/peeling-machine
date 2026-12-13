@@ -1,15 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Exchange } from './types';
-import { isDone } from './types';
 import { listExchanges, openLiveStream } from './api';
 
 export type Status = 'connecting' | 'live' | 'error';
 
 const MAX_KEPT = 1000;
+const BATCH_MS = 50;
 
-// Merges incoming snapshots into the newest-first list by id. A snapshot that
-// is not final never replaces a finished one (frames can be dropped, and a
-// backfill can race the stream).
+const STATE_RANK = { pending: 0, receiving: 1, done: 2 } as const;
+
+// Whether snapshot b is at least as far along as a. Snapshots only move
+// forward (pending → receiving → done, bodies only grow), so an older one
+// (e.g. a backfill that raced the stream) must not replace a newer one.
+function notOlder(a: Exchange, b: Exchange): boolean {
+  const ra = STATE_RANK[a.state ?? 'done'];
+  const rb = STATE_RANK[b.state ?? 'done'];
+  if (ra !== rb) return rb > ra;
+  if (rb === STATE_RANK.done) return true;
+  return (b.resp_body?.length ?? 0) >= (a.resp_body?.length ?? 0);
+}
+
+// Merges incoming snapshots into the newest-first list by id, keeping
+// whichever snapshot of an exchange is further along.
 function mergeAll(prev: Exchange[], incoming: Iterable<Exchange>): Exchange[] {
   let next: Exchange[] | null = null;
   const index = new Map<number, number>();
@@ -24,11 +36,11 @@ function mergeAll(prev: Exchange[], incoming: Iterable<Exchange>): Exchange[] {
     }
     if (i < 0) {
       const a = -1 - i;
-      if (!(isDone(added[a]) && !isDone(ex))) added[a] = ex;
+      if (notOlder(added[a], ex)) added[a] = ex;
       continue;
     }
     const cur = (next ?? prev)[i];
-    if (isDone(cur) && !isDone(ex)) continue;
+    if (!notOlder(cur, ex)) continue;
     next ??= prev.slice();
     next[i] = ex;
   }
@@ -39,8 +51,9 @@ function mergeAll(prev: Exchange[], incoming: Iterable<Exchange>): Exchange[] {
 
 // Subscribes to /api/stream?live=1 (exchanges appear when they start and
 // update while they stream) and backfills with /api/exchanges. Exchanges are
-// kept newest-first in state. Frames are batched per animation frame so a
-// burst of updates costs one render.
+// kept newest-first in state. Frames are batched for BATCH_MS so a burst of
+// updates costs one render. A timer, not requestAnimationFrame: rAF is paused
+// in hidden tabs, which would freeze the list until the tab is shown again.
 export function useLiveExchanges(): {
   exchanges: Exchange[];
   status: Status;
@@ -59,10 +72,10 @@ export function useLiveExchanges(): {
   useEffect(() => {
     let cancelled = false;
     let pending = new Map<number, Exchange>();
-    let frame = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
 
     const flush = () => {
-      frame = 0;
+      timer = null;
       const batch = pending;
       pending = new Map();
       if (batch.size > 0) setExchanges((prev) => mergeAll(prev, batch.values()));
@@ -71,8 +84,8 @@ export function useLiveExchanges(): {
       try {
         const ex: Exchange = JSON.parse(ev.data);
         const prev = pending.get(ex.id);
-        if (!(prev && isDone(prev) && !isDone(ex))) pending.set(ex.id, ex);
-        if (!frame) frame = requestAnimationFrame(flush);
+        if (!prev || notOlder(prev, ex)) pending.set(ex.id, ex);
+        timer ??= setTimeout(flush, BATCH_MS);
       } catch {
         /* ignore bad frame */
       }
@@ -98,7 +111,7 @@ export function useLiveExchanges(): {
 
     return () => {
       cancelled = true;
-      if (frame) cancelAnimationFrame(frame);
+      if (timer) clearTimeout(timer);
       es.close();
       esRef.current = null;
     };
