@@ -64,8 +64,9 @@ cat ~/.peeling-machine/api-token   # same thing
 - `/assets/*` (hashed build output) is never gated.
 - In the Vite dev server (`:5173`) the page isn't served by Go, so there is no
   cookie; the Vite proxy reads the token file and adds the `Authorization`
-  header to `/api` requests instead, applying the same same-origin rule.
-  Cross-origin requests are forwarded without it and get `401`.
+  header to `/api` requests instead, applying the same same-origin rule and
+  only for peers on loopback (so `vite --host` doesn't hand the token to the
+  LAN). Other requests are forwarded without it and get `401`.
 
 Because loopback peers are trusted with the cookie, the proxy never forwards
 into it:
@@ -75,7 +76,8 @@ into it:
   allowed to use the proxy could fetch the cookie through it.
 - Requests from a proxy client on another machine to **any** loopback
   destination here (`localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`, or a name
-  that resolves to one of them) fail the same way. That keeps the Vite dev
+  that resolves to one of them, checked when the request arrives, whatever
+  the upstream, and again at dial time for direct connections) fail the same way. That keeps the Vite dev
   server and other loopback-only services off the LAN when the proxy is on
   it. Clients on this machine can still proxy to local dev servers.
 
