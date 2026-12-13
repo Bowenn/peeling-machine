@@ -74,6 +74,7 @@ func run(args []string) error {
 	store := capture.NewStore(cfg.BufferSize)
 	proxySrv := proxy.New(cfg.ProxyAddr, rootCA, store, upstream, cfg.BodyCap, logger)
 	apiSrv := api.New(cfg.APIAddr, store, rootCA)
+	apiSrv.Replayer = proxySrv
 
 	logger.Info("peeling-machine starting",
 		"proxy", cfg.ProxyAddr, "api", cfg.APIAddr, "ca", rootCA.CertPath(), "upstream", upstreamKind)

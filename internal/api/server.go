@@ -22,6 +22,8 @@ type Server struct {
 	Addr  string
 	Store *capture.Store
 	CA    *ca.CA
+	// Replayer backs the replay endpoints; nil makes them answer 503.
+	Replayer Replayer
 
 	http *http.Server
 }
@@ -35,6 +37,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/exchanges", s.listExchanges)
 	mux.HandleFunc("DELETE /api/exchanges", s.clearExchanges)
 	mux.HandleFunc("GET /api/exchanges/{id}", s.getExchange)
+	mux.HandleFunc("POST /api/exchanges/{id}/replay", s.replayExchange)
+	mux.HandleFunc("POST /api/replay", s.replayAdHoc)
 	mux.HandleFunc("GET /api/stream", s.streamExchanges)
 	mux.HandleFunc("GET /api/ca", s.downloadCA)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -141,7 +145,7 @@ func withCORS(h http.Handler) http.Handler {
 		if isLocalOrigin(origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 		}
 		if r.Method == http.MethodOptions {
