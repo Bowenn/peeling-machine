@@ -30,6 +30,10 @@ func TokenPath(dir string) string { return filepath.Join(dir, TokenFileName) }
 // LoadOrCreateToken reads the API token from dir, generating a random one
 // (32 bytes, hex) on first use. The file is created with mode 0600.
 func LoadOrCreateToken(dir string) (string, error) {
+	return loadOrCreateToken(dir, true)
+}
+
+func loadOrCreateToken(dir string, retry bool) (string, error) {
 	p := TokenPath(dir)
 	if b, err := os.ReadFile(p); err == nil {
 		tok := strings.TrimSpace(string(b))
@@ -50,9 +54,9 @@ func LoadOrCreateToken(dir string) (string, error) {
 	}
 	tok := hex.EncodeToString(raw)
 	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, fs.ErrExist) {
+	if errors.Is(err, fs.ErrExist) && retry {
 		// Another process created it between our read and create.
-		return LoadOrCreateToken(dir)
+		return loadOrCreateToken(dir, false)
 	}
 	if err != nil {
 		return "", err
@@ -96,7 +100,7 @@ func (s *Server) guard(h http.Handler) http.Handler {
 
 		p := r.URL.Path
 		if p == "/api" || strings.HasPrefix(p, "/api/") {
-			if r.Method == http.MethodOptions || publicAPIPaths[p] || s.authorized(r) {
+			if r.Method == http.MethodOptions || publicAPIPaths[p] || s.authorized(r, true) {
 				h.ServeHTTP(w, r)
 				return
 			}
@@ -117,13 +121,19 @@ func (s *Server) guard(h http.Handler) http.Handler {
 			}
 			s.setTokenCookie(w, r)
 			q.Del("token")
-			u := url.URL{Path: p, RawQuery: q.Encode()}
+			// Same path, token dropped. "//host" or "/\\host" would be
+			// read by browsers as another origin, so those go to "/".
+			target := p
+			if strings.HasPrefix(target, "//") || strings.HasPrefix(target, "/\\") {
+				target = "/"
+			}
+			u := url.URL{Path: target, RawQuery: q.Encode()}
 			http.Redirect(w, r, u.String(), http.StatusSeeOther)
 			return
 		}
 		if isLoopbackRemote(r) {
 			s.setTokenCookie(w, r)
-		} else if !s.authorized(r) {
+		} else if !s.authorized(r, false) {
 			s.tokenRequired(w, "")
 			return
 		}
@@ -159,15 +169,39 @@ func normalizeHost(hostport string) string {
 	return strings.ToLower(h)
 }
 
-func (s *Server) authorized(r *http.Request) bool {
+// authorized accepts a bearer token, or the GUI cookie. For API calls
+// (csrf=true) the cookie only counts on a same-origin request: cookies are
+// scoped by site, not port, so SameSite=Strict still sends ours with a
+// request from a page on another localhost port. Browsers can't forge the
+// Authorization header cross-origin, so bearer requests need no such check.
+func (s *Server) authorized(r *http.Request, csrf bool) bool {
 	if v := r.Header.Get("Authorization"); v != "" {
 		scheme, tok, ok := strings.Cut(v, " ")
 		return ok && strings.EqualFold(scheme, "Bearer") && s.tokenEqual(strings.TrimSpace(tok))
 	}
 	if c, err := r.Cookie(tokenCookieName(r)); err == nil {
-		return s.tokenEqual(c.Value)
+		return s.tokenEqual(c.Value) && (!csrf || sameOriginRequest(r))
 	}
 	return false
+}
+
+// sameOriginRequest rejects requests a browser marks as coming from another
+// origin: Sec-Fetch-Site other than same-origin/none, or an Origin header
+// whose host:port differs from Host. Clients that send neither (older
+// browsers on same-origin GETs, curl) pass.
+func sameOriginRequest(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "", "same-origin", "none":
+	default:
+		return false
+	}
+	if o := r.Header.Get("Origin"); o != "" {
+		u, err := url.Parse(o)
+		if err != nil || !strings.EqualFold(u.Host, r.Host) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) tokenEqual(got string) bool {

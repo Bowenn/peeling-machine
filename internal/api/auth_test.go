@@ -5,6 +5,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -245,6 +246,18 @@ func TestGUINonLoopback(t *testing.T) {
 		t.Fatalf("cookie after token link: %v", cookies)
 	}
 
+	// The redirect must stay on this origin.
+	for _, evil := range []string{"//evil.com", "/%5Cevil.com"} {
+		rec = serve(evil+"?token="+testToken, nil)
+		if loc := rec.Header().Get("Location"); loc != "/" {
+			t.Fatalf("redirect for %s: Location=%q, want /", evil, loc)
+		}
+	}
+	rec = serve("/deep/route?x=1&token="+testToken, nil)
+	if loc := rec.Header().Get("Location"); loc != "/deep/route?x=1" {
+		t.Fatalf("redirect should keep path and other params: %q", loc)
+	}
+
 	if rec = serve("/", cookies[0]); rec.Code != http.StatusOK {
 		t.Fatalf("with cookie: %d", rec.Code)
 	}
@@ -278,10 +291,62 @@ func TestLoadOrCreateToken(t *testing.T) {
 		t.Fatalf("reload: %q %v, want %q", again, err, tok)
 	}
 
+	// A dangling symlink must fail, not recurse forever.
+	linkDir := t.TempDir()
+	if err := os.Symlink(filepath.Join(linkDir, "missing"), TokenPath(linkDir)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateToken(linkDir); err == nil {
+		t.Fatal("dangling symlink should be an error")
+	}
+
 	if err := os.WriteFile(TokenPath(dir), []byte("short\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := LoadOrCreateToken(dir); err == nil {
 		t.Fatal("short token should be rejected")
+	}
+}
+
+// TestCookieRejectedCrossOrigin: a page on another localhost port is
+// "same-site", so the browser sends our SameSite=Strict cookie with its
+// requests. The API must not accept the cookie unless the request is
+// same-origin; the bearer header still works from anywhere.
+func TestCookieRejectedCrossOrigin(t *testing.T) {
+	_, ts := newTokenAPI(t)
+	host := strings.TrimPrefix(ts.URL, "http://")
+	_, port, _ := strings.Cut(host, ":")
+	cookie := &http.Cookie{Name: "pm_token_" + port, Value: testToken}
+
+	cases := []struct {
+		name    string
+		headers map[string]string
+		want    int
+	}{
+		{"plain same-origin GET", nil, http.StatusOK},
+		{"fetch same-origin", map[string]string{"Sec-Fetch-Site": "same-origin"}, http.StatusOK},
+		{"own Origin", map[string]string{"Origin": "http://" + host}, http.StatusOK},
+		{"other localhost port", map[string]string{"Origin": "http://localhost:3000"}, http.StatusUnauthorized},
+		{"same-site by fetch metadata", map[string]string{"Sec-Fetch-Site": "same-site"}, http.StatusUnauthorized},
+		{"cross-site", map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}, http.StatusUnauthorized},
+		{"opaque origin", map[string]string{"Origin": "null"}, http.StatusUnauthorized},
+	}
+	for _, c := range cases {
+		req, _ := http.NewRequest("DELETE", ts.URL+"/api/exchanges", nil)
+		req.AddCookie(cookie)
+		for k, v := range c.headers {
+			req.Header.Set(k, v)
+		}
+		got := do(t, nil, req).StatusCode
+		if c.want == http.StatusOK && got != http.StatusNoContent || c.want != http.StatusOK && got != c.want {
+			t.Errorf("%s: status %d, want %d", c.name, got, c.want)
+		}
+	}
+
+	req, _ := http.NewRequest("DELETE", ts.URL+"/api/exchanges", nil)
+	req.Header.Set("Origin", "http://localhost:3000")
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	if got := do(t, nil, req).StatusCode; got != http.StatusNoContent {
+		t.Fatalf("bearer from another origin: %d", got)
 	}
 }
