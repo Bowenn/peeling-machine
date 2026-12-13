@@ -17,4 +17,14 @@ export interface Exchange {
   resp_body?: string;
   resp_truncated?: boolean;
   error?: string;
+  replay_of?: number; // set on replays: id of the exchange this one resends
+}
+
+// Body of POST /api/replay — see docs/api.md.
+export interface ReplayRequest {
+  method: string;
+  url: string;
+  headers: HeaderPair[];
+  body?: string; // base64
+  replay_of?: number;
 }

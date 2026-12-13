@@ -1,15 +1,30 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Exchange, HeaderPair } from '../types';
 import { decodeBody, findHeader, prettyPrintIfJSON } from '../body';
+import { ApiError, replayExchange } from '../api';
 
 interface Props {
   exchange: Exchange | undefined;
+  originalAvailable: boolean; // the exchange this one replays is still listed
+  onSelect: (id: number) => void;
+  onReplayed: (ex: Exchange) => void;
+  onEditReplay: (ex: Exchange) => void;
 }
 
 type Tab = 'request' | 'response';
 
-export function ExchangeDetail({ exchange }: Props) {
+export function ExchangeDetail({
+  exchange,
+  originalAvailable,
+  onSelect,
+  onReplayed,
+  onEditReplay,
+}: Props) {
   const [tab, setTab] = useState<Tab>('request');
+  const [replaying, setReplaying] = useState(false);
+  const [replayError, setReplayError] = useState<string | null>(null);
+
+  useEffect(() => setReplayError(null), [exchange?.id]);
 
   if (!exchange) {
     return (
@@ -19,9 +34,45 @@ export function ExchangeDetail({ exchange }: Props) {
     );
   }
 
+  async function replay(ex: Exchange) {
+    setReplaying(true);
+    setReplayError(null);
+    try {
+      try {
+        onReplayed(await replayExchange(ex.id));
+      } catch (e) {
+        // 409: the stored request body is truncated. Only resend on consent.
+        if (!(e instanceof ApiError && e.status === 409)) throw e;
+        if (!window.confirm(`${e.message}\n\nReplay with the truncated body anyway?`)) return;
+        onReplayed(await replayExchange(ex.id, { allowTruncated: true }));
+      }
+    } catch (e) {
+      setReplayError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReplaying(false);
+    }
+  }
+
   return (
     <div className="detail">
       <div className="detail-header">
+        <div className="detail-actions">
+          <button
+            className="btn"
+            disabled={replaying}
+            onClick={() => void replay(exchange)}
+            title="Send this request again, unchanged"
+          >
+            {replaying ? 'Replaying…' : '↻ Replay'}
+          </button>
+          <button
+            className="btn"
+            onClick={() => onEditReplay(exchange)}
+            title="Edit method, URL, headers or body, then send"
+          >
+            Edit &amp; Replay
+          </button>
+        </div>
         <div className="url-line">
           <span className={`pill method-${exchange.method}`}>{exchange.method}</span>
           <span className="scheme">{exchange.scheme}://</span>
@@ -37,7 +88,23 @@ export function ExchangeDetail({ exchange }: Props) {
           ) : (
             <span>status: {exchange.status}</span>
           )}
+          {exchange.replay_of ? (
+            originalAvailable ? (
+              <button
+                className="link-btn replay-of"
+                onClick={() => onSelect(exchange.replay_of!)}
+                title="Show the original exchange"
+              >
+                ↻ replay of #{exchange.replay_of}
+              </button>
+            ) : (
+              <span className="replay-of" title="The original is no longer in the buffer">
+                ↻ replay of #{exchange.replay_of}
+              </span>
+            )
+          ) : null}
         </div>
+        {replayError && <div className="error-box replay-error">{replayError}</div>}
       </div>
 
       <div className="tabs">

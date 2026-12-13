@@ -98,6 +98,7 @@ func run(args []string) error {
 	proxySrv := proxy.New(cfg.ProxyAddr, rootCA, store, upstream, cfg.BodyCap, logger)
 	apiSrv := api.New(cfg.APIAddr, store, rootCA)
 	apiSrv.Token = token
+	apiSrv.Replayer = proxySrv
 
 	warnNonLoopback(cfg, token)
 	logger.Info("peeling-machine starting",
