@@ -79,7 +79,7 @@ Responses:
   `/api/stream`). An upstream failure is still `200`: the exchange carries
   `error` and `status: 0`, the same as a failed live request.
 - `400` invalid id · `404` id not in the ring · `409` truncated request body
-  · `503` replay not configured on this server.
+  · `415` missing JSON content type · `503` replay not configured on this server.
 
 ### `POST /api/replay`
 
@@ -101,11 +101,15 @@ records it as a new exchange.
   is sent). `Content-Length` and `Transfer-Encoding` headers are ignored; the
   body decides them. An empty body is sent as no body at all.
 - Responses: `200` with the new `Exchange` (upstream failures included, as
-  above), `400` for invalid JSON / URL / method / header name or value, `503`
-  when replay is not configured.
+  above), `400` for invalid JSON / URL / method / header name or value, `415`
+  missing JSON content type, `503` when replay is not configured.
 
 Behavior shared by both replay endpoints:
 
+- Both require `Content-Type: application/json` (`415` otherwise), even the
+  body-less `/api/exchanges/{id}/replay`. A cross-site page can send a
+  text/plain or form POST without a CORS preflight; a JSON content type forces
+  the preflight. With curl: `-H 'Content-Type: application/json'`.
 - The request goes through the same path as live traffic: the current
   upstream transport (direct, `--upstream-*` or `--proxies-config` rules), the
   same capture (`--body-cap`), and the same hop-by-hop stripping

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -39,8 +40,7 @@ type ReplayRequest struct {
 // replayExchange handles POST /api/exchanges/{id}/replay: resend a captured
 // request unchanged.
 func (s *Server) replayExchange(w http.ResponseWriter, r *http.Request) {
-	if s.Replayer == nil {
-		writeError(w, http.StatusServiceUnavailable, "replay is not available on this server")
+	if !s.replayAllowed(w, r) {
 		return
 	}
 	id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
@@ -74,8 +74,7 @@ func (s *Server) replayExchange(w http.ResponseWriter, r *http.Request) {
 // replayAdHoc handles POST /api/replay: send a request described in JSON,
 // typically an edited copy of a captured one.
 func (s *Server) replayAdHoc(w http.ResponseWriter, r *http.Request) {
-	if s.Replayer == nil {
-		writeError(w, http.StatusServiceUnavailable, "replay is not available on this server")
+	if !s.replayAllowed(w, r) {
 		return
 	}
 	var rr ReplayRequest
@@ -86,6 +85,23 @@ func (s *Server) replayAdHoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.doReplay(w, r, rr)
+}
+
+// replayAllowed answers 503 when no Replayer is wired and 415 unless the
+// request says Content-Type: application/json. Replays make outbound requests,
+// and a cross-site page can send a text/plain or form POST without a CORS
+// preflight; requiring JSON forces the preflight, which only local origins
+// pass.
+func (s *Server) replayAllowed(w http.ResponseWriter, r *http.Request) bool {
+	if s.Replayer == nil {
+		writeError(w, http.StatusServiceUnavailable, "replay is not available on this server")
+		return false
+	}
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "replay requests must be sent with Content-Type: application/json")
+		return false
+	}
+	return true
 }
 
 func (s *Server) doReplay(w http.ResponseWriter, r *http.Request, rr ReplayRequest) {

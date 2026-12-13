@@ -251,6 +251,32 @@ func TestReplayAdHoc(t *testing.T) {
 	}
 }
 
+// Without application/json a cross-site page could POST without a preflight.
+func TestReplayRequiresJSONContentType(t *testing.T) {
+	origin := newEchoOrigin(t)
+	s, ts := newReplayAPI(t, 1<<20)
+	src := recordSource(s, "GET", origin.URL+"/", "", nil, false)
+	for _, ct := range []string{"", "text/plain", "application/x-www-form-urlencoded"} {
+		for _, path := range []string{"/api/replay", "/api/exchanges/" + strconv.FormatUint(src.ID, 10) + "/replay"} {
+			req, _ := http.NewRequest("POST", ts.URL+path, strings.NewReader(`{"url":"`+origin.URL+`/"}`))
+			if ct != "" {
+				req.Header.Set("Content-Type", ct)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusUnsupportedMediaType {
+				t.Fatalf("%s with %q: want 415, got %d", path, ct, resp.StatusCode)
+			}
+		}
+	}
+	if len(origin.seen) != 0 {
+		t.Fatal("rejected replay reached the origin")
+	}
+}
+
 func TestReplayUnavailableWithoutReplayer(t *testing.T) {
 	_, ts := newAPI(t)
 	resp, b := post(t, ts.URL+"/api/replay", map[string]any{"url": "http://h/"})
