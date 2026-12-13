@@ -42,14 +42,14 @@ then build the GUI against the updated contract (as Phases 1 and 2 did).
 
 ## Sequence
 
-Work top to bottom. The order is the priority.
+Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shipped)).
 
 | # | Item | Why it sits here |
 | --- | --- | --- |
-| 1 | **0** Hardening | The API holds decrypted traffic; it must be locked down before anything except the GUI (MCP, VS Code) is given access |
-| 2 | **A1** Replay + edit & resend | Biggest debugging win; works on the in-memory history, no SQLite needed |
+| 1 | ✅ **0** Hardening | The API holds decrypted traffic; it must be locked down before anything except the GUI (MCP, VS Code) is given access |
+| 2 | ✅ **A1** Replay + edit & resend | Biggest debugging win; works on the in-memory history, no SQLite needed |
 | 3 | **C1** MCP server (read-only) | Thin layer over the existing API; agents become useful right away and gain tools as A ships |
-| 4 | **B1** Body viewers + live exchanges | Quick win that improves every capture |
+| 4 | ✅ **B1** Body viewers + live exchanges | Quick win that improves every capture |
 | 5 | **A2** Breakpoints + hold queue | The race-condition feature; A3 reuses its pause mechanism |
 | 6 | **A3** Rewrite rules + throttling | |
 | 7 | **B2** Richer filters + saved searches | |
@@ -374,3 +374,6 @@ Details live in `CLAUDE.md` (architecture) and `docs/walkthrough/` (history).
 | 3b — Upstream proxy chaining | `335bb70` | `transport.HTTP()` (with basic auth from URL) and `transport.SOCKS5()`, `--upstream-http` / `--upstream-socks5` flags. |
 | 3c — Rule-based upstream dispatch | `2368938` | `--proxies-config` JSON rules (host glob → `via`), first match wins, poll-based hot reload that keeps the previous ruleset on a bad edit. Schema in `docs/proxies.md`. |
 | Fix — streaming forwarding | `2872313` | Bodies stream through (only the stored copy is capped), body-less requests forward `http.NoBody`, mid-body upstream failures abort the client, protocol upgrades (WebSocket) are tunneled with only the handshake captured. |
+| 0 — Hardening | PR #2 (`e189649`) | API and proxy bind loopback by default (non-loopback is an opt-in with a `WARN:`), exact-origin CORS, `Host` allowlist, API token (`<ca-dir>/api-token`, `peeling-machine api token`; GUI via cookie, scripts via `Authorization: Bearer`), proxy refuses to reach its own ports or loopback for remote clients, race-clean tests, placeholder `web/dist`, doc drift fixed. Follow-up fixes (GUI session cookie, DNS-based loopback guard, Vite `--host`) in PR #5. |
+| A1 — Replay + edit & resend | PR #3 (`af1a490`) | `POST /api/exchanges/{id}/replay`, `POST /api/replay`, `replay_of` field, refusal on truncated request bodies, Replay button + Edit & Replay modal + replay badges in the GUI. Shares `beginExchange` / `roundTrip` with the live proxy path. |
+| B1 — Body viewers + live exchanges | PR #4 (`b3b3384`) | JSON tree / event-stream / media / text / hex viewers, `?decode=1` decoding of gzip / deflate / br / zstd for display, live exchanges (`state`, `/api/stream?live=1` with `exchange_started` / `exchange_updated`). |
