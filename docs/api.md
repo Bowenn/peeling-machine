@@ -90,6 +90,12 @@ into it:
   that resolves to one of them) fail the same way. That keeps the Vite dev
   server and other loopback-only services off the LAN when the proxy is on
   it. Clients on this machine can still proxy to local dev servers.
+  For such clients the proxy resolves the destination name itself (at most
+  5 s) before handing the request to any upstream, so the check holds with
+  `--upstream-http`, `--upstream-socks5` and `--proxies-config` too, where
+  the upstream would otherwise do the resolving. A name this machine's
+  resolver reports as not found is passed on (the upstream may know it);
+  any other lookup failure refuses the request.
 
 **Failures.** A missing or wrong token on `/api/*` answers
 `401 Unauthorized` with `WWW-Authenticate: Bearer realm="peeling-machine"`
