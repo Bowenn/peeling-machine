@@ -63,6 +63,10 @@ func (s *Server) Shutdown(ctx context.Context) error {
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	// Record who we're forwarding for; transport.GuardSelf refuses to send
+	// clients on other machines into this machine's loopback. Both paths
+	// (and every request inside a CONNECT tunnel) inherit this context.
+	r = r.WithContext(transport.WithClientAddr(r.Context(), r.RemoteAddr))
 	if r.Method == http.MethodConnect {
 		s.handleConnect(w, r)
 		return
