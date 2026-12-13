@@ -67,6 +67,7 @@ type Exchange struct {
 	RespBody      []byte     `json:"resp_body,omitempty"`
 	RespTruncated bool       `json:"resp_truncated,omitempty"`
 	Error         string     `json:"error,omitempty"`
+	ReplayOf      uint64     `json:"replay_of,omitempty"`   // ID of the exchange this one replays; 0 = not a replay
 	State         string     `json:"state"`                 // StatePending | StateReceiving | StateDone
 	RespTiming    [][2]int64 `json:"resp_timing,omitempty"` // stream bodies only: [captured bytes so far, ms since started_at] per upstream read
 

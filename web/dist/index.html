@@ -4,11 +4,25 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
-    <title>Peeling Machine</title>
-    <script type="module" crossorigin src="/assets/index-bJhIbJ-m.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-D-EZcEY-.css">
+    <title>Peeling Machine: GUI not built</title>
+    <!--
+      Committed placeholder. `go build` embeds web/dist; this file keeps it
+      buildable on a fresh clone. `pnpm run build` overwrites it with the real
+      GUI; restore it with `git checkout web/dist/index.html` before committing.
+    -->
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; max-width: 38rem; margin: 4rem auto; padding: 0 1rem; }
+      code, pre { background: #8882; border-radius: 4px; }
+      code { padding: 0 .3em; }
+      pre { padding: .8em 1em; overflow-x: auto; }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <h1>Peeling Machine is running, but the GUI isn't built</h1>
+    <p>This binary was built before the React GUI. The proxy and the API work; only the web interface is missing.</p>
+    <p>Build the GUI with <a href="https://pnpm.io">pnpm</a>, then rebuild the Go binary so it embeds the result:</p>
+    <pre>cd web &amp;&amp; pnpm install &amp;&amp; pnpm run build &amp;&amp; cd ..
+go build ./...</pre>
+    <p>Then restart <code>peeling-machine</code> and reload this page.</p>
   </body>
 </html>

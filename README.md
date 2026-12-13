@@ -4,7 +4,7 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 
 ## Status
 
-**Phases 1–2 + 3a–3c shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, and per-host rule-based proxy chaining are all in place:
+**Phases 1–2 + 3a–3c and Track 0 (hardening) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
 
 - HTTP and HTTPS traffic routed through the proxy is captured with full headers and bodies (stored copy capped at 1 MiB per body, flagged `truncated`).
 - Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap. WebSocket (`ws://` / `wss://`) upgrades are tunneled; only the handshake is captured.
@@ -14,12 +14,14 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Exchanges show up in the GUI the moment they start and update while they stream — an open SSE stream or long download is visible (status, headers, body so far, elapsed time) before it ends.
 - Bodies open in a viewer picked from the content type, with a manual switch: a collapsible JSON tree with search and copy path / copy value; SSE and NDJSON as an event list with per-event arrival times; images, audio and video inline (with a notice when the capture was truncated); plain text and hex as fallbacks. `gzip`, `deflate`, `br` and `zstd` bodies are shown decoded, with a toggle back to the raw bytes.
 - The proxy can chain upstream via a single `--upstream-http` / `--upstream-socks5`, or via a JSON rules file (`--proxies-config`) that maps host globs to upstreams with hot reload.
+- Both ports listen on loopback only by default, and the API requires a token. The GUI on the same machine gets it automatically; see [API access](#api-access).
+- Any captured request can be replayed, unchanged or edited (method, URL, headers, body), from the GUI or the API. Replays go through the same upstream and capture path as live traffic and show up as new exchanges marked ↻ and linked to their original.
 
-Still planned, in three tracks: capture & network control (replay, breakpoints with manual request ordering, rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (filters, views, toolbox, phone pairing), and third-party use (MCP server for AI agents, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned, in three tracks: capture & network control (breakpoints with manual request ordering, rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (filters, views, toolbox, phone pairing), and third-party use (MCP server for AI agents, VS Code extension). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
-Requires Go 1.22+ (tested on 1.26) and Node 20+ with [pnpm](https://pnpm.io) for a first-time GUI build.
+Requires Go 1.26.2+ (the version in `go.mod`) and Node 20+ with [pnpm](https://pnpm.io) for a first-time GUI build.
 
 ```bash
 # Build the React GUI once (produces web/dist, which the Go binary embeds).
@@ -28,43 +30,70 @@ cd web && pnpm install && pnpm run build && cd ..
 # Build the single self-contained Go binary.
 go build ./...
 
-# Run (proxy on :8080, API + GUI on :9090, CA stored in ~/.peeling-machine)
+# Run (proxy on 127.0.0.1:8080, API + GUI on 127.0.0.1:9090, CA and API token stored in ~/.peeling-machine)
 go run ./cmd/peeling-machine
 
-# Open the GUI:
-open http://localhost:9090/
+# Open the GUI (no token to paste: the page sets it as a cookie for this machine)
+open http://127.0.0.1:9090/
 
 # Print the root CA path so you can install it into your OS / browser trust store
 go run ./cmd/peeling-machine ca export
 ```
 
-The repo ships a placeholder `web/dist/index.html` so `go build ./...` works before the first `pnpm run build`; rebuild the Go binary after every GUI build to pick up the new bundle.
+The repo ships a placeholder `web/dist/index.html` (a page that says to build the GUI) so `go build ./...` works before the first `pnpm run build`. Rebuild the Go binary after every GUI build to pick up the new bundle. The build overwrites the placeholder, so run `git checkout web/dist/index.html` before committing.
 
 ### Flags
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
-| `--proxy-addr` | `:8080` | proxy listen address |
-| `--api-addr` | `:9090` | REST + SSE listen address |
-| `--ca-dir` | `~/.peeling-machine` | where the root CA lives |
+| `--proxy-addr` | `127.0.0.1:8080` | proxy listen address. Anything beyond loopback is an opt-in and prints a `WARN:` |
+| `--api-addr` | `127.0.0.1:9090` | REST + SSE + GUI listen address. Same opt-in rule |
+| `--ca-dir` | `~/.peeling-machine` | where the root CA and the API token (`api-token`) live |
 | `--buffer-size` | `1000` | in-memory capture ring size |
 | `--body-cap` | `1048576` | per-body byte cap for captures |
 | `--upstream-http` | *(none)* | chain through an HTTP upstream proxy (e.g. `http://user:pass@host:8080`) |
 | `--upstream-socks5` | *(none)* | chain through a SOCKS5 proxy (e.g. `host:1080` or `socks5://user:pass@host:1080`) |
 | `--proxies-config` | *(none)* | JSON rules file for per-host upstream dispatch — see [`docs/proxies.md`](docs/proxies.md). Overrides the two flags above. |
 
+### Subcommands
+
+| Command | Purpose |
+| --- | --- |
+| `peeling-machine [run] [flags]` | run the proxy and the API (`run` is optional) |
+| `peeling-machine ca export` | print the root CA path, with a `WARN:` banner on stderr |
+| `peeling-machine api token` | print the API token, creating it if needed (for curl, scripts, the MCP server) |
+| `peeling-machine api url` | print the GUI link with the token, for a browser on another device |
+
+`ca` and `api` take `--ca-dir`; `api url` also takes `--api-addr`.
+
 ## Routing traffic through the proxy
 
 ```bash
 # Plain HTTP
-curl -x http://localhost:8080 http://example.com/
+curl -x http://127.0.0.1:8080 http://example.com/
 
 # HTTPS (after trusting the CA, or pass --cacert)
 curl --cacert "$(go run ./cmd/peeling-machine ca export)" \
-     -x http://localhost:8080 https://example.com/
+     -x http://127.0.0.1:8080 https://example.com/
 ```
 
-For a browser, set HTTP/HTTPS proxy to `localhost:8080` and import the CA (downloadable at `http://localhost:9090/api/ca`) into the OS / browser trust store. Read [Security](#security) first.
+For a browser, set HTTP/HTTPS proxy to `127.0.0.1:8080` and import the CA (downloadable at `http://127.0.0.1:9090/api/ca`) into the OS / browser trust store. Read [Security](#security) first.
+
+### Phones and other devices (LAN opt-in)
+
+Both ports listen on loopback only, so other devices can't reach them by default. To capture a phone's traffic, bind them to your LAN explicitly:
+
+```bash
+go run ./cmd/peeling-machine --proxy-addr 0.0.0.0:8080 --api-addr 0.0.0.0:9090
+```
+
+Startup prints a `WARN:` for each port and one GUI link per LAN address, like `http://192.168.1.5:9090/?token=…`. Then, on the phone:
+
+1. Set the Wi-Fi HTTP proxy to your computer's LAN address, port `8080`.
+2. Download the CA from `http://<your-ip>:9090/api/ca` (no token needed) and install it. Read [Security](#security) first.
+3. To use the GUI on the phone, open the printed link once. It stores the token as a cookie and drops it from the URL. Without it the phone sees a "Token required" page. `peeling-machine api url --api-addr <your-ip>:9090` prints the link again.
+
+Only do this on a network you trust: anyone who can reach the proxy port can use it as an open proxy, and their traffic is captured. Stop the process or go back to the defaults when you're done.
 
 #### Installing the CA on macOS
 
@@ -113,6 +142,39 @@ For finer control, point `--proxies-config` at a JSON file that maps host globs 
 
 Rules are evaluated top to bottom, first match wins, and edits to the file are picked up within a couple of seconds — no restart. A broken edit keeps the previous ruleset serving. Full schema in [`docs/proxies.md`](docs/proxies.md).
 
+## Replaying requests
+
+Select an exchange in the GUI, then:
+
+- **↻ Replay** sends the captured request again, unchanged.
+- **Edit & Replay** opens an editor for the method, URL, headers (toggle, edit, add, remove) and body, then sends your version. ⌘/Ctrl + Enter sends.
+
+Either way the result is a new exchange marked **↻** in the list; its detail pane links back to the original ("replay of #N"). Replays use the current upstream setting (direct, `--upstream-*` or `--proxies-config`) and the same capture cap as live traffic. A few things to know:
+
+- If the original request body was larger than `--body-cap`, only its first part was stored. Replay asks before sending that truncated body; Edit & Replay warns and sends what is in the editor.
+- The response is read only up to `--body-cap`, so replaying an endless stream (SSE) finishes once the cap is reached and is marked truncated.
+- WebSocket upgrades are not replayed as tunnels; binary request bodies can be resent but not edited.
+
+From a script (both endpoints need the [API token](#api-access)):
+
+```bash
+AUTH="Authorization: Bearer $(peeling-machine api token)"
+
+# Re-send exchange 42 unchanged
+curl -X POST -H "$AUTH" http://localhost:9090/api/exchanges/42/replay
+
+# Send an edited request (body is base64) and link it to exchange 42
+curl -X POST -H "$AUTH" -H 'Content-Type: application/json' http://localhost:9090/api/replay -d '{
+  "method": "PUT",
+  "url": "https://api.example.com/items/1",
+  "headers": [["Content-Type", "application/json"]],
+  "body": "'"$(printf '{"n":2}' | base64)"'",
+  "replay_of": 42
+}'
+```
+
+Both return the new exchange as JSON, with `replay_of` set. Details in [`docs/api.md`](docs/api.md).
+
 ## Security
 
 Peeling Machine's root CA is an **attack primitive**. Any device that trusts it will accept forged certificates for **any** hostname from this process, which lets Peeling Machine decrypt every TLS connection on that device — not just traffic you intentionally route through the proxy.
@@ -122,6 +184,21 @@ Before you install the CA, understand:
 - **Install only on devices you own.** Installing this CA on a machine you don't own is indistinguishable from an attacker planting a MITM certificate.
 - **Uninstall when finished.** Treat the CA like a debug-only backstage pass, not a permanent trust anchor. The private key lives in `~/.peeling-machine/ca.key` — anyone with access to that file and to your machine's network can decrypt TLS from any device that trusts the CA.
 - **The GUI enforces this with a two-checkbox interstitial** before the browser download; the `ca export` CLI prints a `WARN:` banner on stderr. `/api/ca` itself stays an unauthenticated raw PEM so scripted flows like `curl --cacert "$(peeling-machine ca export)" ...` keep working — the friction lives in the UX, not the endpoint.
+
+### API access
+
+The API serves decrypted traffic, so it is locked down:
+
+- **Loopback by default.** `--proxy-addr` / `--api-addr` default to `127.0.0.1`. Other interfaces are an explicit opt-in that prints a `WARN:` (see [Phones and other devices](#phones-and-other-devices-lan-opt-in)).
+- **API token.** Generated on first run in `~/.peeling-machine/api-token` (mode `0600`) and required on `/api/*`, except `/api/ca` and `/api/health`. Scripts send `Authorization: Bearer $(peeling-machine api token)`. The GUI gets it as an `HttpOnly`, `SameSite=Strict` cookie when a page is served to a browser on the same machine. Other devices must open the token link once. Delete the file to rotate the token.
+- **DNS-rebinding protection.** The API port only answers `Host` headers that are `localhost`, an IP address, or the `--api-addr` host.
+- **CORS.** Only exact `localhost` / `127.0.0.1` / `[::1]` origins, without credentials. `http://localhost.evil.com` doesn't match.
+- **CSRF.** The cookie only counts on same-origin requests (`Sec-Fetch-Site` / `Origin`), so a page on another `localhost` port can't act through it. The Vite dev proxy adds the token only to same-origin requests.
+- **No proxying into itself.** The proxy refuses requests to its own API or proxy port on this machine (`502`), so a device using the proxy can't pick up the GUI cookie through it. Clients on other machines can't reach this machine's loopback through the proxy at all, which keeps Vite and other local-only services off the LAN.
+
+What the token does *not* cover: programs running as you on the same machine can read the token file, or load the GUI from loopback and receive the cookie. It keeps out web pages and other devices, not local software.
+
+Full details in [`docs/api.md`](docs/api.md#authentication).
 
 ### Uninstalling the CA
 
@@ -135,31 +212,35 @@ Before you install the CA, understand:
 
 ## API
 
-The GUI contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
+The contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/api/exchanges?limit=100` | newest-first list of captured exchanges |
-| `GET` | `/api/exchanges/{id}` | full detail for one exchange; `?decode=1` adds bodies with `Content-Encoding` undone |
-| `DELETE` | `/api/exchanges` | clear the in-memory buffer |
-| `GET` | `/api/stream` | Server-Sent Events — one event per finished exchange; `?live=1` adds `exchange_started` / `exchange_updated` |
-| `GET` | `/api/ca` | download the root CA as PEM |
-| `GET` | `/api/health` | liveness probe |
+| Method | Path | Token | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/exchanges?limit=100` | yes | newest-first list of captured exchanges |
+| `GET` | `/api/exchanges/{id}` | yes | full detail for one exchange; `?decode=1` adds bodies with `Content-Encoding` undone |
+| `DELETE` | `/api/exchanges` | yes | clear the in-memory buffer |
+| `POST` | `/api/exchanges/{id}/replay` | yes | re-send a captured request; returns the new exchange (`replay_of` set) |
+| `POST` | `/api/replay` | yes | send an ad-hoc / edited request (method, url, headers, base64 body) |
+| `GET` | `/api/stream` | yes | Server-Sent Events — one event per finished exchange; `?live=1` adds `exchange_started` / `exchange_updated` |
+| `GET` | `/api/ca` | no | download the root CA as PEM |
+| `GET` | `/api/health` | no | liveness probe |
 
 ```bash
 # Follow new traffic live:
-curl -N http://localhost:9090/api/stream
+curl -N -H "Authorization: Bearer $(go run ./cmd/peeling-machine api token)" \
+     http://127.0.0.1:9090/api/stream
 
 # ...including exchanges still in flight:
-curl -N 'http://localhost:9090/api/stream?live=1'
+curl -N -H "Authorization: Bearer $(go run ./cmd/peeling-machine api token)" \
+     'http://127.0.0.1:9090/api/stream?live=1'
 ```
 
 ## Architecture at a glance
 
 Two listeners, one process:
 
-- `:8080` is the proxy. Plain HTTP flows through a forwarding handler; HTTPS hijacks the `CONNECT` tunnel, TLS-terminates with an SNI-driven forged leaf cert, and then parses cleartext HTTP off the decrypted connection.
-- `:9090` serves the REST + SSE API so the proxy port only ever speaks proxy protocol.
+- `127.0.0.1:8080` is the proxy. Plain HTTP flows through a forwarding handler; HTTPS hijacks the `CONNECT` tunnel, TLS-terminates with an SNI-driven forged leaf cert, and then parses cleartext HTTP off the decrypted connection.
+- `127.0.0.1:9090` serves the REST + SSE API and the GUI, so the proxy port only ever speaks proxy protocol.
 
 Layout:
 
@@ -180,16 +261,16 @@ CLAUDE.md             architecture notes & invariants for future work
 ## Development
 
 ```bash
-go test ./...                                          # full Go suite
+go test -race ./...                                    # full Go suite (keep it race-clean)
 go test ./internal/proxy                               # one package
 go test ./internal/proxy -run TestHTTPSConnectIntercept  # one test
 go vet ./...
 
-# GUI dev loop — Vite on :5173 with /api proxied to the Go server on :9090
+# GUI dev loop — Vite on :5173 with /api proxied to the Go server on 127.0.0.1:9090
 cd web && pnpm run dev
 ```
 
-The Vite dev server proxies `/api/*` (REST + SSE) to `localhost:9090`, so you run the Go binary and `pnpm run dev` side by side. For production, `pnpm run build` writes `web/dist` which the Go binary picks up on its next `go build`.
+The Vite dev server proxies `/api/*` (REST + SSE) to `127.0.0.1:9090` and adds the API token from `~/.peeling-machine/api-token` as a bearer header, so you run the Go binary and `pnpm run dev` side by side with nothing to paste. If you run Go with a non-default `--ca-dir` or `--api-addr`, set `PEELING_MACHINE_CA_DIR` / `PEELING_MACHINE_API_URL` (e.g. `http://127.0.0.1:19090`) for Vite. For production, `pnpm run build` writes `web/dist`, which the Go binary picks up on its next `go build`. Restore the placeholder with `git checkout web/dist/index.html` before committing.
 
 ## License
 

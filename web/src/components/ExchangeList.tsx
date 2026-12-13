@@ -40,6 +40,11 @@ export function ExchangeList({ exchanges, selectedId, onSelect }: Props) {
               {live && <span className="live-dot" title={ex.state === 'pending' ? 'waiting for response' : 'streaming'} />}
             </span>
             <span className="col-host" title={ex.host}>
+              {ex.replay_of ? (
+                <span className="replay-badge" title={`Replay of #${ex.replay_of}`}>
+                  ↻{' '}
+                </span>
+              ) : null}
               {schemeIcon(ex.scheme)}
               {ex.host}
             </span>

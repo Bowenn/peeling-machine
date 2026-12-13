@@ -60,10 +60,11 @@ seconds. On a change:
 - If the new file parses and every `via` resolves, the active ruleset is
   swapped atomically.
 - If it doesn't, the previous ruleset keeps serving and the failure is
-  logged. Fix the file and save again; the next poll picks it up.
+  logged once for that version of the file. Fix the file and save again;
+  the next poll picks it up.
 
 Stat failures (file temporarily missing during an atomic rename, say) are
-logged once and tolerated — the previous ruleset still serves requests.
+logged once per outage and tolerated — the previous ruleset still serves requests.
 
 ## Interaction with other flags
 

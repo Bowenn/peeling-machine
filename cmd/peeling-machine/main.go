@@ -2,8 +2,10 @@
 //
 // Usage:
 //
-//	peeling-machine [flags]          # run proxy + API
+//	peeling-machine [run] [flags]    # run proxy + API
 //	peeling-machine ca export        # print root CA cert path
+//	peeling-machine api token        # print the API token
+//	peeling-machine api url          # print the GUI link with the token
 package main
 
 import (
@@ -12,6 +14,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -36,8 +39,15 @@ func main() {
 }
 
 func run(args []string) error {
-	if len(args) > 0 && args[0] == "ca" {
-		return runCA(args[1:])
+	if len(args) > 0 {
+		switch args[0] {
+		case "ca":
+			return runCA(args[1:])
+		case "api":
+			return runAPI(args[1:])
+		case "run":
+			args = args[1:]
+		}
 	}
 
 	cfg, err := config.Default()
@@ -57,6 +67,11 @@ func run(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if fs.NArg() > 0 {
+		// Without this, `peeling-machine foo --api-addr x` would silently
+		// ignore every flag after the stray word.
+		return fmt.Errorf("unexpected argument %q (subcommands: run, ca export, api token, api url)", fs.Arg(0))
+	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
@@ -70,13 +85,25 @@ func run(args []string) error {
 	if err != nil {
 		return fmt.Errorf("upstream: %w", err)
 	}
+	// Never forward to our own listeners: the API trusts loopback peers with
+	// the GUI cookie, and proxied requests arrive from loopback.
+	upstream = transport.GuardSelf(upstream, cfg.APIAddr, cfg.ProxyAddr)
+
+	token, err := api.LoadOrCreateToken(cfg.CADir)
+	if err != nil {
+		return fmt.Errorf("api token: %w", err)
+	}
 
 	store := capture.NewStore(cfg.BufferSize)
 	proxySrv := proxy.New(cfg.ProxyAddr, rootCA, store, upstream, cfg.BodyCap, logger)
 	apiSrv := api.New(cfg.APIAddr, store, rootCA)
+	apiSrv.Token = token
+	apiSrv.Replayer = proxySrv
 
+	warnNonLoopback(cfg, token)
 	logger.Info("peeling-machine starting",
-		"proxy", cfg.ProxyAddr, "api", cfg.APIAddr, "ca", rootCA.CertPath(), "upstream", upstreamKind)
+		"proxy", cfg.ProxyAddr, "api", cfg.APIAddr, "gui", "http://"+displayAddr(cfg.APIAddr)+"/",
+		"ca", rootCA.CertPath(), "token", api.TokenPath(cfg.CADir), "upstream", upstreamKind)
 
 	errCh := make(chan error, 2)
 	go func() {
@@ -105,6 +132,59 @@ func run(args []string) error {
 	_ = proxySrv.Shutdown(ctx)
 	_ = apiSrv.Shutdown(ctx)
 	return nil
+}
+
+// warnNonLoopback prints a WARN: banner for every listener bound beyond
+// loopback. That is an explicit opt-in (for phones or other machines on the
+// LAN), and the user should know what it exposes.
+func warnNonLoopback(cfg config.Config, token string) {
+	if !config.IsLoopbackAddr(cfg.ProxyAddr) {
+		fmt.Fprintf(os.Stderr, "WARN: proxy listening on %s, beyond loopback. Anyone who can reach it can use it as an open proxy, and their traffic is captured.\n", cfg.ProxyAddr)
+	}
+	if !config.IsLoopbackAddr(cfg.APIAddr) {
+		fmt.Fprintf(os.Stderr, "WARN: API listening on %s, beyond loopback. It serves decrypted traffic; other devices need the API token.\n", cfg.APIAddr)
+		for _, u := range lanGUIURLs(cfg.APIAddr, token) {
+			fmt.Fprintf(os.Stderr, "      open on another device: %s\n", u)
+		}
+	}
+}
+
+// lanGUIURLs builds token links for a non-loopback API address. For a
+// wildcard bind it lists each non-loopback IPv4 address of this machine.
+func lanGUIURLs(apiAddr, token string) []string {
+	host, port, err := net.SplitHostPort(apiAddr)
+	if err != nil {
+		return nil
+	}
+	var hosts []string
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		addrs, _ := net.InterfaceAddrs()
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && !n.IP.IsLoopback() && !n.IP.IsLinkLocalUnicast() {
+				hosts = append(hosts, n.IP.String())
+			}
+		}
+	} else {
+		hosts = []string{host}
+	}
+	out := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		out = append(out, "http://"+net.JoinHostPort(h, port)+"/?token="+token)
+	}
+	return out
+}
+
+// displayAddr turns a listen address into something a browser can open:
+// a wildcard host becomes 127.0.0.1.
+func displayAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
 }
 
 // buildUpstream picks the RoundTripper based on flags. Precedence:
@@ -189,4 +269,39 @@ func runCA(args []string) error {
 	default:
 		return fmt.Errorf("unknown ca subcommand %q", sub)
 	}
+}
+
+// runAPI handles `api token` (print the token, creating it on first use) and
+// `api url` (print the GUI link with the token, for another browser or a
+// phone). Scripts and the MCP server read the token this way, or straight
+// from <ca-dir>/api-token.
+func runAPI(args []string) error {
+	cfg, err := config.Default()
+	if err != nil {
+		return err
+	}
+	fs := flag.NewFlagSet("peeling-machine api", flag.ExitOnError)
+	fs.StringVar(&cfg.CADir, "ca-dir", cfg.CADir, "directory for root CA material and the API token")
+	fs.StringVar(&cfg.APIAddr, "api-addr", cfg.APIAddr, "API address, for `api url`")
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: peeling-machine api token|url [--ca-dir DIR] [--api-addr ADDR]")
+		os.Exit(2)
+	}
+	sub := args[0]
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	token, err := api.LoadOrCreateToken(cfg.CADir)
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "token":
+		fmt.Println(token)
+	case "url":
+		fmt.Println("http://" + displayAddr(cfg.APIAddr) + "/?token=" + token)
+	default:
+		return fmt.Errorf("unknown api subcommand %q", sub)
+	}
+	return nil
 }

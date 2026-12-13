@@ -1,8 +1,13 @@
-import type { DecodedExchange, Exchange } from './types';
+import type { DecodedExchange, Exchange, ReplayRequest } from './types';
 
 // When bundled and served by Go, the app is same-origin as the API (:9090).
 // In Vite dev, Vite proxies /api → :9090 (see vite.config.ts). Either way
 // relative URLs work — no base URL configuration needed.
+//
+// Auth needs no code here: /api/* requires the API token, which reaches the
+// browser as an HttpOnly cookie set when Go serves the page (sent
+// automatically by fetch and EventSource), or is added by the Vite proxy in
+// dev. See docs/api.md "Authentication".
 
 export async function listExchanges(limit = 500): Promise<Exchange[]> {
   const r = await fetch(`/api/exchanges?limit=${limit}`);
@@ -38,4 +43,47 @@ export async function clearExchanges(): Promise<void> {
 
 export function caDownloadUrl(): string {
   return '/api/ca';
+}
+
+// ApiError carries the HTTP status so callers can react to specific refusals
+// (e.g. 409 when a replay source has a truncated request body).
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function apiError(r: Response, what: string): Promise<ApiError> {
+  let msg = `${what}: ${r.status}`;
+  try {
+    const j: { error?: string } = await r.json();
+    if (j.error) msg = j.error;
+  } catch {
+    /* non-JSON error body */
+  }
+  return new ApiError(r.status, msg);
+}
+
+// Re-sends a captured request unchanged; resolves to the new exchange.
+export async function replayExchange(
+  id: number,
+  opts: { allowTruncated?: boolean } = {},
+): Promise<Exchange> {
+  const q = opts.allowTruncated ? '?allow_truncated=true' : '';
+  const r = await fetch(`/api/exchanges/${id}/replay${q}`, { method: 'POST' });
+  if (!r.ok) throw await apiError(r, `replay ${id}`);
+  return r.json();
+}
+
+// Sends an ad-hoc (usually edited) request; resolves to the new exchange.
+export async function sendReplay(req: ReplayRequest): Promise<Exchange> {
+  const r = await fetch('/api/replay', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+  });
+  if (!r.ok) throw await apiError(r, 'replay');
+  return r.json();
 }

@@ -151,3 +151,16 @@ export function hasContentCoding(v: string | undefined): boolean {
     .map((c) => c.trim().toLowerCase())
     .some((c) => c !== '' && c !== 'identity');
 }
+
+// Whole-body decode used by the replay editor: UTF-8 text, or a hex preview
+// flagged isBinary when the bytes are not valid UTF-8.
+export function decodeBody(b64: string | undefined): {
+  text: string;
+  isBinary: boolean;
+  byteLength: number;
+} {
+  const bytes = base64ToBytes(b64);
+  const text = utf8OrNull(bytes);
+  if (text === null) return { text: hexDump(bytes, 2048), isBinary: true, byteLength: bytes.length };
+  return { text, isBinary: false, byteLength: bytes.length };
+}

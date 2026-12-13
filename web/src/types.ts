@@ -25,6 +25,7 @@ export interface Exchange {
   state?: ExchangeState;
   // Stream content types only: [captured bytes so far, ms since started_at].
   resp_timing?: [number, number][];
+  replay_of?: number; // set on replays: id of the exchange this one resends
 }
 
 // A body with its Content-Encoding undone (GET /api/exchanges/{id}?decode=1).
@@ -42,4 +43,13 @@ export interface DecodedExchange extends Exchange {
 
 export function isDone(ex: Exchange): boolean {
   return (ex.state ?? 'done') === 'done';
+}
+
+// Body of POST /api/replay — see docs/api.md.
+export interface ReplayRequest {
+  method: string;
+  url: string;
+  headers: HeaderPair[];
+  body?: string; // base64
+  replay_of?: number;
 }
