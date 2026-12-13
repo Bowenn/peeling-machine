@@ -33,6 +33,11 @@ export function ExchangeList({ exchanges, selectedId, onSelect }: Props) {
               {ex.error ? 'ERR' : ex.status || '—'}
             </span>
             <span className="col-host" title={ex.host}>
+              {ex.replay_of ? (
+                <span className="replay-badge" title={`Replay of #${ex.replay_of}`}>
+                  ↻{' '}
+                </span>
+              ) : null}
               {schemeIcon(ex.scheme)}
               {ex.host}
             </span>

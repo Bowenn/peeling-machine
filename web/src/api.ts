@@ -1,4 +1,4 @@
-import type { Exchange } from './types';
+import type { Exchange, ReplayRequest } from './types';
 
 // When bundled and served by Go, the app is same-origin as the API (:9090).
 // In Vite dev, Vite proxies /api → :9090 (see vite.config.ts). Either way
@@ -24,4 +24,52 @@ export async function clearExchanges(): Promise<void> {
 
 export function caDownloadUrl(): string {
   return '/api/ca';
+}
+
+// ApiError carries the HTTP status so callers can react to specific refusals
+// (e.g. 409 when a replay source has a truncated request body).
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function apiError(r: Response, what: string): Promise<ApiError> {
+  let msg = `${what}: ${r.status}`;
+  try {
+    const j: { error?: string } = await r.json();
+    if (j.error) msg = j.error;
+  } catch {
+    /* non-JSON error body */
+  }
+  return new ApiError(r.status, msg);
+}
+
+// Re-sends a captured request unchanged; resolves to the new exchange.
+export async function replayExchange(
+  id: number,
+  opts: { allowTruncated?: boolean } = {},
+): Promise<Exchange> {
+  const q = opts.allowTruncated ? '?allow_truncated=true' : '';
+  // The server requires a JSON content type on replays (forces a CORS
+  // preflight for cross-site callers), even though this POST has no body.
+  const r = await fetch(`/api/exchanges/${id}/replay${q}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  if (!r.ok) throw await apiError(r, `replay ${id}`);
+  return r.json();
+}
+
+// Sends an ad-hoc (usually edited) request; resolves to the new exchange.
+export async function sendReplay(req: ReplayRequest): Promise<Exchange> {
+  const r = await fetch('/api/replay', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+  });
+  if (!r.ok) throw await apiError(r, 'replay');
+  return r.json();
 }
