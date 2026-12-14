@@ -51,8 +51,8 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 3 | ✅ **C1** MCP server (read-only) | Thin layer over the existing API; agents become useful right away and gain tools as A ships |
 | 4 | ✅ **B1** Body viewers + live exchanges | Quick win that improves every capture |
 | 5 | ✅ **A2** Breakpoints + hold queue | The race-condition feature; A3 reuses its pause mechanism |
-| 6 | **A3** Rewrite rules + throttling | |
-| 7 | **B2** Richer filters + saved searches | |
+| 6 | ✅ **A3** Rewrite rules + throttling | |
+| 7 | ✅ **B2** Richer filters + saved searches | |
 | 8 | **B3** Alternate views (designed in Claude Design first) | |
 | 9 | **A4** SQLite persistence | Pays off once there is a lot of history to search |
 | 10 | **C2** HAR import/export, copy as cURL, MCP actions | |
@@ -379,3 +379,5 @@ Details live in `CLAUDE.md` (architecture) and `docs/walkthrough/` (history).
 | B1 — Body viewers + live exchanges | PR #4 (`b3b3384`) | JSON tree / event-stream / media / text / hex viewers, `?decode=1` decoding of gzip / deflate / br / zstd for display, live exchanges (`state`, `/api/stream?live=1` with `exchange_started` / `exchange_updated`). |
 | C1 — MCP server (read-only) | PR #7 (`91a768f`) | `peeling-machine mcp` over stdio (official Go SDK): `list_exchanges`, `get_exchange`, `get_stats`, `wait_for_exchange`; secrets redacted by default (`--mcp-show-secrets`, `--mcp-redact-header`); exchanges show breakpoint holds. Setup in `docs/mcp.md`. |
 | A2 — Breakpoints + hold queue | PR #6 (`36c5617`) | `internal/breakpoint` rules pause requests before upstream and/or responses before the client; `/api/breakpoints` CRUD, `/api/held` with edit / release / abort and ordered batch release; `state:"held"`, `--hold-timeout` (default 2 min); breakpoints drawer, hold queue and held badges in the GUI. |
+| A3 — Rewrite rules + throttling | PR #9 (`10b4161`) | `internal/rewrite` rules (match on method / host / path / headers) with `set-header`, `remove-header`, `rewrite-url`, `delay`, `bandwidth`, `return-status`, `mock-body`; `--rewrites` file hot-reloaded through the shared `internal/filewatch`; rewrites run before breakpoints at each pause point; `GET/PUT /api/rewrites` with a `version` check; `rewrites` field on exchanges; GUI ⇄ Rules panel with throttle profiles. Schema in `docs/rewrites.md`. |
+| B2 — Filters + saved searches | PR #8 (`0c42a44`) | Filter bar with chips and a typed query (`host:*.api.dev status:5xx`) that share the MCP filter's field names, filter kept in `?q=` so views are shareable links, recent and named saved filters in `localStorage`, Vitest added to the GUI. Client-side only until A4. |
