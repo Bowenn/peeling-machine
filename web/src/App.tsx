@@ -54,13 +54,20 @@ export function App() {
   };
 
   // Every view gets the same filtered list and the one selection (B3).
+  const clearFilter = () => filter.setQuery('');
   const viewProps = {
     exchanges: filtered,
     total: exchanges.length,
     selectedId,
     onSelect: setSelectedId,
-    onClearFilter: () => filter.setQuery(''),
+    onClearFilter: clearFilter,
   };
+  // A selection the filter hides keeps its detail pane, with a note. (A replay
+  // that hasn't arrived on the stream yet is not in `exchanges` at all.)
+  const hiddenByFilter =
+    selectedId != null &&
+    exchanges.some((e) => e.id === selectedId) &&
+    !filtered.some((e) => e.id === selectedId);
 
   const methods = useMemo(() => {
     const s = new Set<string>();
@@ -110,6 +117,8 @@ export function App() {
             onSelect={setSelectedId}
             onReplayed={onReplayed}
             onEditReplay={setEditSource}
+            hiddenByFilter={hiddenByFilter}
+            onClearFilter={clearFilter}
           />
         }
         drawerOpen={bpOpen}

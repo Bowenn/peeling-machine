@@ -12,6 +12,8 @@ interface Props {
   onSelect: (id: number) => void;
   onReplayed: (ex: Exchange) => void;
   onEditReplay: (ex: Exchange) => void;
+  hiddenByFilter?: boolean; // selected, but the current filter hides it from the views
+  onClearFilter?: () => void;
 }
 
 type Tab = 'request' | 'response';
@@ -22,6 +24,8 @@ export function ExchangeDetail({
   onSelect,
   onReplayed,
   onEditReplay,
+  hiddenByFilter = false,
+  onClearFilter,
 }: Props) {
   const [tab, setTab] = useState<Tab>('request');
   const [replaying, setReplaying] = useState(false);
@@ -87,6 +91,16 @@ export function ExchangeDetail({
           <span className="host">{exchange.host}</span>
           <span className="path">{exchange.path}</span>
         </div>
+        {hiddenByFilter && (
+          <div className="hidden-note">
+            Hidden by the current filter.{' '}
+            {onClearFilter && (
+              <button className="link-btn" onClick={onClearFilter}>
+                Clear filter
+              </button>
+            )}
+          </div>
+        )}
         <div className="meta-line">
           <span>#{exchange.id}</span>
           <span>{new Date(exchange.started_at).toLocaleTimeString()}</span>
