@@ -184,7 +184,10 @@ func TestToolsListedReadOnlyWithSchemas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"list_exchanges": true, "get_exchange": true, "get_stats": true, "wait_for_exchange": true}
+	want := map[string]bool{}
+	for _, n := range readTools {
+		want[n] = true
+	}
 	for _, tool := range res.Tools {
 		if !want[tool.Name] {
 			t.Errorf("unexpected tool %q", tool.Name)

@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -280,4 +281,78 @@ func (c *Client) Stream(ctx context.Context, ready func() bool, fn func(Event) b
 		return fmt.Errorf("event stream: %w", err)
 	}
 	return errors.New("event stream closed by Peeling Machine (did it stop?)")
+}
+
+// APIError is a refusal from the API on a call made with Call: the HTTP
+// status and the API's own message (its {"error": …} text).
+type APIError struct {
+	Status  int
+	Message string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("Peeling Machine refused: %s (HTTP %d)", e.Message, e.Status)
+}
+
+// Call sends method p with in as the JSON body (nil: none) and decodes a
+// 2xx answer into out (nil: ignored). Unlike the GET helpers, a 404 is an
+// *APIError with the API's message, since it may name a breakpoint, a hold
+// or an exchange.
+func (c *Client) Call(ctx context.Context, method, p string, q url.Values, in, out any) error {
+	token, err := c.Token()
+	if err != nil {
+		return err
+	}
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.endpoint(p, q), body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return c.unreachable(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		if out == nil || resp.StatusCode == http.StatusNoContent {
+			return nil
+		}
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			return fmt.Errorf("decode %s %s: %w", method, p, err)
+		}
+		return nil
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
+		return fmt.Errorf("the Peeling Machine at %s rejected the API token (401). The token must come from the --ca-dir the running instance uses; check `peeling-machine api token --ca-dir …` or set PEELING_MACHINE_API_TOKEN", c.BaseURL)
+	case http.StatusForbidden:
+		return fmt.Errorf("the Peeling Machine at %s refused the request (403: %s). Use a loopback or IP address in --api-url", c.BaseURL, strings.TrimSpace(string(raw)))
+	}
+	msg := strings.TrimSpace(string(raw))
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(raw, &e) == nil && e.Error != "" {
+		msg = e.Error
+	}
+	if resp.StatusCode == http.StatusNotFound && msg == "404 page not found" {
+		msg = method + " " + p + " does not exist on this instance (is it older than this MCP server?)"
+	}
+	return &APIError{Status: resp.StatusCode, Message: msg}
 }
