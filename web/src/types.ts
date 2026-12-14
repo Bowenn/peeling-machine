@@ -52,6 +52,7 @@ export interface Exchange {
   // Stream content types only: [captured bytes so far, ms since started_at].
   resp_timing?: [number, number][];
   replay_of?: number; // set on replays: id of the exchange this one resends
+  imported?: boolean; // added from a HAR file (POST /api/import.har), not captured
   hold?: HoldInfo; // while state is 'held'
   holds?: HoldRecord[]; // finished holds, oldest first
   rewrites?: RewriteHit[]; // rewrite rules that changed this exchange

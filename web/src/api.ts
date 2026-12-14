@@ -147,3 +147,38 @@ export async function releaseHeldInOrder(order: number[]): Promise<HoldResult[]>
   );
   return j.released;
 }
+
+// --- HAR export / import (docs/api.md "HAR") ---
+
+// The export URL for a server-side filter (capture.Filter's query
+// parameters, as GET /api/exchanges takes them). A plain link: the GUI
+// cookie authorizes the same-origin download.
+export function exportHarUrl(filter: Record<string, string | number | boolean | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(filter)) {
+    if (v === undefined || v === '' || v === false) continue;
+    q.set(k, v === true ? '1' : String(v));
+  }
+  const s = q.toString();
+  return '/api/export.har' + (s ? `?${s}` : '');
+}
+
+export interface ImportResult {
+  imported: number;
+  first_id?: number;
+  last_id?: number;
+  skipped: number;
+  errors?: { index: number; error: string }[];
+}
+
+// Uploads a HAR file; its entries become new (imported) exchanges, which
+// arrive over the live stream like captures.
+export async function importHar(file: Blob): Promise<ImportResult> {
+  const r = await fetch('/api/import.har', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: file,
+  });
+  if (!r.ok) throw await apiError(r, 'import HAR');
+  return r.json();
+}
