@@ -20,7 +20,8 @@ export const TL = {
   AWARE_PPS: 20, // label-aware packing only when zoomed in this far
   FOLLOW_PAD: 24, // "now" sits this far from the right edge while following
   MIN_SPAN: 50,
-  COMPACT_W: 560, // below this column width the view bar collapses to "⋯"
+  COMPACT_W: 560, // below this column width lane headers keep only the worst pill
+  BAR_FULL_W: 760, // below this column width the view bar moves sort / gaps / axis into "⋯"
   OVERSCAN: 240,
   TIP_W: 268,
   TIP_H: 150,

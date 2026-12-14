@@ -122,6 +122,7 @@ export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onCl
   // ---- reveal the selection (expand host + path, scroll into view) unless it came from a click here
   const clicked = useRef(false);
   const pendingScroll = useRef<string | null>(null);
+  const [reveal, setReveal] = useState(0);
   useEffect(() => {
     if (selectedId == null) return;
     if (clicked.current) {
@@ -135,11 +136,12 @@ export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onCl
     setSt((s) => {
       const parentDomainKey = [...nodeByKey.values()].find((n) => n.kind === 'domain' && n.children.some((c) => c.key === e.host))?.key;
       const c = s.closed.filter((k) => k !== e.host && k !== parentDomainKey);
-      const o = s.open.includes(pk) ? s.open : [...s.open, pk];
+      const o = nodeByKey.get(pk)?.kind === 'path' && !s.open.includes(pk) ? [...s.open, pk] : s.open;
       return c.length === s.closed.length && o === s.open ? s : { ...s, closed: c, open: o };
     });
     setFocusKey(leafKey);
     pendingScroll.current = leafKey;
+    setReveal((n) => n + 1); // runs the scroll below once the expanded rows are laid out
     // only when the selection changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId]);
@@ -169,11 +171,11 @@ export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onCl
     if (el && a) {
       const i = indexOf.get(a.key);
       if (i != null) {
-        const want = i * TREE.ROW_H - a.offset;
+        const want = i * TREE.ROW_H + a.offset;
         if (Math.abs(want - el.scrollTop) >= 1 && el.scrollTop > 0) el.scrollTop = want;
       }
     }
-  }, [rows, indexOf, rowsEl, scrollToKey]);
+  }, [rows, indexOf, rowsEl, scrollToKey, reveal]);
   const onScroll = (ev: React.UIEvent<HTMLDivElement>) => {
     const t = ev.currentTarget.scrollTop;
     setScrollTop(t);

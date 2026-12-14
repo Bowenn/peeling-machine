@@ -40,7 +40,7 @@ export interface TimelineProps {
   onClearFilter?: () => void;
   /** Freeze the clock (tests, screenshots). */
   now?: number;
-  /** Override the width rule (< 560 px column → compact). */
+  /** Override the width rule (< 760 px column → compact view bar). */
   compact?: boolean;
 }
 
@@ -55,7 +55,7 @@ export function TimelineView(props: TimelineProps) {
   const [rootRef, rootSize, rootEl] = useSize<HTMLDivElement>();
   const [lanesRef, lanesSize, lanesEl] = useSize<HTMLDivElement>();
   const W = Math.max(1, lanesSize.width || rootSize.width - 1);
-  const compact = props.compact ?? rootSize.width < TL.COMPACT_W;
+  const compact = props.compact ?? rootSize.width < TL.BAR_FULL_W;
 
   const anyLive = useMemo(() => exchanges.some(isLive), [exchanges]);
   const following = st.follow || pinnedEnd == null;
