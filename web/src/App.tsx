@@ -5,6 +5,7 @@ import { Toolbar } from './components/Toolbar';
 import { ReplayModal } from './components/ReplayModal';
 import { BreakpointsDrawer } from './components/breakpoints/BreakpointsDrawer';
 import { useHoldQueue } from './components/breakpoints/useHoldQueue';
+import { RulesPanel } from './components/rules/RulesPanel';
 import { useLiveExchanges } from './useLiveExchanges';
 import { clearExchanges } from './api';
 import type { Exchange } from './types';
@@ -20,6 +21,7 @@ export function App() {
   const [lastReplay, setLastReplay] = useState<Exchange | null>(null);
   const queue = useHoldQueue(exchanges);
   const [bpOpen, setBpOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
 
   // Open the breakpoints drawer when something gets held while none was.
   const heldCount = queue.items.length;
@@ -77,7 +79,11 @@ export function App() {
           setSelectedId(null);
           await refresh();
         }}
-      />
+      >
+        <button className="btn" onClick={() => setRulesOpen(true)} title="Rewrite rules and throttling">
+          ⇄ Rules
+        </button>
+      </Toolbar>
       <div className={bpOpen ? 'split with-drawer' : 'split'}>
         <ExchangeList
           exchanges={filtered}
@@ -102,6 +108,7 @@ export function App() {
           />
         )}
       </div>
+      <RulesPanel open={rulesOpen} onClose={() => setRulesOpen(false)} selected={selected} />
       <ReplayModal
         source={editSource}
         onClose={() => setEditSource(null)}
