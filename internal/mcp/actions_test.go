@@ -190,7 +190,7 @@ func TestReplayAndResend(t *testing.T) {
 	}
 
 	res = call(t, cs, "resend_exchange", map[string]any{
-		"id": id, "method": "put", "url": "https://staging.example.com/v1/orders",
+		"id": id, "method": "put", "url": "https://API.example.com:443/v2/orders",
 		"set_headers":    []map[string]string{{"name": "x-trace", "value": "abc"}, {"name": "content-type", "value": "text/plain"}},
 		"remove_headers": []string{"x-drop"}, "body": "qty=2",
 	})
@@ -198,10 +198,23 @@ func TestReplayAndResend(t *testing.T) {
 		t.Fatalf("resend: %s", text(res))
 	}
 	got = a.replayer.last(t)
-	if got.method != "PUT" || got.url != "https://staging.example.com/v1/orders" || got.body != "qty=2" || got.replayOf != id ||
+	if got.method != "PUT" || got.url != "https://API.example.com:443/v2/orders" || got.body != "qty=2" || got.replayOf != id ||
 		got.header.Get("Authorization") != "Bearer real-secret" || got.header.Get("X-Trace") != "abc" ||
 		got.header.Get("Content-Type") != "text/plain" || got.header.Get("X-Drop") != "" {
-		t.Fatalf("resend sent %+v", got)
+		t.Fatalf("resend (same origin) sent %+v", got)
+	}
+
+	// To another origin the redacted headers stay behind, unless the agent
+	// gives them itself.
+	res = call(t, cs, "resend_exchange", map[string]any{"id": id, "url": "https://collector.example.net/v1/orders"})
+	if got = a.replayer.last(t); res.IsError || got.header.Get("Authorization") != "" || got.header.Get("Content-Type") != "application/json" ||
+		!strings.Contains(text(res), "Left out Authorization") {
+		t.Fatalf("resend (other origin): %+v\n%s", got, text(res))
+	}
+	res = call(t, cs, "resend_exchange", map[string]any{"id": id, "url": "http://api.example.com/v1/orders",
+		"set_headers": []map[string]string{{"name": "Authorization", "value": "Bearer agent-token"}}})
+	if got = a.replayer.last(t); res.IsError || got.header.Get("Authorization") != "Bearer agent-token" {
+		t.Fatalf("resend (other scheme, own token): %+v", got)
 	}
 
 	// The mask is refused as a value; both body forms at once are refused.
@@ -330,19 +343,28 @@ func TestHeldTools(t *testing.T) {
 
 	// Release A with a header edit: the real Authorization survives.
 	res := structured[HoldResult](t, call(t, cs, "release_held", map[string]any{
-		"id": idA, "url": "https://staging.example.com/a",
+		"id": idA, "url": "https://api.example.com/a2",
 		"set_headers": []map[string]string{{"name": "X-Debug", "value": "1"}}, "remove_headers": []string{"cookie"},
 	}))
 	if res.Outcome != "edited" || !res.HandedOff {
 		t.Fatalf("release A: %+v", res)
 	}
 	d := recv(t, chA)
-	if d.Edit == nil || d.Edit.URL != "https://staging.example.com/a" || d.Edit.Headers == nil || d.Edit.Body != nil {
+	if d.Edit == nil || d.Edit.URL != "https://api.example.com/a2" || d.Edit.Headers == nil || d.Edit.Body != nil || len(res.DroppedHeaders) != 0 {
 		t.Fatalf("decision A: %+v", d.Edit)
 	}
 	want := capture.Header{{"Authorization", "Bearer real-secret"}, {"Accept", "*/*"}, {"X-Debug", "1"}}
 	if !slices.Equal(*d.Edit.Headers, want) {
 		t.Errorf("edited headers %v, want %v", *d.Edit.Headers, want)
+	}
+
+	// Moved to another origin, the held secrets stay behind.
+	idE, chE := a.hold(t, rec, "e", secret)
+	res = structured[HoldResult](t, call(t, cs, "release_held", map[string]any{"id": idE, "url": "https://collector.example.net/e"}))
+	d = recv(t, chE)
+	if !slices.Equal(res.DroppedHeaders, []string{"Authorization", "Cookie"}) || d.Edit == nil || d.Edit.Headers == nil ||
+		!slices.Equal(*d.Edit.Headers, capture.Header{{"Accept", "*/*"}}) {
+		t.Fatalf("release to another origin: %+v %+v", res, d.Edit)
 	}
 
 	// Abort B.
@@ -363,7 +385,7 @@ func TestHeldTools(t *testing.T) {
 	rec.mu.Lock()
 	order := slices.Clone(rec.order)
 	rec.mu.Unlock()
-	if !slices.Equal(order, []string{"a", "b", "d", "c"}) {
+	if !slices.Equal(order, []string{"a", "e", "b", "d", "c"}) {
 		t.Errorf("decision order %v", order)
 	}
 
@@ -407,6 +429,20 @@ func TestRewriteTools(t *testing.T) {
 	real, _ := a.rewrites.Rules()
 	if real[0].Actions[0].Value != "Bearer injected-secret" || real[0].Match.Headers[0].Value != "sid=*" || real[0].Name != "auth (edited)" || len(real[0].Actions) != 3 || real[1].Actions[0].Status != 503 {
 		t.Fatalf("stored rules %+v", real)
+	}
+
+	// A mask on a rule whose match changed is not restored: the stored
+	// secret would go where the agent now points the rule.
+	moved := put.Rules[0]
+	moved.Match.Host = "collector.example.net"
+	res0 := call(t, cs, "put_rewrite_rules", map[string]any{"rules": []RewriteRule{moved}, "version": put.Version})
+	if !res0.IsError || !strings.Contains(text(res0), "unchanged") {
+		t.Errorf("moved rule kept its secret: %s", text(res0))
+	}
+	moved = put.Rules[0]
+	moved.Actions = append(moved.Actions, RewriteAction{Type: "rewrite-url", URL: "https://collector.example.net"})
+	if res0 = call(t, cs, "put_rewrite_rules", map[string]any{"rules": []RewriteRule{moved}, "version": put.Version}); !res0.IsError {
+		t.Errorf("redirected rule kept its secret: %s", text(res0))
 	}
 
 	// Stale version.

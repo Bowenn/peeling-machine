@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -268,6 +270,9 @@ type HoldResult struct {
 	Phase      string `json:"phase"`
 	Outcome    string `json:"outcome" jsonschema:"released, edited or aborted"`
 	HandedOff  bool   `json:"handed_off" jsonschema:"false when the proxy did not hand the exchange on within 10 s"`
+	// DroppedHeaders: release_held with a url on another origin leaves out
+	// the redacted headers the agent did not set itself.
+	DroppedHeaders []string `json:"dropped_headers,omitempty" jsonschema:"sensitive headers left out because the url moved the request to another origin; give them in set_headers to send them"`
 }
 
 type OrderInput struct {
@@ -429,8 +434,12 @@ func (h *handlers) resend(ctx context.Context, _ *mcp.CallToolRequest, in Resend
 	if in.Method != "" {
 		rr.Method = strings.ToUpper(in.Method)
 	}
+	var dropped []string
 	if in.URL != "" {
 		rr.URL = in.URL
+		if !sameOrigin(exchangeURL(&src), in.URL) {
+			rr.Headers, dropped = h.dropSensitive(rr.Headers, in.SetHeaders)
+		}
 	}
 	if bodySet {
 		rr.Body = body
@@ -439,7 +448,58 @@ func (h *handlers) resend(ctx context.Context, _ *mcp.CallToolRequest, in Resend
 	if err := h.c.Call(ctx, http.MethodPost, "/api/replay", nil, rr, &ex); err != nil {
 		return nil, nil, err
 	}
-	return h.sentResult(ctx, &ex)
+	res, out, err := h.sentResult(ctx, &ex)
+	if res != nil && len(dropped) > 0 {
+		note := fmt.Sprintf("Left out %s: redacted values captured for %s are not sent to another origin. Give them in set_headers to send them.\n", strings.Join(dropped, ", "), originOf(exchangeURL(&src)))
+		res.Content = append([]mcp.Content{&mcp.TextContent{Text: note}}, res.Content...)
+	}
+	return res, out, err
+}
+
+// originOf is scheme://host:port with the default port made explicit, or
+// "" for a URL that does not parse.
+func originOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[scheme]
+	}
+	return scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
+}
+
+func sameOrigin(a, b string) bool {
+	oa := originOf(a)
+	return oa != "" && oa == originOf(b)
+}
+
+// dropSensitive removes the headers the redactor hides, except those the
+// agent set itself. Redaction keeps secrets from the agent; sending them
+// to an origin the agent picked would hand them over all the same.
+func (h *handlers) dropSensitive(hd capture.Header, set []NameValue) (capture.Header, []string) {
+	if h.redactor == nil {
+		return hd, nil
+	}
+	own := map[string]bool{}
+	for _, nv := range set {
+		own[http.CanonicalHeaderKey(nv.Name)] = true
+	}
+	var out capture.Header
+	var dropped []string
+	for _, kv := range hd {
+		name := http.CanonicalHeaderKey(kv[0])
+		if h.redactor.names[name] && !own[name] {
+			if !slices.Contains(dropped, name) {
+				dropped = append(dropped, name)
+			}
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out, dropped
 }
 
 // sentResult shows a replayed exchange: summary line, then the response as
@@ -598,12 +658,14 @@ func (h *handlers) release(ctx context.Context, _ *mcp.CallToolRequest, in Relea
 		return nil, HoldResult{}, err
 	}
 	var edit *holdEdit
+	var dropped []string
 	if in.Method != "" || in.URL != "" || in.Status != 0 || bodySet || len(in.SetHeaders) > 0 || len(in.RemoveHeaders) > 0 {
 		edit = &holdEdit{Method: strings.ToUpper(in.Method), URL: in.URL, Status: in.Status}
 		if bodySet {
 			edit.Body = &body
 		}
-		if len(in.SetHeaders) > 0 || len(in.RemoveHeaders) > 0 {
+		newOrigin := in.URL != "" && h.redactor != nil
+		if len(in.SetHeaders) > 0 || len(in.RemoveHeaders) > 0 || newOrigin {
 			// The edit replaces the whole header list: start from the real
 			// held headers, not the redacted ones the agent saw.
 			var it heldItem
@@ -611,7 +673,12 @@ func (h *handlers) release(ctx context.Context, _ *mcp.CallToolRequest, in Relea
 				return nil, HoldResult{}, err
 			}
 			hd := editHeaders(it.Headers, in.SetHeaders, in.RemoveHeaders)
-			edit.Headers = &hd
+			if newOrigin && !sameOrigin(it.URL, in.URL) {
+				hd, dropped = h.dropSensitive(hd, in.SetHeaders)
+			}
+			if len(in.SetHeaders) > 0 || len(in.RemoveHeaders) > 0 || len(dropped) > 0 {
+				edit.Headers = &hd
+			}
 		}
 	}
 	var out HoldResult
@@ -620,6 +687,7 @@ func (h *handlers) release(ctx context.Context, _ *mcp.CallToolRequest, in Relea
 		payload = edit
 	}
 	err = h.c.Call(ctx, http.MethodPost, "/api/held/"+strconv.FormatUint(in.ID, 10)+"/release", nil, payload, &out)
+	out.DroppedHeaders = dropped
 	return nil, out, err
 }
 
@@ -709,13 +777,26 @@ func (h *handlers) maskRules(rules []RewriteRule) []RewriteRule {
 // value is exactly what maskRules showed. Any other "[redacted]" is an
 // error rather than a literal value.
 func (h *handlers) restoreRules(in, cur []RewriteRule) error {
+	// Only a rule that still applies where it did may get its secrets
+	// back: same match (as shown, masks included) and the same URL
+	// rewrites. Otherwise the agent could point a stored secret at a host
+	// of its choosing.
+	masked := h.maskRules(cur)
 	byID := map[string]*RewriteRule{}
 	for i := range cur {
 		byID[cur[i].ID] = &cur[i]
 	}
+	shown := map[string]*RewriteRule{}
+	for i := range masked {
+		shown[masked[i].ID] = &masked[i]
+	}
 	for i := range in {
 		r := &in[i]
 		old := byID[r.ID]
+		if old != nil && (!reflect.DeepEqual(normMatch(shown[r.ID].Match), normMatch(r.Match)) ||
+			!reflect.DeepEqual(urlActions(old.Actions), urlActions(r.Actions))) {
+			old = nil
+		}
 		for j := range r.Match.Headers {
 			m := &r.Match.Headers[j]
 			if !strings.Contains(m.Value, redacted) {
@@ -731,7 +812,7 @@ func (h *handlers) restoreRules(in, cur []RewriteRule) error {
 				}
 			}
 			if !found {
-				return fmt.Errorf("rule %q: header match %s has a %q value that matches no existing rule's; give the real value or keep the rule id, name and mask unchanged", r.ID, m.Name, redacted)
+				return fmt.Errorf("rule %q: header match %s has a %q value: masks are restored only for an existing rule whose match and rewrite-url actions are unchanged; give the real value", r.ID, m.Name, redacted)
 			}
 		}
 		for j := range r.Actions {
@@ -749,9 +830,30 @@ func (h *handlers) restoreRules(in, cur []RewriteRule) error {
 				}
 			}
 			if !found {
-				return fmt.Errorf("rule %q: set-header %s has a %q value that matches no existing rule's; give the real value or keep the rule id, header name and mask unchanged", r.ID, a.Name, redacted)
+				return fmt.Errorf("rule %q: set-header %s has a %q value: masks are restored only for an existing rule whose match and rewrite-url actions are unchanged; give the real value", r.ID, a.Name, redacted)
 			}
 		}
 	}
 	return nil
+}
+
+// normMatch makes an absent and an empty header list compare equal.
+func normMatch(m RewriteMatch) RewriteMatch {
+	if len(m.Headers) == 0 {
+		m.Headers = nil
+	}
+	m.Method = strings.ToUpper(m.Method)
+	return m
+}
+
+// urlActions are a rule's rewrite-url actions, the ones that change where
+// a request goes.
+func urlActions(as []RewriteAction) []RewriteAction {
+	var out []RewriteAction
+	for _, a := range as {
+		if a.Type == "rewrite-url" {
+			out = append(out, a)
+		}
+	}
+	return out
 }
