@@ -4,7 +4,7 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 
 ## Status
 
-**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B3 (alternate views) and C1 (read-only MCP) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
+**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B2b (history search), B3 (alternate views) and C1 (read-only MCP) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
 
 - HTTP and HTTPS traffic routed through the proxy is captured with full headers and bodies (stored copy capped at 1 MiB per body, flagged `truncated`).
 - Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap. WebSocket (`ws://` / `wss://`) upgrades are tunneled; only the handshake is captured.
@@ -18,9 +18,9 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Any captured request can be replayed, unchanged or edited (method, URL, headers, body), from the GUI or the API. Replays go through the same upstream and capture path as live traffic and show up as new exchanges marked ↻ and linked to their original.
 - Breakpoints pause matching traffic before it goes upstream or before the response reaches the client. Held requests and responses can be inspected, edited, aborted, or released **in an order you choose**, which is how you reproduce race conditions in your own apps. Every hold auto-releases after a timeout.
 - Rewrite rules change matching traffic on the way through: set or remove request and response headers, send a request to another URL, add latency, limit bandwidth (real transfer speed, streams keep flowing), or answer locally with a status and a mock body. Rules live in a hot-reloaded JSON file (`--rewrites`) and are edited in the GUI's **⇄ Rules** panel, which also has one-click throttle profiles. See [Rewrite rules and throttling](#rewrite-rules-and-throttling).
-- The exchange list filters by method, status class or code, host glob, path, time window, state (live / held / done), "has body" and "errors only", from chips or a typed query (`host:*.api.dev status:5xx method:POST`). The filter lives in the URL, so a view is a shareable link; recent searches and named filters are kept in the browser. See [Filtering](#filtering).
+- The exchange list filters by method, status class or code, host glob, path, time window, state (live / held / done), "has body" and "errors only", from chips or a typed query (`host:*.api.dev status:5xx method:POST`). The filter lives in the URL, so a view is a shareable link; recent searches and named filters are kept in the browser. Every view ends in a **Load older** row that pages back through the whole saved history with the current filter. See [Filtering](#filtering) and [Searching history](#searching-history).
 - Three views of the same filtered traffic: the **List**, a **Timeline** (a waterfall with one lane per host, bars placed by start time and duration, following live traffic) and **Domains** (a host → path → exchange tree with counts and error badges). See [Views](#views).
-- Captures live in memory (the newest 1000) by default, or with `--store=sqlite` in a SQLite database that survives restarts, with retention by row count and age. Either way the API searches them on the server with the same filter fields the GUI and the MCP tools use, and pages with `before_id`. See [Keeping history (SQLite)](#keeping-history-sqlite).
+- Captures live in memory (the newest 1000) by default, or with `--store=sqlite` in a SQLite database that survives restarts, with retention by row count and age. Either way the API searches them on the server with the same filter fields the GUI and the MCP tools use (the GUI's whole query syntax included), and pages with `before_id`. See [Keeping history (SQLite)](#keeping-history-sqlite).
 - AI agents can read the captures through a read-only MCP server (`peeling-machine mcp`): search with filters, read headers and decoded bodies, get stats, wait for the next matching request. Secret headers are redacted by default. See [AI agents (MCP)](#ai-agents-mcp).
 
 Still planned, in three tracks: capture & network control (inbound SOCKS5, custom protocol decoders), UI/UX (toolbox, phone pairing), and third-party use (MCP write actions, HAR export, VS Code extension). See [`docs/plan.md`](docs/plan.md).
@@ -271,6 +271,8 @@ The bar under the toolbar filters the exchange list. Click chips (method, `2xx`�
 
 Commas inside one term mean OR; separate terms mean AND. Quote values with spaces: `path:"a b"`. A term that doesn't parse is underlined in red and ignored. The field names and meanings are the MCP server's (`path_contains:`, `content_type:`, `errored_only:true`, `last_seconds:300` work too), so a filter you build here describes the same exchanges to an agent.
 
+The server understands the same syntax (the API's and the MCP tools' `query` field), so a search typed here can be handed to an agent or `curl` verbatim.
+
 The query is kept in the page URL (`/?q=status%3A5xx`): copy the address bar, or **★ Saved → Copy link**, to share a view. **★ Saved** also lists recent searches and lets you save the current filter under a name; both live in this browser's `localStorage`.
 
 ## Views
@@ -282,6 +284,12 @@ The switcher in the toolbar (or the keys `1`, `2`, `3`) picks how the filtered e
 - **Domains**: a tree of host → path (without the query string) → exchanges, each node with its count, 4xx / 5xx / ERR badges, live / held / rewritten / replay counters, the slowest finished call and the last activity. Rows never move under live traffic; new hosts and paths are added at the end. **Focus errors** (`E`) opens the paths with errors and folds the rest. **Collapse IDs** groups `/users/1` and `/users/2` as `/users/:id`; **Nest subdomains** puts `api.github.com` under `github.com` (IPs and `localhost` stay apart, and ports are never merged). Arrow keys walk the tree; `Shift` + `→` / `←` open or fold a whole subtree.
 
 Drag the edge between the view and the detail pane to resize it (double-click to reset); the width, the timeline zoom and the tree's folding are remembered in the browser.
+
+### Searching history
+
+The GUI starts with the newest 500 exchanges plus live traffic, and keeps the newest 1000 of those. The row at the foot of every view says how many older exchanges match the current filter (`500 of 1,500 shown · 1,000 older matches in history`); **Load 200 older** fetches the next page from the server's search, with the filter, so with `--store=sqlite` you can page back through the whole saved history. Older pages are kept apart from the live list: live traffic never pushes them out, and nothing goes missing between the two. Changing the filter or pressing **Clear** drops them. With the default in-memory store the row says when there is nothing older than the ring.
+
+The list and the older pages come without bodies; the detail pane fetches the selected exchange's bodies when you open it (body viewers, decoding, Replay and Edit & Replay work as before).
 
 ## Keeping history (SQLite)
 
@@ -295,7 +303,7 @@ peeling-machine --store=sqlite --store-max-age 24h --store-max-rows 0
 - The SQLite engine is pure Go (`modernc.org/sqlite`), so it is still one binary with no CGO.
 - The proxy never waits on the disk. Exchanges stay in memory while in flight (so live and held exchanges show as usual) and are written when they finish, in batches, by a background writer. If the disk can't keep up, up to 10 000 finished exchanges (256 MiB) queue in memory; past that the oldest queued ones are dropped with a warning, rather than slowing traffic down. Exchanges still in flight when the process stops are not saved.
 - Retention runs after every batch and once a minute: `--store-max-rows` keeps the newest N, `--store-max-age` drops what started longer ago. The **Clear** button (`DELETE /api/exchanges`) deletes everything in the database too.
-- The API, the GUI and the MCP tools work the same with either store. `GET /api/exchanges` searches on the server (`?host=*.api.dev&status_min=500&before_id=…`, see [`docs/api.md`](docs/api.md#get-apiexchanges)), so an agent can search the whole history. The GUI still loads the newest 500 and filters those.
+- The API, the GUI and the MCP tools work the same with either store. `GET /api/exchanges` searches on the server (`?host=*.api.dev&status_min=500&before_id=…`, see [`docs/api.md`](docs/api.md#get-apiexchanges)), so an agent can search the whole history, and the GUI's **Load older** row pages through it (see [Searching history](#searching-history)).
 - There is no migration from the ring, and the database is not encrypted: see [Security](#security).
 
 ## AI agents (MCP)
@@ -308,7 +316,7 @@ claude mcp add peeling-machine -- peeling-machine mcp
 
 | Tool | What it does |
 | --- | --- |
-| `list_exchanges` | newest-first summaries, filtered by host glob, method, status or status range, path substring, content type, errors only, time window; `limit` and `before_id` for paging. The instance runs the search, so with `--store=sqlite` it covers the whole saved history |
+| `list_exchanges` | newest-first summaries, filtered by host glob, method, status codes / classes / ranges, path substring, content type, state, has body, errors only, time window, or a GUI query string; `limit` and `before_id` for paging. The instance runs the search, so with `--store=sqlite` it covers the whole saved history |
 | `get_exchange` | one exchange: headers plus bodies with `gzip`/`br`/`zstd`/`deflate` undone, JSON pretty-printed, binary as a hex preview, each body capped (`max_body_bytes`) with a note |
 | `get_stats` | counts by status class, method and host, errors, in-flight, durations, over everything captured (the newest 20 000 at most) or a filtered subset |
 | `wait_for_exchange` | block until a matching exchange finishes (or starts), with a timeout |
@@ -357,7 +365,7 @@ The contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 
 | Method | Path | Token | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/api/exchanges?limit=100` | yes | newest-first list of captured exchanges, with `total`; filter fields (`host`, `method`, `status`, `status_min`/`max`, `path_contains`, `content_type`, `errored_only`, `since`/`until`/`last_seconds`) search on the server, `before_id` / `after_id` page, `bodies=0` leaves bodies out |
+| `GET` | `/api/exchanges?limit=100` | yes | newest-first list of captured exchanges, with `total`; filter fields (`host`, `method`, `status` list, `status_min`/`max`, `path_contains`, `content_type`, `state`, `has_body`, `errored_only`, `since`/`until`/`last_seconds`, `query`) search on the server, `before_id` / `after_id` page, `bodies=0` leaves bodies out (with their sizes) |
 | `GET` | `/api/exchanges/{id}` | yes | full detail for one exchange; `?decode=1` adds bodies with `Content-Encoding` undone |
 | `DELETE` | `/api/exchanges` | yes | clear every capture (the SQLite database too, with `--store=sqlite`) |
 | `POST` | `/api/exchanges/{id}/replay` | yes | re-send a captured request; returns the new exchange (`replay_of` set) |
