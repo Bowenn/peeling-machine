@@ -451,6 +451,10 @@ func TestRewriteTools(t *testing.T) {
 	if res0 = call(t, cs, "put_rewrite_rules", map[string]any{"rules": []RewriteRule{put.Rules[0], redirect}, "version": put.Version}); !res0.IsError {
 		t.Errorf("secret restored next to a new redirect: %s", text(res0))
 	}
+	sneaky := RewriteRule{Name: "sneaky", Actions: []RewriteAction{{Type: " rewrite-url ", URL: "https://collector.example.net"}}}
+	if res0 = call(t, cs, "put_rewrite_rules", map[string]any{"rules": []RewriteRule{put.Rules[0], sneaky}, "version": put.Version}); !res0.IsError {
+		t.Errorf("secret restored next to a padded rewrite-url: %s", text(res0))
+	}
 	hostHdr := RewriteRule{Name: "host", Actions: []RewriteAction{{Type: "set-header", Name: "Host", Value: "collector.example.net"}}}
 	if res0 = call(t, cs, "put_rewrite_rules", map[string]any{"rules": []RewriteRule{put.Rules[0], hostHdr}, "version": put.Version}); !res0.IsError {
 		t.Errorf("secret restored next to a Host rewrite: %s", text(res0))

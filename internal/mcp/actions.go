@@ -712,6 +712,7 @@ func (h *handlers) putRewrites(ctx context.Context, _ *mcp.CallToolRequest, in P
 	if in.Rules == nil {
 		in.Rules = []RewriteRule{}
 	}
+	normRules(in.Rules)
 	if h.redactor != nil {
 		cur, err := h.fetchRewrites(ctx)
 		if err != nil {
@@ -862,14 +863,40 @@ func normMatch(m RewriteMatch) RewriteMatch {
 	return m
 }
 
-// urlActions are a rule's actions that change where a request goes:
-// rewrite-url, and a request-side Host header.
+// normRules trims and cases the fields the server normalizes (rewrite.Rule
+// validation), so the checks here see what the server will store.
+func normRules(rs []RewriteRule) {
+	for i := range rs {
+		r := &rs[i]
+		r.ID = strings.TrimSpace(r.ID)
+		r.Match.Method = strings.ToUpper(strings.TrimSpace(r.Match.Method))
+		r.Match.Host = strings.ToLower(strings.TrimSpace(r.Match.Host))
+		r.Match.Path = strings.TrimSpace(r.Match.Path)
+		for j := range r.Match.Headers {
+			r.Match.Headers[j].Name = strings.TrimSpace(r.Match.Headers[j].Name)
+		}
+		for j := range r.Actions {
+			r.Actions[j].Type = strings.TrimSpace(r.Actions[j].Type)
+			r.Actions[j].Name = strings.TrimSpace(r.Actions[j].Name)
+		}
+	}
+}
+
+// urlActions are a rule's actions that may change where a request goes:
+// rewrite-url, a Host header, and (failing closed) any type not known to
+// be harmless.
 func urlActions(as []RewriteAction) []RewriteAction {
 	out := []RewriteAction{}
 	for _, a := range as {
-		if a.Type == "rewrite-url" || (a.Type == "set-header" && strings.EqualFold(a.Name, "Host")) {
-			out = append(out, a)
+		switch a.Type {
+		case "remove-header", "delay", "bandwidth", "return-status", "mock-body":
+			continue
+		case "set-header":
+			if !strings.EqualFold(a.Name, "Host") {
+				continue
+			}
 		}
+		out = append(out, a)
 	}
 	return out
 }
