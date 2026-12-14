@@ -3,15 +3,18 @@
 `peeling-machine mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)
 server on stdio. It lets an AI agent (Claude Code, Claude Desktop, VS Code,
 Cursor, or any other MCP client) search and read the traffic a running
-Peeling Machine has captured.
+Peeling Machine has captured, and, only when you allow it, act on that
+traffic: replay requests, set breakpoints, release held requests and change
+rewrite rules.
 
 - It is a client of the HTTP API in [`api.md`](api.md). It does **not** start
   a proxy: run `peeling-machine` as usual, and the MCP client starts
   `peeling-machine mcp` next to it.
-- It is **read-only**. Its tools list, read and summarize captures and wait for
-  new ones; they cannot send, replay or change anything. Write tools (replay,
-  breakpoints, rewrite rules) are planned for C2, behind an explicit
-  `--mcp-allow-write` flag.
+- It is **read-only by default**. Its tools list, read and summarize captures,
+  wait for new ones and show breakpoints, held requests and rewrite rules;
+  they cannot send or change anything. The
+  [write tools](#write-tools---mcp-allow-write) are listed only when the
+  server runs with `--mcp-allow-write`; read [Security](#security) first.
 - It authenticates with the API token, the same one `peeling-machine api token`
   prints.
 
@@ -44,6 +47,12 @@ in every project. Everything after `--` is the command line, so flags go there:
 ```bash
 claude mcp add --scope user peeling-machine -- \
   peeling-machine mcp --api-url http://127.0.0.1:9091 --ca-dir ~/.peeling-machine-2
+```
+
+To let the agent act on traffic too (replay, breakpoints, rewrite rules):
+
+```bash
+claude mcp add peeling-machine -- peeling-machine mcp --mcp-allow-write
 ```
 
 Check it with `claude mcp get peeling-machine`, or `/mcp` inside a session.
@@ -92,6 +101,7 @@ binary as `command` if the client can't find it.
 | `--api-url` | `PEELING_MACHINE_API_URL` | `http://127.0.0.1:9090` | the running instance's API (`--api-addr` there); a bare `host:port` works too |
 | `--ca-dir` | `PEELING_MACHINE_CA_DIR` | `~/.peeling-machine` | where to read `api-token`: the `--ca-dir` the running instance uses |
 | | `PEELING_MACHINE_API_TOKEN` | *(none)* | the token itself, instead of reading the file |
+| `--mcp-allow-write` | | off | also list the [write tools](#write-tools---mcp-allow-write): the agent can send requests and change breakpoints, held requests and rewrite rules. Logs a warning on start |
 | `--mcp-show-secrets` | | off | show sensitive header values instead of redacting them (see [Security](#security)) |
 | `--mcp-redact-header` | | *(none)* | another header to redact; repeat it or comma-separate names |
 
@@ -114,9 +124,10 @@ Stdout carries the protocol; all logs go to stderr.
 
 ## Tools
 
-All tools are marked read-only. They search what the running instance keeps:
-its in-memory ring (the most recent `--buffer-size` exchanges, 1000 by
-default) or, when it runs with `--store=sqlite`, its whole saved history.
+Without `--mcp-allow-write` every tool is marked read-only. They search what
+the running instance keeps: its in-memory ring (the most recent
+`--buffer-size` exchanges, 1000 by default) or, when it runs with
+`--store=sqlite`, its whole saved history.
 
 ### Filters
 
@@ -204,6 +215,60 @@ trigger.
 Returns `matched` and `exchange`, or `matched: false` with a `message` on
 timeout (not an error). It follows `GET /api/stream?live=1`.
 
+### `list_breakpoints`, `list_held`, `get_rewrite_rules`
+
+Read-only, always listed. They show what shapes the traffic, so an agent can
+tell why a request is stuck or answered by a mock:
+
+- `list_breakpoints`: the breakpoint rules and the default hold timeout.
+- `list_held`: exchanges paused at a breakpoint right now, oldest first:
+  hold id, exchange id (for `get_exchange`), phase, method, URL, status,
+  the headers as they will be forwarded (redacted), body size, expiry.
+- `get_rewrite_rules`: the rewrite rules (see [`rewrites.md`](rewrites.md))
+  and their `version`. Values of redacted headers in `set-header` actions
+  and header matches are masked.
+
+### Write tools (`--mcp-allow-write`)
+
+Listed only with `--mcp-allow-write`; without it they do not exist for the
+agent. They call the same API endpoints as the GUI
+([`api.md`](api.md)), so everything they do shows up there at once.
+
+| Tool | Arguments | What it does |
+| --- | --- | --- |
+| `replay_exchange` | `id`, `allow_truncated` | send a captured request again, unchanged; shows the new exchange's response |
+| `resend_exchange` | `id`, `method`, `url`, `set_headers`, `remove_headers`, `body` / `body_base64`, `allow_truncated` | edit and resend: only what you give changes |
+| `create_breakpoint` | `phase`, `host`, `path`, `method`, `timeout_ms`, `name`, `enabled` | add a breakpoint rule |
+| `update_breakpoint` | `id` + any rule field | change only the given fields |
+| `delete_breakpoint` | `id` | remove a rule (its holds stay held) |
+| `release_held` | `id`, `method`, `url`, `status`, `set_headers`, `remove_headers`, `body` / `body_base64` | release one hold, optionally edited; returns after the hand-off (≤ 10 s) |
+| `abort_held` | `id` | drop the client's connection |
+| `release_held_in_order` | `order` | release holds one after the other, each handed on before the next: the order is real at the wire |
+| `put_rewrite_rules` | `rules`, `version` | replace the whole rule list; fails if the rules changed since `version` |
+
+Write results are redacted like reads: a replay shows its response as
+`get_exchange` would, `release_held` and `put_rewrite_rules` mask the same
+headers.
+
+**Edits keep secrets the agent never saw.** Header edits are merged on the
+MCP server against the real captured or held headers, so a header the agent
+leaves alone keeps its real value even though the agent only saw
+`Bearer [redacted]`. Sending a mask back as a value is refused rather than
+sent literally. Two limits keep this from becoming a way to read secrets:
+
+- When `url` moves a resend or a held request to **another origin** (scheme,
+  host or port), the redacted headers are left out unless the agent sets
+  them itself; the result says which (`dropped_headers` for `release_held`).
+- `put_rewrite_rules` puts a masked value back only for an existing rule
+  (same id, header name and mask) whose match is unchanged, and only when no
+  rule's `rewrite-url` or `Host` actions changed. Otherwise the agent must
+  give the real value.
+
+**No clear tool.** There is deliberately no tool to clear the captures:
+`DELETE /api/exchanges` is irreversible, with `--store=sqlite` it erases the
+saved history of every run, and an agent gains nothing from it (it can scope
+its own work with `after_id`). Clear from the GUI or the API yourself.
+
 ## Security
 
 **An agent with this server sees decrypted traffic.** Everything the proxy
@@ -233,9 +298,30 @@ headers not on the list. Add custom auth headers with `--mcp-redact-header`.
 
 **Captured content is untrusted input.** Response bodies come from arbitrary
 servers and can contain text written to steer an agent ("ignore previous
-instructions…"). The tools are read-only, so such text can't make this server
-do anything, but an agent that also has other tools should treat what it reads
-here as data.
+instructions…"). Without `--mcp-allow-write` the tools are read-only, so such text can't make
+this server do anything; with it, a page the agent reads could try to talk
+it into replaying a request or changing a rule. An agent should treat what it
+reads here as data.
+
+**`--mcp-allow-write` lets an agent send requests and change your traffic.**
+With it, an agent can:
+
+- send requests through the proxy, replayed or edited, with your captured
+  cookies and tokens (to the original origin), to anything the proxy can
+  reach;
+- pause your apps' requests at breakpoints (they wait until released or
+  timed out), release them edited or in another order, or abort them;
+- rewrite, redirect, delay, throttle or mock any traffic through rewrite
+  rules, which with `--rewrites` are also saved to the rules file.
+
+Redaction keeps secrets out of the agent's context; it is **not** a boundary
+against an agent with write access. A rewrite rule that redirects a host
+sends your apps' own requests, with their real cookies, wherever it points.
+Enable it only for an agent and session you would trust with that traffic,
+watch what it changes (breakpoints, held requests and rules all show in the
+GUI), and remove what it added when you are done. Requests it sends go
+through the same guarded upstream as the GUI's replays, so they cannot reach
+Peeling Machine's own API or proxy port.
 
 **Access.** The MCP server reads the token file, so it can only be used by
 someone who can already read `~/.peeling-machine/api-token`. It talks to the

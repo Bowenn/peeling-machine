@@ -4,7 +4,7 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 
 ## Status
 
-**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B3 (alternate views) and C1 (read-only MCP) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
+**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B3 (alternate views), C1 (read-only MCP) and C2 (HAR, copy as cURL, MCP actions) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
 
 - HTTP and HTTPS traffic routed through the proxy is captured with full headers and bodies (stored copy capped at 1 MiB per body, flagged `truncated`).
 - Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap. WebSocket (`ws://` / `wss://`) upgrades are tunneled; only the handshake is captured.
@@ -21,9 +21,10 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - The exchange list filters by method, status class or code, host glob, path, time window, state (live / held / done), "has body" and "errors only", from chips or a typed query (`host:*.api.dev status:5xx method:POST`). The filter lives in the URL, so a view is a shareable link; recent searches and named filters are kept in the browser. See [Filtering](#filtering).
 - Three views of the same filtered traffic: the **List**, a **Timeline** (a waterfall with one lane per host, bars placed by start time and duration, following live traffic) and **Domains** (a host → path → exchange tree with counts and error badges). See [Views](#views).
 - Captures live in memory (the newest 1000) by default, or with `--store=sqlite` in a SQLite database that survives restarts, with retention by row count and age. Either way the API searches them on the server with the same filter fields the GUI and the MCP tools use, and pages with `before_id`. See [Keeping history (SQLite)](#keeping-history-sqlite).
-- AI agents can read the captures through a read-only MCP server (`peeling-machine mcp`): search with filters, read headers and decoded bodies, get stats, wait for the next matching request. Secret headers are redacted by default. See [AI agents (MCP)](#ai-agents-mcp).
+- AI agents can read the captures through an MCP server (`peeling-machine mcp`): search with filters, read headers and decoded bodies, get stats, wait for the next matching request. Secret headers are redacted by default. With `--mcp-allow-write` they can also replay and edit requests, manage breakpoints, release held requests in order, and change rewrite rules. See [AI agents (MCP)](#ai-agents-mcp).
+- Captures go out and come in as HAR files (the current filter, from the toolbar or `GET /api/export.har`; imports are marked as such), and any request copies as a `curl` command. See [HAR and cURL](#har-and-curl).
 
-Still planned, in three tracks: capture & network control (inbound SOCKS5, custom protocol decoders), UI/UX (toolbox, phone pairing), and third-party use (MCP write actions, HAR export, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned, in three tracks: capture & network control (inbound SOCKS5, custom protocol decoders), UI/UX (toolbox, phone pairing), and third-party use (headless / CI mode, VS Code extension). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -75,7 +76,7 @@ The repo ships a placeholder `web/dist/index.html` (a page that says to build th
 | `peeling-machine ca export` | print the root CA path, with a `WARN:` banner on stderr |
 | `peeling-machine api token` | print the API token, creating it if needed (for curl, scripts, the MCP server) |
 | `peeling-machine api url` | print the GUI link with the token, for a browser on another device |
-| `peeling-machine mcp` | MCP server on stdio for AI agents, reading a running instance (see [AI agents (MCP)](#ai-agents-mcp)) |
+| `peeling-machine mcp` | MCP server on stdio for AI agents against a running instance; read-only unless `--mcp-allow-write` (see [AI agents (MCP)](#ai-agents-mcp)) |
 
 `ca` and `api` take `--ca-dir`; `api url` also takes `--api-addr`.
 
@@ -298,9 +299,25 @@ peeling-machine --store=sqlite --store-max-age 24h --store-max-rows 0
 - The API, the GUI and the MCP tools work the same with either store. `GET /api/exchanges` searches on the server (`?host=*.api.dev&status_min=500&before_id=…`, see [`docs/api.md`](docs/api.md#get-apiexchanges)), so an agent can search the whole history. The GUI still loads the newest 500 and filters those.
 - There is no migration from the ring, and the database is not encrypted: see [Security](#security).
 
+## HAR and cURL
+
+**HAR** ([1.2](http://www.softwareishard.com/blog/har-12-spec/), what browser devtools read and write):
+
+- **⤓ HAR** in the toolbar downloads the exchanges matching the current filter. The server applies the filter; terms it can't express yet (bare words, `state:`, `has:body`, several status / path / type terms) are skipped, and the button then reads **⤓ HAR\*** with a tooltip saying the file may hold more than the list shows. Large SQLite histories are streamed, not loaded at once.
+- **⤒ Import** adds a HAR file's entries as new exchanges, marked `imported`, with fresh ids. They show up live, and with `--store=sqlite` they are saved like captures (and retention applies to their original dates). Limits: 256 MiB, 100 000 entries; non-HTTP entries (`data:`, `ws:`) are skipped and reported.
+- Bodies are decoded in the file (gzip and friends undone), binary ones are base64, and truncated captures are marked (`_truncated` plus a comment). Details in [`docs/api.md`](docs/api.md#har).
+
+```bash
+TOKEN=$(peeling-machine api token)
+curl -H "Authorization: Bearer $TOKEN" -o errors.har 'http://127.0.0.1:9090/api/export.har?status_min=500'
+curl -H "Authorization: Bearer $TOKEN" --data-binary @errors.har http://127.0.0.1:9090/api/import.har
+```
+
+**Copy as cURL** in the detail pane copies the request as a bash / zsh command: method, URL, headers (hop-by-hop ones, `Content-Length` and `Host` left out) and the body, quoted so quotes and newlines survive. A binary body is piped in with `printf`; one over 64 KiB is read from `body.bin` instead, and the button's tooltip says so, like it does for a truncated body. To send it through the proxy again, add `-x http://127.0.0.1:8080 --cacert "$(peeling-machine ca export)"`.
+
 ## AI agents (MCP)
 
-`peeling-machine mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdio that gives an agent read-only access to what a running Peeling Machine has captured. It reads the API token from `~/.peeling-machine/api-token` and talks to the API, so start `peeling-machine` first. With the binary on your `PATH`, register it in Claude Code:
+`peeling-machine mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdio that gives an agent read-only access to what a running Peeling Machine has captured, and with `--mcp-allow-write` lets it act on the traffic. It reads the API token from `~/.peeling-machine/api-token` and talks to the API, so start `peeling-machine` first. With the binary on your `PATH`, register it in Claude Code:
 
 ```bash
 claude mcp add peeling-machine -- peeling-machine mcp
@@ -312,6 +329,9 @@ claude mcp add peeling-machine -- peeling-machine mcp
 | `get_exchange` | one exchange: headers plus bodies with `gzip`/`br`/`zstd`/`deflate` undone, JSON pretty-printed, binary as a hex preview, each body capped (`max_body_bytes`) with a note |
 | `get_stats` | counts by status class, method and host, errors, in-flight, durations, over everything captured (the newest 20 000 at most) or a filtered subset |
 | `wait_for_exchange` | block until a matching exchange finishes (or starts), with a timeout |
+| `list_breakpoints`, `list_held`, `get_rewrite_rules` | what is paused and what rules shape the traffic |
+
+With `--mcp-allow-write` (`claude mcp add peeling-machine -- peeling-machine mcp --mcp-allow-write`) the agent also gets `replay_exchange`, `resend_exchange` (edit and resend), `create_breakpoint` / `update_breakpoint` / `delete_breakpoint`, `release_held` (optionally edited), `abort_held`, `release_held_in_order` and `put_rewrite_rules` (with the `version` check). **That lets an agent send requests with your captured credentials and change your apps' traffic**; header edits keep real secret values the agent never sees, but redaction is not a boundary against an agent with write access. There is no tool to clear captures. See [`docs/mcp.md`](docs/mcp.md#security).
 
 `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key` and `X-Auth-Token` values are redacted by default (`Bearer [redacted]`, `sid=[redacted]`); add more with `--mcp-redact-header`, or turn it off with `--mcp-show-secrets`. Bodies and URLs are not redacted, and the agent sees decrypted traffic, so route only what you are willing to share with it. Other clients, flags (`--api-url`, `--ca-dir`), the full tool reference and the security notes are in [`docs/mcp.md`](docs/mcp.md).
 
@@ -367,6 +387,8 @@ The contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 | `GET` | `/api/held` | yes | the hold queue; `GET /api/held/{id}` adds the body |
 | `POST` | `/api/held/{id}/release` · `/api/held/{id}/abort` | yes | release one hold (optionally with edits) or drop its connection |
 | `POST` | `/api/held/release` | yes | release holds in an explicit order: `{"order": [ids…]}` |
+| `GET` | `/api/export.har` | yes | the matching exchanges as a HAR 1.2 file (same filter and paging parameters as `/api/exchanges`), streamed |
+| `POST` | `/api/import.har` | yes | add a HAR file's entries as new exchanges marked `imported` |
 | `GET` | `/api/stream` | yes | Server-Sent Events — one event per finished exchange; `?live=1` adds `exchange_started` / `exchange_updated` |
 | `GET` | `/api/ca` | no | download the root CA as PEM |
 | `GET` | `/api/health` | no | liveness probe |
@@ -399,8 +421,9 @@ internal/rewrite      rewrite rules (match + actions), the bandwidth throttle, t
 internal/filewatch    poll-based hot reload shared by the proxies and rewrites files
 internal/transport    pluggable upstream RoundTripper (direct today, chained proxies later)
 internal/capture      Store interface: in-memory ring or SQLite, search, fanout of Exchange records
-internal/api          REST + SSE server for the GUI; also serves the embedded SPA
-internal/mcp          read-only MCP server (`peeling-machine mcp`), a client of the API
+internal/api          REST + SSE server for the GUI, HAR export / import; also serves the embedded SPA
+internal/har          HAR 1.2 types, exchange <-> entry conversion, streaming writer, structure check
+internal/mcp          MCP server (`peeling-machine mcp`), a client of the API; write tools behind --mcp-allow-write
 internal/config       flag defaults
 web/                  Vite + React + TypeScript GUI; web/dist is //go:embed-ed
 docs/api.md           frozen GUI contract
