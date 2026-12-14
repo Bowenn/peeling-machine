@@ -4,7 +4,7 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 
 ## Status
 
-**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers) and A2 (breakpoints) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
+**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints) and B2 (filters) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
 
 - HTTP and HTTPS traffic routed through the proxy is captured with full headers and bodies (stored copy capped at 1 MiB per body, flagged `truncated`).
 - Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap. WebSocket (`ws://` / `wss://`) upgrades are tunneled; only the handshake is captured.
@@ -17,9 +17,10 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Both ports listen on loopback only by default, and the API requires a token. The GUI on the same machine is signed in automatically; see [API access](#api-access).
 - Any captured request can be replayed, unchanged or edited (method, URL, headers, body), from the GUI or the API. Replays go through the same upstream and capture path as live traffic and show up as new exchanges marked ↻ and linked to their original.
 - Breakpoints pause matching traffic before it goes upstream or before the response reaches the client. Held requests and responses can be inspected, edited, aborted, or released **in an order you choose**, which is how you reproduce race conditions in your own apps. Every hold auto-releases after a timeout.
+- The exchange list filters by method, status class or code, host glob, path, time window, state (live / held / done), "has body" and "errors only", from chips or a typed query (`host:*.api.dev status:5xx method:POST`). The filter lives in the URL, so a view is a shareable link; recent searches and named filters are kept in the browser. See [Filtering](#filtering).
 - AI agents can read the captures through a read-only MCP server (`peeling-machine mcp`): search with filters, read headers and decoded bodies, get stats, wait for the next matching request. Secret headers are redacted by default. See [AI agents (MCP)](#ai-agents-mcp).
 
-Still planned, in three tracks: capture & network control (rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (filters, views, toolbox, phone pairing), and third-party use (MCP write actions, HAR export, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned, in three tracks: capture & network control (rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (views, toolbox, phone pairing), and third-party use (MCP write actions, HAR export, VS Code extension). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -215,6 +216,27 @@ curl -H "$AUTH" -X POST http://localhost:9090/api/held/release \
 
 Full details (edits, results, events) in [`docs/api.md`](docs/api.md#breakpoints-and-the-hold-queue).
 
+## Filtering
+
+The bar under the toolbar filters the exchange list. Click chips (method, `2xx`…`5xx`, Live / Held / Done, Has body, Errors only), type a host glob or a path, pick a time window, or type a query; both stay in sync, so clicking a chip rewrites the query and editing the query moves the chips. Press `/` to jump to the query, `Esc` to clear it.
+
+| Query | Matches |
+| --- | --- |
+| `host:*.api.dev,localhost:3000` | host glob, case-insensitive: `*.api.dev` is subdomains only, `*api.dev` includes `api.dev`; a pattern with a port matches `host:port` |
+| `method:POST,PUT` | any of these methods |
+| `status:5xx,404,400-403` | a class, an exact code or a range; an exchange with no response yet never matches |
+| `path:/users` | path and query string contain this (case-insensitive) |
+| `type:json` | response `Content-Type` contains this |
+| `state:live,held,done` (or `is:held`) | `live` is anything not finished yet: pending, receiving or held at a breakpoint |
+| `is:error` | the upstream round trip failed |
+| `has:body` | a response body was captured |
+| `last:5m`, `since:2026-12-12T21:00:00Z`, `until:…` | time window (`s`, `m`, `h`, `d`; RFC 3339, `until` exclusive) |
+| any other word | host, path or status contains it |
+
+Commas inside one term mean OR; separate terms mean AND. Quote values with spaces: `path:"a b"`. A term that doesn't parse is underlined in red and ignored. The field names and meanings are the MCP server's (`path_contains:`, `content_type:`, `errored_only:true`, `last_seconds:300` work too), so a filter you build here describes the same exchanges to an agent.
+
+The query is kept in the page URL (`/?q=status%3A5xx`): copy the address bar, or **★ Saved → Copy link**, to share a view. **★ Saved** also lists recent searches and lets you save the current filter under a name; both live in this browser's `localStorage`.
+
 ## AI agents (MCP)
 
 `peeling-machine mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdio that gives an agent read-only access to what a running Peeling Machine has captured. It reads the API token from `~/.peeling-machine/api-token` and talks to the API, so start `peeling-machine` first. With the binary on your `PATH`, register it in Claude Code:
@@ -332,6 +354,8 @@ go vet ./...
 
 # GUI dev loop — Vite on :5173 with /api proxied to the Go server on 127.0.0.1:9090
 cd web && pnpm run dev
+
+cd web && pnpm test                                    # GUI unit tests (Vitest)
 ```
 
 The Vite dev server proxies `/api/*` (REST + SSE) to `127.0.0.1:9090` and adds the API token from `~/.peeling-machine/api-token` as a bearer header, so you run the Go binary and `pnpm run dev` side by side with nothing to paste. If you run Go with a non-default `--ca-dir` or `--api-addr`, set `PEELING_MACHINE_CA_DIR` / `PEELING_MACHINE_API_URL` (e.g. `http://127.0.0.1:19090`) for Vite. For production, `pnpm run build` writes `web/dist`, which the Go binary picks up on its next `go build`. Restore the placeholder with `git checkout web/dist/index.html` before committing.
