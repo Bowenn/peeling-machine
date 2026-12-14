@@ -105,6 +105,7 @@ type Exchange struct {
 	RespTruncated bool       `json:"resp_truncated,omitempty"`
 	Error         string     `json:"error,omitempty"`
 	ReplayOf      uint64     `json:"replay_of,omitempty"`   // ID of the exchange this one replays; 0 = not a replay
+	Imported      bool       `json:"imported,omitempty"`    // added by Insert (HAR import), not captured by this proxy
 	State         string     `json:"state"`                 // StatePending | StateReceiving | StateDone | StateHeld
 	RespTiming    [][2]int64 `json:"resp_timing,omitempty"` // stream bodies only: [captured bytes so far, ms since started_at] per upstream read
 
@@ -149,6 +150,11 @@ type Store interface {
 	SetRewrites(ex *Exchange, hits []RewriteHit)
 	SetError(ex *Exchange, err error)
 	Finish(ex *Exchange)
+
+	// Insert adds a finished exchange from elsewhere (a HAR import): it
+	// gets a fresh id, is published to subscribers and kept like a captured
+	// one. It returns the stored snapshot.
+	Insert(ex *Exchange) *Exchange
 
 	// List returns up to limit newest exchanges (limit <= 0: all), newest
 	// first. It is Search with an empty filter.
@@ -418,6 +424,26 @@ func (s *core) Finish(ex *Exchange) {
 	}
 	s.keep.finishedLocked(ex)
 	s.emitLocked(EventFinished, ex)
+}
+
+// Insert records ex as a finished exchange: a fresh id, state done, no
+// hold, Imported set. It goes through the same keeper as a captured one, so
+// SQLiteStore persists it through its write queue, and subscribers get an
+// EventFinished. The caller hands ex over and must not touch it afterwards.
+func (s *core) Insert(ex *Exchange) *Exchange {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ex.ID = s.nextID.Add(1)
+	ex.State = StateDone
+	ex.Hold = nil
+	ex.Imported = true
+	ex.Rev = 1
+	ex.startedMono = time.Now()
+	ex.timer = nil
+	s.publishLocked(ex)
+	s.keep.finishedLocked(ex)
+	s.emitLocked(EventFinished, ex)
+	return snapshot(ex)
 }
 
 // publishLocked makes ex visible to readers.

@@ -26,6 +26,10 @@ type Options struct {
 	Logger *slog.Logger
 	// Now is the clock for last_seconds; nil is time.Now.
 	Now func() time.Time
+	// AllowWrite registers the tools that send requests and change
+	// breakpoints, held exchanges and rewrite rules (--mcp-allow-write).
+	// Without it they are not listed at all.
+	AllowWrite bool
 }
 
 type handlers struct {
@@ -35,11 +39,12 @@ type handlers struct {
 	now      func() time.Time
 }
 
-const instructions = `Peeling Machine is a local HTTP/HTTPS debugging proxy. These tools read the traffic it has captured (decrypted: the most recent exchanges in memory, or a longer history kept in SQLite when the instance runs with --store=sqlite). They are read-only.
+const instructions = `Peeling Machine is a local HTTP/HTTPS debugging proxy. These tools read the traffic it has captured (decrypted: the most recent exchanges in memory, or a longer history kept in SQLite when the instance runs with --store=sqlite), and the breakpoints, held exchanges and rewrite rules that shape it.
 
 Typical flow: get_stats for an overview, list_exchanges with filters to find candidates, get_exchange for headers and the decoded body of one exchange. To catch a request the user is about to trigger, note the newest id from list_exchanges and call wait_for_exchange with after_id.`
 
-// NewServer builds the MCP server with the read-only tools.
+// NewServer builds the MCP server: the read tools, plus the write tools
+// when o.AllowWrite is set (actions.go).
 func NewServer(o Options) *mcp.Server {
 	now := o.Now
 	if now == nil {
@@ -62,8 +67,14 @@ func NewServer(o Options) *mcp.Server {
 		now:      now,
 	}
 
+	instr := instructions
+	if o.AllowWrite {
+		instr += writeInstructions
+	} else {
+		instr += "\n\nThis server is read-only: sending requests and changing breakpoints, held exchanges or rewrite rules needs the user to restart it with --mcp-allow-write."
+	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "peeling-machine", Title: "Peeling Machine", Version: version},
-		&mcp.ServerOptions{Instructions: instructions, Logger: sdkLogger})
+		&mcp.ServerOptions{Instructions: instr, Logger: sdkLogger})
 
 	readOnly := func(title string) *mcp.ToolAnnotations {
 		f := false
@@ -110,6 +121,7 @@ func NewServer(o Options) *mcp.Server {
 		}),
 	}, h.wait)
 
+	registerActionTools(s, h, o.AllowWrite)
 	return s
 }
 
