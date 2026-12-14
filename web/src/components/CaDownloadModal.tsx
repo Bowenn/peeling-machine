@@ -64,7 +64,7 @@ export function CaDownloadModal({ open, onClose }: Props) {
     if (!ready) return;
     const a = document.createElement('a');
     a.href = caDownloadUrl();
-    a.download = 'peeling-machine-ca.pem';
+    a.download = 'peeling-machine-ca.crt';
     document.body.appendChild(a);
     a.click();
     a.remove();

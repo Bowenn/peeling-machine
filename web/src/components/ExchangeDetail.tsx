@@ -1,15 +1,36 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Exchange, HeaderPair } from '../types';
-import { decodeBody, findHeader, prettyPrintIfJSON } from '../body';
+import { isDone } from '../types';
+import { ApiError, replayExchange } from '../api';
+import { useDecodedBodies } from '../useDecodedBodies';
+import { useNow } from '../useNow';
+import { BodyViewer } from './viewers/BodyViewer';
 
 interface Props {
   exchange: Exchange | undefined;
+  originalAvailable: boolean; // the exchange this one replays is still listed
+  onSelect: (id: number) => void;
+  onReplayed: (ex: Exchange) => void;
+  onEditReplay: (ex: Exchange) => void;
 }
 
 type Tab = 'request' | 'response';
 
-export function ExchangeDetail({ exchange }: Props) {
+export function ExchangeDetail({
+  exchange,
+  originalAvailable,
+  onSelect,
+  onReplayed,
+  onEditReplay,
+}: Props) {
   const [tab, setTab] = useState<Tab>('request');
+  const [replaying, setReplaying] = useState(false);
+  const [replayError, setReplayError] = useState<string | null>(null);
+
+  useEffect(() => setReplayError(null), [exchange?.id]);
+  const decoded = useDecodedBodies(exchange);
+  const live = exchange ? !isDone(exchange) : false;
+  const now = useNow(live);
 
   if (!exchange) {
     return (
@@ -19,9 +40,47 @@ export function ExchangeDetail({ exchange }: Props) {
     );
   }
 
+  async function replay(ex: Exchange) {
+    setReplaying(true);
+    setReplayError(null);
+    try {
+      try {
+        onReplayed(await replayExchange(ex.id));
+      } catch (e) {
+        // 409: the stored request body is truncated. Only resend on consent.
+        if (!(e instanceof ApiError && e.status === 409)) throw e;
+        if (!window.confirm(`${e.message}\n\nReplay with the truncated body anyway?`)) return;
+        onReplayed(await replayExchange(ex.id, { allowTruncated: true }));
+      }
+    } catch (e) {
+      setReplayError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReplaying(false);
+    }
+  }
+
+  const elapsed = live ? Math.max(exchange.duration_ms, now - new Date(exchange.started_at).getTime()) : exchange.duration_ms;
+
   return (
     <div className="detail">
       <div className="detail-header">
+        <div className="detail-actions">
+          <button
+            className="btn"
+            disabled={replaying}
+            onClick={() => void replay(exchange)}
+            title="Send this request again, unchanged"
+          >
+            {replaying ? 'Replaying…' : '↻ Replay'}
+          </button>
+          <button
+            className="btn"
+            onClick={() => onEditReplay(exchange)}
+            title="Edit method, URL, headers or body, then send"
+          >
+            Edit &amp; Replay
+          </button>
+        </div>
         <div className="url-line">
           <span className={`pill method-${exchange.method}`}>{exchange.method}</span>
           <span className="scheme">{exchange.scheme}://</span>
@@ -31,13 +90,46 @@ export function ExchangeDetail({ exchange }: Props) {
         <div className="meta-line">
           <span>#{exchange.id}</span>
           <span>{new Date(exchange.started_at).toLocaleTimeString()}</span>
-          <span>{exchange.duration_ms} ms</span>
+          <span>{elapsed} ms</span>
           {exchange.error ? (
             <span className="error">error: {exchange.error}</span>
+          ) : exchange.state === 'pending' || (exchange.state === 'held' && exchange.hold?.phase === 'request') ? (
+            <span className="live-text">waiting for response…</span>
           ) : (
             <span>status: {exchange.status}</span>
           )}
+          {exchange.state === 'receiving' && <span className="live-text">streaming…</span>}
+          {exchange.state === 'held' && exchange.hold && (
+            <span className="held-text">⏸ held at {exchange.hold.phase} breakpoint</span>
+          )}
+          {exchange.holds?.map((h) => (
+            <span key={h.id} className="dim" title={`hold #${h.id}, rule #${h.rule_id}`}>
+              ⏸ {h.phase} hold {((new Date(h.released_at).getTime() - new Date(h.held_at).getTime()) / 1000).toFixed(1)}s,{' '}
+              {h.outcome.replace('_', ' ')}
+            </span>
+          ))}
+          {exchange.rewrites?.map((r) => (
+            <span key={r.rule_id} className="rewritten" title={`rewrite rule ${r.rule_id}: ${r.actions.join(', ')}`}>
+              ⇄ {r.name || r.rule_id}: {r.actions.join(', ')}
+            </span>
+          ))}
+          {exchange.replay_of ? (
+            originalAvailable ? (
+              <button
+                className="link-btn replay-of"
+                onClick={() => onSelect(exchange.replay_of!)}
+                title="Show the original exchange"
+              >
+                ↻ replay of #{exchange.replay_of}
+              </button>
+            ) : (
+              <span className="replay-of" title="The original is no longer in the buffer">
+                ↻ replay of #{exchange.replay_of}
+              </span>
+            )
+          ) : null}
         </div>
+        {replayError && <div className="error-box replay-error">{replayError}</div>}
       </div>
 
       <div className="tabs">
@@ -56,18 +148,36 @@ export function ExchangeDetail({ exchange }: Props) {
       </div>
 
       {tab === 'request' ? (
-        <Side
-          headers={exchange.req_headers}
-          body={exchange.req_body}
-          truncated={exchange.req_truncated}
-        />
+        <Side key={`${exchange.id}-req`} headers={exchange.req_headers}>
+          <BodyViewer
+            headers={exchange.req_headers}
+            body={exchange.req_body}
+            truncated={!!exchange.req_truncated}
+            decoded={decoded.data?.req_decoded}
+            decodeLoading={decoded.loading}
+            decodeError={decoded.error}
+            startedAt={exchange.started_at}
+            live={false}
+          />
+        </Side>
       ) : (
-        <Side
-          headers={exchange.resp_headers}
-          body={exchange.resp_body}
-          truncated={exchange.resp_truncated}
-          errorMsg={exchange.error}
-        />
+        <Side key={`${exchange.id}-resp`} headers={exchange.resp_headers} errorMsg={exchange.error}>
+          {exchange.state === 'pending' ? (
+            <div className="dim">Waiting for the response…</div>
+          ) : (
+            <BodyViewer
+              headers={exchange.resp_headers}
+              body={exchange.resp_body}
+              truncated={!!exchange.resp_truncated}
+              decoded={decoded.data?.resp_decoded}
+              decodeLoading={decoded.loading}
+              decodeError={decoded.error}
+              timing={exchange.resp_timing}
+              startedAt={exchange.started_at}
+              live={live}
+            />
+          )}
+        </Side>
       )}
     </div>
   );
@@ -75,19 +185,13 @@ export function ExchangeDetail({ exchange }: Props) {
 
 function Side({
   headers,
-  body,
-  truncated,
   errorMsg,
+  children,
 }: {
   headers: HeaderPair[] | undefined;
-  body: string | undefined;
-  truncated: boolean | undefined;
   errorMsg?: string;
+  children: React.ReactNode;
 }) {
-  const ct = findHeader(headers, 'content-type');
-  const decoded = decodeBody(body);
-  const display = decoded.isBinary ? decoded.text : prettyPrintIfJSON(decoded.text, ct);
-
   return (
     <div className="side">
       <section className="headers">
@@ -106,20 +210,9 @@ function Side({
       </section>
 
       <section className="body">
-        <h3>
-          Body{' '}
-          <span className="dim">
-            ({decoded.byteLength} bytes
-            {truncated ? ', truncated' : ''}
-            {decoded.isBinary ? ', binary — hex preview' : ''})
-          </span>
-        </h3>
+        <h3>Body</h3>
         {errorMsg && <div className="error-box">{errorMsg}</div>}
-        {decoded.byteLength === 0 && !errorMsg ? (
-          <div className="dim">(empty)</div>
-        ) : (
-          <pre className="body-pre">{display}</pre>
-        )}
+        {children}
       </section>
     </div>
   );

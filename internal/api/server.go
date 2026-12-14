@@ -1,6 +1,7 @@
 // Package api exposes the capture store to the GUI over HTTP: JSON endpoints
 // plus a Server-Sent Events stream of new exchanges. Lives on its own port
-// (default :9090) so the proxy port only speaks proxy protocol.
+// (default 127.0.0.1:9090) so the proxy port only speaks proxy protocol.
+// Access control (Host allowlist, API token) lives in auth.go.
 package api
 
 import (
@@ -10,11 +11,15 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 
+	"github.com/bowen/peeling-machine/internal/breakpoint"
 	"github.com/bowen/peeling-machine/internal/ca"
 	"github.com/bowen/peeling-machine/internal/capture"
+	"github.com/bowen/peeling-machine/internal/rewrite"
 	"github.com/bowen/peeling-machine/web"
 )
 
@@ -22,8 +27,21 @@ type Server struct {
 	Addr  string
 	Store *capture.Store
 	CA    *ca.CA
+	// Token is required on /api/* (see auth.go). Empty disables the token
+	// check; main always sets it from LoadOrCreateToken.
+	Token string
+	// Breakpoints backs /api/breakpoints and /api/held; nil makes them 503.
+	Breakpoints *breakpoint.Manager
+	// Replayer backs the replay endpoints; nil makes them answer 503.
+	Replayer Replayer
+	// Rewrites backs /api/rewrites; nil makes it 503.
+	Rewrites *rewrite.Manager
 
 	http *http.Server
+
+	// session is the GUI cookie's value; see sessionSecret in auth.go.
+	sessionOnce sync.Once
+	session     string
 }
 
 func New(addr string, store *capture.Store, c *ca.CA) *Server {
@@ -35,6 +53,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/exchanges", s.listExchanges)
 	mux.HandleFunc("DELETE /api/exchanges", s.clearExchanges)
 	mux.HandleFunc("GET /api/exchanges/{id}", s.getExchange)
+	mux.HandleFunc("POST /api/exchanges/{id}/replay", s.replayExchange)
+	mux.HandleFunc("POST /api/replay", s.replayAdHoc)
+	mux.HandleFunc("GET /api/breakpoints", s.listBreakpoints)
+	mux.HandleFunc("POST /api/breakpoints", s.addBreakpoint)
+	mux.HandleFunc("DELETE /api/breakpoints", s.clearBreakpoints)
+	mux.HandleFunc("PUT /api/breakpoints/{id}", s.updateBreakpoint)
+	mux.HandleFunc("DELETE /api/breakpoints/{id}", s.deleteBreakpoint)
+	mux.HandleFunc("GET /api/held", s.listHeld)
+	mux.HandleFunc("POST /api/held/release", s.releaseHeldInOrder)
+	mux.HandleFunc("GET /api/held/{id}", s.getHeld)
+	mux.HandleFunc("POST /api/held/{id}/release", s.releaseHeld)
+	mux.HandleFunc("POST /api/held/{id}/abort", s.abortHeld)
+	mux.HandleFunc("GET /api/rewrites", s.getRewrites)
+	mux.HandleFunc("PUT /api/rewrites", s.putRewrites)
 	mux.HandleFunc("GET /api/stream", s.streamExchanges)
 	mux.HandleFunc("GET /api/ca", s.downloadCA)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -42,7 +74,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	// Everything not under /api/ is the embedded React SPA.
 	mux.Handle("/", spaHandler(web.DistFS()))
-	return withCORS(mux)
+	return s.guard(withCORS(mux))
 }
 
 func (s *Server) ListenAndServe() error {
@@ -85,6 +117,10 @@ func (s *Server) getExchange(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
+	if wantDecode(r) {
+		writeJSON(w, http.StatusOK, withDecoded(ex))
+		return
+	}
 	writeJSON(w, http.StatusOK, ex)
 }
 
@@ -95,6 +131,10 @@ func (s *Server) downloadCA(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) streamExchanges(w http.ResponseWriter, r *http.Request) {
+	if wantLive(r) {
+		s.streamLive(w, r)
+		return
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
@@ -133,16 +173,17 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// withCORS allows any localhost / 127.0.0.1 origin so the React dev server
-// on a sibling port can hit the API. Nothing sensitive is exposed here.
+// withCORS lets pages on a loopback origin (any port) call the API with a
+// bearer token. Credentials (the GUI cookie) are never allowed cross-origin;
+// the GUI is same-origin, and the Vite dev server proxies /api.
 func withCORS(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		if isLocalOrigin(origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -175,12 +216,21 @@ func spaHandler(fsys fs.FS) http.Handler {
 	})
 }
 
+// isLocalOrigin accepts http(s) origins whose host is exactly localhost,
+// 127.0.0.1 or [::1], on any port. A prefix check would also accept
+// http://localhost.evil.com.
 func isLocalOrigin(origin string) bool {
 	if origin == "" {
 		return false
 	}
-	return strings.HasPrefix(origin, "http://localhost") ||
-		strings.HasPrefix(origin, "http://127.0.0.1") ||
-		strings.HasPrefix(origin, "https://localhost") ||
-		strings.HasPrefix(origin, "https://127.0.0.1")
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }
