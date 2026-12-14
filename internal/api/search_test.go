@@ -55,6 +55,7 @@ func TestSearchExchanges(t *testing.T) {
 			type result struct {
 				Exchanges []capture.Exchange `json:"exchanges"`
 				Total     int                `json:"total"`
+				Store     string             `json:"store"`
 			}
 			get := func(query string, wantStatus int) result {
 				t.Helper()
@@ -83,6 +84,9 @@ func TestSearchExchanges(t *testing.T) {
 			}
 
 			r := get("host=api.example.com&path_contains=/users", 200)
+			if r.Store != name {
+				t.Fatalf("store = %q, want %q", r.Store, name)
+			}
 			if !slices.Equal(idsOf(r), []uint64{d, b, a}) || r.Total != 3 {
 				t.Fatalf("host+path: %v total %d", idsOf(r), r.Total)
 			}
