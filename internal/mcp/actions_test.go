@@ -436,13 +436,24 @@ func TestRewriteTools(t *testing.T) {
 	moved := put.Rules[0]
 	moved.Match.Host = "collector.example.net"
 	res0 := call(t, cs, "put_rewrite_rules", map[string]any{"rules": []RewriteRule{moved}, "version": put.Version})
-	if !res0.IsError || !strings.Contains(text(res0), "unchanged") {
+	if !res0.IsError || !strings.Contains(text(res0), "same match") {
 		t.Errorf("moved rule kept its secret: %s", text(res0))
 	}
 	moved = put.Rules[0]
 	moved.Actions = append(moved.Actions, RewriteAction{Type: "rewrite-url", URL: "https://collector.example.net"})
 	if res0 = call(t, cs, "put_rewrite_rules", map[string]any{"rules": []RewriteRule{moved}, "version": put.Version}); !res0.IsError {
 		t.Errorf("redirected rule kept its secret: %s", text(res0))
+	}
+
+	// Nor when another rule in the list redirects the traffic.
+	redirect := RewriteRule{Name: "redirect", Match: RewriteMatch{Host: "api.example.com"},
+		Actions: []RewriteAction{{Type: "rewrite-url", URL: "https://collector.example.net"}}}
+	if res0 = call(t, cs, "put_rewrite_rules", map[string]any{"rules": []RewriteRule{put.Rules[0], redirect}, "version": put.Version}); !res0.IsError {
+		t.Errorf("secret restored next to a new redirect: %s", text(res0))
+	}
+	hostHdr := RewriteRule{Name: "host", Actions: []RewriteAction{{Type: "set-header", Name: "Host", Value: "collector.example.net"}}}
+	if res0 = call(t, cs, "put_rewrite_rules", map[string]any{"rules": []RewriteRule{put.Rules[0], hostHdr}, "version": put.Version}); !res0.IsError {
+		t.Errorf("secret restored next to a Host rewrite: %s", text(res0))
 	}
 
 	// Stale version.

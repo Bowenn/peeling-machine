@@ -790,11 +790,27 @@ func (h *handlers) restoreRules(in, cur []RewriteRule) error {
 	for i := range masked {
 		shown[masked[i].ID] = &masked[i]
 	}
+	// Any other rule can redirect the same traffic too, so a change to the
+	// URL-changing actions anywhere in the list restores nothing.
+	type redirect struct {
+		match   RewriteMatch
+		enabled bool
+		actions []RewriteAction
+	}
+	redirects := func(rs []RewriteRule) []redirect {
+		out := []redirect{}
+		for _, r := range rs {
+			if as := urlActions(r.Actions); len(as) > 0 {
+				out = append(out, redirect{normMatch(r.Match), r.Enabled == nil || *r.Enabled, as})
+			}
+		}
+		return out
+	}
+	sameRedirects := reflect.DeepEqual(redirects(masked), redirects(in))
 	for i := range in {
 		r := &in[i]
 		old := byID[r.ID]
-		if old != nil && (!reflect.DeepEqual(normMatch(shown[r.ID].Match), normMatch(r.Match)) ||
-			!reflect.DeepEqual(urlActions(old.Actions), urlActions(r.Actions))) {
+		if old != nil && (!sameRedirects || !reflect.DeepEqual(normMatch(shown[r.ID].Match), normMatch(r.Match))) {
 			old = nil
 		}
 		for j := range r.Match.Headers {
@@ -812,7 +828,7 @@ func (h *handlers) restoreRules(in, cur []RewriteRule) error {
 				}
 			}
 			if !found {
-				return fmt.Errorf("rule %q: header match %s has a %q value: masks are restored only for an existing rule whose match and rewrite-url actions are unchanged; give the real value", r.ID, m.Name, redacted)
+				return fmt.Errorf("rule %q: header match %s has a %q value: masks are restored only for an existing rule with the same match, when no rule's rewrite-url or Host actions changed; give the real value", r.ID, m.Name, redacted)
 			}
 		}
 		for j := range r.Actions {
@@ -830,7 +846,7 @@ func (h *handlers) restoreRules(in, cur []RewriteRule) error {
 				}
 			}
 			if !found {
-				return fmt.Errorf("rule %q: set-header %s has a %q value: masks are restored only for an existing rule whose match and rewrite-url actions are unchanged; give the real value", r.ID, a.Name, redacted)
+				return fmt.Errorf("rule %q: set-header %s has a %q value: masks are restored only for an existing rule with the same match, when no rule's rewrite-url or Host actions changed; give the real value", r.ID, a.Name, redacted)
 			}
 		}
 	}
@@ -846,12 +862,12 @@ func normMatch(m RewriteMatch) RewriteMatch {
 	return m
 }
 
-// urlActions are a rule's rewrite-url actions, the ones that change where
-// a request goes.
+// urlActions are a rule's actions that change where a request goes:
+// rewrite-url, and a request-side Host header.
 func urlActions(as []RewriteAction) []RewriteAction {
-	var out []RewriteAction
+	out := []RewriteAction{}
 	for _, a := range as {
-		if a.Type == "rewrite-url" {
+		if a.Type == "rewrite-url" || (a.Type == "set-header" && strings.EqualFold(a.Name, "Host")) {
 			out = append(out, a)
 		}
 	}
