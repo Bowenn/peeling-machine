@@ -48,9 +48,9 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | --- | --- | --- |
 | 1 | ✅ **0** Hardening | The API holds decrypted traffic; it must be locked down before anything except the GUI (MCP, VS Code) is given access |
 | 2 | ✅ **A1** Replay + edit & resend | Biggest debugging win; works on the in-memory history, no SQLite needed |
-| 3 | **C1** MCP server (read-only) | Thin layer over the existing API; agents become useful right away and gain tools as A ships |
+| 3 | ✅ **C1** MCP server (read-only) | Thin layer over the existing API; agents become useful right away and gain tools as A ships |
 | 4 | ✅ **B1** Body viewers + live exchanges | Quick win that improves every capture |
-| 5 | **A2** Breakpoints + hold queue | The race-condition feature; A3 reuses its pause mechanism |
+| 5 | ✅ **A2** Breakpoints + hold queue | The race-condition feature; A3 reuses its pause mechanism |
 | 6 | **A3** Rewrite rules + throttling | |
 | 7 | **B2** Richer filters + saved searches | |
 | 8 | **B3** Alternate views (designed in Claude Design first) | |
@@ -377,3 +377,5 @@ Details live in `CLAUDE.md` (architecture) and `docs/walkthrough/` (history).
 | 0 — Hardening | PR #2 (`e189649`) | API and proxy bind loopback by default (non-loopback is an opt-in with a `WARN:`), exact-origin CORS, `Host` allowlist, API token (`<ca-dir>/api-token`, `peeling-machine api token`; GUI via cookie, scripts via `Authorization: Bearer`), proxy refuses to reach its own ports or loopback for remote clients, race-clean tests, placeholder `web/dist`, doc drift fixed. Follow-up fixes (GUI session cookie, DNS-based loopback guard, Vite `--host`) in PR #5. |
 | A1 — Replay + edit & resend | PR #3 (`af1a490`) | `POST /api/exchanges/{id}/replay`, `POST /api/replay`, `replay_of` field, refusal on truncated request bodies, Replay button + Edit & Replay modal + replay badges in the GUI. Shares `beginExchange` / `roundTrip` with the live proxy path. |
 | B1 — Body viewers + live exchanges | PR #4 (`b3b3384`) | JSON tree / event-stream / media / text / hex viewers, `?decode=1` decoding of gzip / deflate / br / zstd for display, live exchanges (`state`, `/api/stream?live=1` with `exchange_started` / `exchange_updated`). |
+| C1 — MCP server (read-only) | PR #7 (`91a768f`) | `peeling-machine mcp` over stdio (official Go SDK): `list_exchanges`, `get_exchange`, `get_stats`, `wait_for_exchange`; secrets redacted by default (`--mcp-show-secrets`, `--mcp-redact-header`); exchanges show breakpoint holds. Setup in `docs/mcp.md`. |
+| A2 — Breakpoints + hold queue | PR #6 (`36c5617`) | `internal/breakpoint` rules pause requests before upstream and/or responses before the client; `/api/breakpoints` CRUD, `/api/held` with edit / release / abort and ordered batch release; `state:"held"`, `--hold-timeout` (default 2 min); breakpoints drawer, hold queue and held badges in the GUI. |
