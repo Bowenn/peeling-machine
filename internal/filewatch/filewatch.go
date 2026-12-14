@@ -81,6 +81,24 @@ func (w *Watcher) Reload() error {
 	return nil
 }
 
+// Update runs f under the watcher's lock, so no poll reload interleaves
+// with it. f writes the file and applies what it wrote; when it succeeds the
+// file's new mtime counts as loaded, so the next poll doesn't load the
+// caller's own write again.
+func (w *Watcher) Update(f func() error) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := f(); err != nil {
+		return err
+	}
+	if info, err := os.Stat(w.path); err == nil {
+		w.lastMod = info.ModTime().UnixNano()
+		w.failedMod = 0
+		w.statFailing = false
+	}
+	return nil
+}
+
 // Check is one poll tick: reload if the mtime moved since the last load.
 // Exported for tests that drive the watcher without waiting on the ticker.
 func (w *Watcher) Check() {
