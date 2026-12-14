@@ -61,8 +61,47 @@ export function mergeAll(prev: Exchange[], incoming: Iterable<Exchange>): Exchan
     next[i] = ex;
   }
   if (added.length === 0) return next ?? prev;
+  // Merge, not prepend: a backfill can land after newer frames, and its
+  // older exchanges belong below them.
   added.sort((a, b) => b.id - a.id);
-  return trimKept([...added, ...(next ?? prev)]);
+  const base = next ?? prev;
+  const out: Exchange[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < added.length || j < base.length) {
+    if (j >= base.length || (i < added.length && added[i].id > base[j].id)) out.push(added[i++]);
+    else out.push(base[j++]);
+  }
+  return trimKept(out);
+}
+
+// Runs one backfill per 'open' of the stream, including each reconnect.
+// The server subscribes before it answers, so by 'open' every later change
+// will arrive as a frame and a list fetched from then on leaves no gap. A
+// reconnect missed whatever happened while the stream was down, so it gets
+// its own backfill. Results are merged by `rev`, so a slow backfill that
+// lands after newer frames (or after a later backfill) is harmless. Returns
+// a cancel function; nothing is applied after it is called.
+export function backfillOnOpen(
+  es: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>,
+  load: () => Promise<Exchange[]>,
+  apply: (initial: Exchange[]) => void,
+): () => void {
+  let cancelled = false;
+  const onOpen = () => {
+    load()
+      .then((initial) => {
+        if (!cancelled) apply(initial);
+      })
+      .catch(() => {
+        /* non-fatal; the stream may still work */
+      });
+  };
+  es.addEventListener('open', onOpen);
+  return () => {
+    cancelled = true;
+    es.removeEventListener('open', onOpen);
+  };
 }
 
 // Subscribes to /api/stream?live=1 (exchanges appear when they start and
@@ -86,7 +125,6 @@ export function useLiveExchanges(): {
   };
 
   useEffect(() => {
-    let cancelled = false;
     let pending = new Map<number, Exchange>();
     let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -107,8 +145,9 @@ export function useLiveExchanges(): {
       }
     };
 
-    // Open the stream first, then backfill, so nothing that starts in
-    // between is missed; mergeAll reconciles the overlap.
+    // Backfill only once the stream is open (see backfillOnOpen), so
+    // nothing that starts in between is missed; mergeAll reconciles the
+    // overlap.
     const es = openLiveStream();
     esRef.current = es;
     es.addEventListener('open', () => setStatus('live'));
@@ -117,16 +156,14 @@ export function useLiveExchanges(): {
     es.addEventListener('exchange_updated', onFrame);
     es.addEventListener('exchange', onFrame);
 
-    listExchanges(500)
-      .then((initial) => {
-        if (!cancelled) setExchanges((prev) => mergeAll(prev, initial));
-      })
-      .catch(() => {
-        /* non-fatal; SSE may still work */
-      });
+    const stopBackfill = backfillOnOpen(
+      es,
+      () => listExchanges(500),
+      (initial) => setExchanges((prev) => mergeAll(prev, initial)),
+    );
 
     return () => {
-      cancelled = true;
+      stopBackfill();
       if (timer) clearTimeout(timer);
       es.close();
       esRef.current = null;

@@ -268,6 +268,7 @@ func displayAddr(addr string) string {
 //  2. --upstream-http — single HTTP upstream for everything.
 //  3. --upstream-socks5 — single SOCKS5 upstream for everything.
 //  4. direct.
+//
 // Higher-priority flags win with a warning if lower-priority flags are also
 // set, so the user notices that their config is being ignored.
 func buildUpstream(cfg config.Config, logger *slog.Logger) (transport.RoundTripper, string, error) {

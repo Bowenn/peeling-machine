@@ -36,14 +36,16 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
+	// Subscribe before the headers go out: once the client sees them it may
+	// expect anything published from then on, so nothing may fall in between.
+	ch, cancel := s.Store.SubscribeEvents()
+	defer cancel()
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
-
-	ch, cancel := s.Store.SubscribeEvents()
-	defer cancel()
 
 	for {
 		select {

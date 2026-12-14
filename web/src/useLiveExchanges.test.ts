@@ -1,36 +1,155 @@
-import { describe, expect, it } from 'vitest';
-import { mergeAll, trimKept } from './useLiveExchanges';
-import { ex } from './views/testdata';
+import { describe, expect, it, vi } from 'vitest';
+import type { Exchange } from './types';
+import { backfillOnOpen, mergeAll, trimKept } from './useLiveExchanges';
+import { ex as mk } from './views/testdata';
+
+function ex(id: number, rev: number, state: Exchange['state'] = 'done'): Exchange {
+  return {
+    id,
+    rev,
+    state,
+    started_at: '2026-12-13T00:00:00Z',
+    duration_ms: 0,
+    scheme: 'http',
+    method: 'GET',
+    host: 'example.com',
+    path: '/',
+    req_headers: [],
+    status: 200,
+  };
+}
+
+// A promise the test resolves by hand, to order backfills against frames.
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+describe('backfillOnOpen', () => {
+  it('does not load before the stream opens', () => {
+    const es = new EventTarget();
+    const load = vi.fn(() => Promise.resolve([]));
+    backfillOnOpen(es, load, () => {});
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it('loads once per open, including each reconnect', async () => {
+    const es = new EventTarget();
+    const load = vi.fn(() => Promise.resolve([ex(1, 1)]));
+    const apply = vi.fn();
+    backfillOnOpen(es, load, apply);
+
+    es.dispatchEvent(new Event('open'));
+    await tick();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledTimes(1);
+
+    es.dispatchEvent(new Event('error')); // dropped; EventSource retries
+    await tick();
+    expect(load).toHaveBeenCalledTimes(1);
+
+    es.dispatchEvent(new Event('open')); // reconnected
+    await tick();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(apply).toHaveBeenCalledTimes(2);
+  });
+
+  it('applies nothing and stops listening after cancel', async () => {
+    const es = new EventTarget();
+    const d = deferred<Exchange[]>();
+    const load = vi.fn(() => d.promise);
+    const apply = vi.fn();
+    const cancel = backfillOnOpen(es, load, apply);
+
+    es.dispatchEvent(new Event('open'));
+    cancel();
+    d.resolve([ex(1, 1)]);
+    await tick();
+    expect(apply).not.toHaveBeenCalled();
+
+    es.dispatchEvent(new Event('open'));
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('survives a failed backfill and retries on the next open', async () => {
+    const es = new EventTarget();
+    const load = vi
+      .fn<() => Promise<Exchange[]>>()
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce([ex(1, 1)]);
+    const apply = vi.fn();
+    backfillOnOpen(es, load, apply);
+
+    es.dispatchEvent(new Event('open'));
+    await tick();
+    expect(apply).not.toHaveBeenCalled();
+
+    es.dispatchEvent(new Event('open'));
+    await tick();
+    expect(apply).toHaveBeenCalledWith([ex(1, 1)]);
+  });
+
+  it('a backfill that lands after newer frames does not roll them back', async () => {
+    const es = new EventTarget();
+    const d = deferred<Exchange[]>();
+    let list: Exchange[] = [];
+    backfillOnOpen(
+      es,
+      () => d.promise,
+      (initial) => {
+        list = mergeAll(list, initial);
+      },
+    );
+
+    es.dispatchEvent(new Event('open'));
+    // Frames that arrive while the backfill is in flight.
+    list = mergeAll(list, [ex(2, 5, 'done'), ex(3, 1, 'pending')]);
+    // The backfill was read before exchange 2 finished; 1 is older still.
+    d.resolve([ex(2, 2, 'receiving'), ex(1, 3)]);
+    await tick();
+
+    expect(list.map((e) => [e.id, e.rev, e.state])).toEqual([
+      [3, 1, 'pending'],
+      [2, 5, 'done'],
+      [1, 3, 'done'],
+    ]);
+  });
+});
 
 describe('trimKept', () => {
   it('keeps the newest exchanges up to the cap', () => {
-    const list = [ex(), ex(), ex(), ex()].reverse(); // newest first
+    const list = [mk(), mk(), mk(), mk()].reverse(); // newest first
     expect(trimKept(list, 2)).toEqual(list.slice(0, 2));
     expect(trimKept(list, 10)).toBe(list);
   });
 
   it('keeps older exchanges that are held or still in flight, in order', () => {
-    const held = ex({ state: 'held', status: 0 });
-    const done = ex();
-    const recv = ex({ state: 'receiving' });
-    const newer = [ex(), ex()].reverse();
+    const held = mk({ state: 'held', status: 0 });
+    const done = mk();
+    const recv = mk({ state: 'receiving' });
+    const newer = [mk(), mk()].reverse();
     const list = [...newer, recv, done, held];
     expect(trimKept(list, 2)).toEqual([...newer, recv, held]);
   });
-});
 
-describe('mergeAll', () => {
-  it('adds new exchanges newest first and never drops a held one past the cap', () => {
-    const held = ex({ state: 'held', status: 0 });
+  it('never drops a held exchange past the cap in mergeAll, until it is done', () => {
+    const held = mk({ state: 'held', status: 0, rev: 1 });
     let list = [held];
-    const burst = Array.from({ length: 1000 }, () => ex());
+    const burst = Array.from({ length: 1000 }, () => mk({ rev: 1 }));
     list = mergeAll(list, burst);
     expect(list).toHaveLength(1001);
     expect(list[0].id).toBe(burst[burst.length - 1].id);
     expect(list[list.length - 1]).toBe(held);
     // once released and finished, the next batch trims it
     list = mergeAll(list, [{ ...held, state: 'done', status: 200, rev: 2 }]);
-    list = mergeAll(list, [ex()]);
+    list = mergeAll(list, [mk({ rev: 1 })]);
     expect(list).toHaveLength(1000);
     expect(list.some((e) => e.id === held.id)).toBe(false);
   });
