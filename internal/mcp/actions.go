@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
 	"reflect"
 	"slices"
 	"strconv"
@@ -84,14 +85,14 @@ func registerActionTools(s *mcp.Server, h *handlers, allowWrite bool) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "replay_exchange",
 		Annotations: write("Replay an exchange", false, false, true),
-		Description: `Send a captured request again, unchanged (method, URL, headers with their real values, body), through the proxy's upstream like live traffic, and show the response. The replay is captured as a new exchange with replay_of set. A request whose captured body was cut at the capture cap is refused unless allow_truncated is true (then only the captured bytes are sent).`,
+		Description: `Send a captured request again, unchanged (method, URL, headers with their real values, body), through the proxy's upstream like live traffic, and show the response. The replay is captured as a new exchange with replay_of set. When an enabled rewrite rule may send the request to another origin or Host, the redacted headers are left out (the result says which). A request whose captured body was cut at the capture cap is refused unless allow_truncated is true (then only the captured bytes are sent).`,
 		InputSchema: mustSchema[ReplayInput](func(s *jsonschema.Schema) { limits(s, "id", 1, 0) }),
 	}, h.replay)
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "resend_exchange",
 		Annotations: write("Edit and resend an exchange", false, false, true),
-		Description: `Send an edited copy of a captured request and show the response: start from exchange id and change only what you give (method, absolute url, set_headers to add or replace headers, remove_headers, body as UTF-8 text or body_base64). Headers you leave alone keep their real captured values, including redacted ones. The result is captured as a new exchange with replay_of set to id.`,
+		Description: `Send an edited copy of a captured request and show the response: start from exchange id and change only what you give (method, absolute url, set_headers to add or replace headers, remove_headers, body as UTF-8 text or body_base64). Headers you leave alone keep their real captured values, including redacted ones, except when url or an enabled rewrite rule sends the request to another origin or Host: then the redacted headers you did not set are left out (the result says which). The result is captured as a new exchange with replay_of set to id.`,
 		InputSchema: mustSchema[ResendInput](func(s *jsonschema.Schema) { limits(s, "id", 1, 0) }),
 	}, h.resend)
 
@@ -382,9 +383,14 @@ func (h *handlers) getRewrites(ctx context.Context, _ *mcp.CallToolRequest, _ st
 
 // --- replay ---
 
-func (h *handlers) replay(ctx context.Context, _ *mcp.CallToolRequest, in ReplayInput) (*mcp.CallToolResult, any, error) {
+func (h *handlers) replay(ctx context.Context, req *mcp.CallToolRequest, in ReplayInput) (*mcp.CallToolResult, any, error) {
 	if in.ID == 0 {
 		return nil, nil, errors.New("id is required")
+	}
+	if h.redactor != nil {
+		// An unedited resend: it checks the rewrite rules before sending
+		// the captured (redacted) headers anywhere.
+		return h.resend(ctx, req, ResendInput{ID: in.ID, AllowTruncated: in.AllowTruncated})
 	}
 	var q url.Values
 	if in.AllowTruncated {
@@ -410,6 +416,8 @@ func (h *handlers) resend(ctx context.Context, _ *mcp.CallToolRequest, in Resend
 	if in.ID == 0 {
 		return nil, nil, errors.New("id is required")
 	}
+	h.sendMu.RLock()
+	defer h.sendMu.RUnlock()
 	body, bodySet, err := in.body()
 	if err != nil {
 		return nil, nil, err
@@ -435,10 +443,23 @@ func (h *handlers) resend(ctx context.Context, _ *mcp.CallToolRequest, in Resend
 		rr.Method = strings.ToUpper(in.Method)
 	}
 	var dropped []string
+	var why string
 	if in.URL != "" {
 		rr.URL = in.URL
 		if !sameOrigin(exchangeURL(&src), in.URL) {
 			rr.Headers, dropped = h.dropSensitive(rr.Headers, in.SetHeaders)
+			why = "are not sent to another origin"
+		}
+	}
+	if len(dropped) == 0 {
+		// A rewrite rule can move the request just as well as url can.
+		ids, err := h.redirectingRules(ctx, rr.Method, rr.URL)
+		if err != nil {
+			return nil, nil, fmt.Errorf("checking the rewrite rules before sending: %w", err)
+		}
+		if len(ids) > 0 {
+			rr.Headers, dropped = h.dropSensitive(rr.Headers, in.SetHeaders)
+			why = fmt.Sprintf("are not sent where rewrite rule %s may send this request (another origin or Host)", strings.Join(ids, ", "))
 		}
 	}
 	if bodySet {
@@ -450,10 +471,95 @@ func (h *handlers) resend(ctx context.Context, _ *mcp.CallToolRequest, in Resend
 	}
 	res, out, err := h.sentResult(ctx, &ex)
 	if res != nil && len(dropped) > 0 {
-		note := fmt.Sprintf("Left out %s: redacted values captured for %s are not sent to another origin. Give them in set_headers to send them.\n", strings.Join(dropped, ", "), originOf(exchangeURL(&src)))
+		note := fmt.Sprintf("Left out %s: redacted values captured for %s %s. Give them in set_headers to send them.\n", strings.Join(dropped, ", "), originOf(exchangeURL(&src)), why)
 		res.Content = append([]mcp.Content{&mcp.TextContent{Text: note}}, res.Content...)
 	}
 	return res, out, err
+}
+
+// redirectingRules lists the enabled rewrite rules that may match a
+// request (method, rawURL) and may move it to another origin or Host. The
+// redacted headers must not follow such a request: the agent could have
+// written the rule (put_rewrite_rules) to collect them. The check leans to
+// "yes": the path and header parts of a match are not checked (a rule that
+// may match counts), and only a rewrite-url with a fixed url on the same
+// origin, or a Host set to the URL's own host, is known to stay. Without
+// a redactor, or on an instance without rewrite rules, there is nothing to
+// check. The caller holds sendMu, so the rules cannot change between this
+// check and the send.
+func (h *handlers) redirectingRules(ctx context.Context, method, rawURL string) ([]string, error) {
+	if h.redactor == nil {
+		return nil, nil
+	}
+	cur, err := h.fetchRewrites(ctx)
+	var ae *APIError
+	if errors.As(err, &ae) && (ae.Status == http.StatusServiceUnavailable || ae.Status == http.StatusNotFound) {
+		return nil, nil // no rewrite rules on this instance
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for i, r := range cur.Rules {
+		if (r.Enabled != nil && !*r.Enabled) || !mayMatch(r.Match, method, rawURL) {
+			continue
+		}
+		for _, a := range r.Actions {
+			if movesRequest(a, rawURL) {
+				id := r.ID
+				if id == "" {
+					id = "#" + strconv.Itoa(i+1)
+				}
+				ids = append(ids, id)
+				break
+			}
+		}
+	}
+	return ids, nil
+}
+
+// mayMatch is false only when the rule's method or host certainly does not
+// match (rewrite.Match: method case-insensitive, host a path.Match glob on
+// the lower-case hostname without port). Path and header matches are not
+// checked, and a glob that does not parse counts as a match.
+func mayMatch(m RewriteMatch, method, rawURL string) bool {
+	if m.Method != "" && !strings.EqualFold(strings.TrimSpace(m.Method), method) {
+		return false
+	}
+	if host := strings.ToLower(strings.TrimSpace(m.Host)); host != "" {
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			return true
+		}
+		ok, err := path.Match(host, strings.ToLower(u.Hostname()))
+		return ok || err != nil
+	}
+	return true
+}
+
+// movesRequest reports whether a may send the request to another origin
+// or with another Host header. Response-phase actions never do; neither do
+// the types that only edit headers, wait or answer locally. Anything else,
+// including a type this side does not know, does (failing closed).
+func movesRequest(a RewriteAction, rawURL string) bool {
+	if strings.EqualFold(strings.TrimSpace(a.Phase), "response") {
+		return false
+	}
+	switch strings.TrimSpace(a.Type) {
+	case "remove-header", "delay", "bandwidth", "return-status", "mock-body":
+		return false
+	case "set-header":
+		if !strings.EqualFold(strings.TrimSpace(a.Name), "Host") {
+			return false
+		}
+		u, err := url.Parse(rawURL)
+		return err != nil || !strings.EqualFold(strings.TrimSpace(a.Value), u.Host)
+	case "rewrite-url":
+		// A fixed url replaces scheme and host (rewrite.rewriteURL); a
+		// from/to regexp may produce anything.
+		return a.URL == "" || a.From != "" || !sameOrigin(rawURL, a.URL)
+	}
+	return true
 }
 
 // originOf is scheme://host:port with the default port made explicit, or
@@ -709,6 +815,8 @@ func (h *handlers) releaseInOrder(ctx context.Context, _ *mcp.CallToolRequest, i
 // --- rewrite rules ---
 
 func (h *handlers) putRewrites(ctx context.Context, _ *mcp.CallToolRequest, in PutRewritesInput) (*mcp.CallToolResult, RewritesOutput, error) {
+	h.sendMu.Lock() // not while a replay is between its rule check and its send
+	defer h.sendMu.Unlock()
 	if in.Rules == nil {
 		in.Rules = []RewriteRule{}
 	}
