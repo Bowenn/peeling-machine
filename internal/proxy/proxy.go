@@ -26,7 +26,7 @@ import (
 type Server struct {
 	Addr     string
 	CA       *ca.CA
-	Store    *capture.Store
+	Store    capture.Store
 	Upstream transport.RoundTripper
 	BodyCap  int64
 	Logger   *slog.Logger
@@ -38,7 +38,7 @@ type Server struct {
 	http *http.Server
 }
 
-func New(addr string, c *ca.CA, store *capture.Store, up transport.RoundTripper, bodyCap int64, log *slog.Logger) *Server {
+func New(addr string, c *ca.CA, store capture.Store, up transport.RoundTripper, bodyCap int64, log *slog.Logger) *Server {
 	if log == nil {
 		log = slog.Default()
 	}

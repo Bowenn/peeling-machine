@@ -4,7 +4,7 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 
 ## Status
 
-**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), B2 (filters) and C1 (read-only MCP) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
+**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters) and C1 (read-only MCP) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
 
 - HTTP and HTTPS traffic routed through the proxy is captured with full headers and bodies (stored copy capped at 1 MiB per body, flagged `truncated`).
 - Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap. WebSocket (`ws://` / `wss://`) upgrades are tunneled; only the handshake is captured.
@@ -19,9 +19,10 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Breakpoints pause matching traffic before it goes upstream or before the response reaches the client. Held requests and responses can be inspected, edited, aborted, or released **in an order you choose**, which is how you reproduce race conditions in your own apps. Every hold auto-releases after a timeout.
 - Rewrite rules change matching traffic on the way through: set or remove request and response headers, send a request to another URL, add latency, limit bandwidth (real transfer speed, streams keep flowing), or answer locally with a status and a mock body. Rules live in a hot-reloaded JSON file (`--rewrites`) and are edited in the GUI's **⇄ Rules** panel, which also has one-click throttle profiles. See [Rewrite rules and throttling](#rewrite-rules-and-throttling).
 - The exchange list filters by method, status class or code, host glob, path, time window, state (live / held / done), "has body" and "errors only", from chips or a typed query (`host:*.api.dev status:5xx method:POST`). The filter lives in the URL, so a view is a shareable link; recent searches and named filters are kept in the browser. See [Filtering](#filtering).
+- Captures live in memory (the newest 1000) by default, or with `--store=sqlite` in a SQLite database that survives restarts, with retention by row count and age. Either way the API searches them on the server with the same filter fields the GUI and the MCP tools use, and pages with `before_id`. See [Keeping history (SQLite)](#keeping-history-sqlite).
 - AI agents can read the captures through a read-only MCP server (`peeling-machine mcp`): search with filters, read headers and decoded bodies, get stats, wait for the next matching request. Secret headers are redacted by default. See [AI agents (MCP)](#ai-agents-mcp).
 
-Still planned, in three tracks: capture & network control (SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (views, toolbox, phone pairing), and third-party use (MCP write actions, HAR export, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned, in three tracks: capture & network control (inbound SOCKS5, custom protocol decoders), UI/UX (views, toolbox, phone pairing), and third-party use (MCP write actions, HAR export, VS Code extension). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -53,7 +54,11 @@ The repo ships a placeholder `web/dist/index.html` (a page that says to build th
 | `--proxy-addr` | `127.0.0.1:8080` | proxy listen address. Anything beyond loopback is an opt-in and prints a `WARN:` |
 | `--api-addr` | `127.0.0.1:9090` | REST + SSE + GUI listen address. Same opt-in rule |
 | `--ca-dir` | `~/.peeling-machine` | where the root CA and the API token (`api-token`) live |
-| `--buffer-size` | `1000` | in-memory capture ring size |
+| `--buffer-size` | `1000` | capture ring size, with `--store=ring` |
+| `--store` | `ring` | where captures live: `ring` (in memory, lost on exit) or `sqlite` (kept across restarts) — see [Keeping history](#keeping-history-sqlite) |
+| `--store-path` | `<ca-dir>/captures.db` | the SQLite database for `--store=sqlite`. It holds decrypted traffic |
+| `--store-max-rows` | `100000` | `--store=sqlite`: keep at most this many exchanges, dropping the oldest (`0`: no limit) |
+| `--store-max-age` | `168h` | `--store=sqlite`: drop exchanges older than this (`0`: keep forever) |
 | `--body-cap` | `1048576` | per-body byte cap for captures |
 | `--upstream-http` | *(none)* | chain through an HTTP upstream proxy (e.g. `http://user:pass@host:8080`) |
 | `--upstream-socks5` | *(none)* | chain through a SOCKS5 proxy (e.g. `host:1080` or `socks5://user:pass@host:1080`) |
@@ -267,6 +272,21 @@ Commas inside one term mean OR; separate terms mean AND. Quote values with space
 
 The query is kept in the page URL (`/?q=status%3A5xx`): copy the address bar, or **★ Saved → Copy link**, to share a view. **★ Saved** also lists recent searches and lets you save the current filter under a name; both live in this browser's `localStorage`.
 
+## Keeping history (SQLite)
+
+By default captures live in a ring of the newest `--buffer-size` exchanges and disappear when the process exits. With `--store=sqlite` they are written to a SQLite database (`~/.peeling-machine/captures.db`, or `--store-path`) and are still there after a restart:
+
+```bash
+peeling-machine --store=sqlite                                   # keep a week, at most 100 000 exchanges
+peeling-machine --store=sqlite --store-max-age 24h --store-max-rows 0
+```
+
+- The SQLite engine is pure Go (`modernc.org/sqlite`), so it is still one binary with no CGO.
+- The proxy never waits on the disk. Exchanges stay in memory while in flight (so live and held exchanges show as usual) and are written when they finish, in batches, by a background writer. If the disk can't keep up, up to 10 000 finished exchanges (256 MiB) queue in memory; past that the oldest queued ones are dropped with a warning, rather than slowing traffic down. Exchanges still in flight when the process stops are not saved.
+- Retention runs after every batch and once a minute: `--store-max-rows` keeps the newest N, `--store-max-age` drops what started longer ago. The **Clear** button (`DELETE /api/exchanges`) deletes everything in the database too.
+- The API, the GUI and the MCP tools work the same with either store. `GET /api/exchanges` searches on the server (`?host=*.api.dev&status_min=500&before_id=…`, see [`docs/api.md`](docs/api.md#get-apiexchanges)), so an agent can search the whole history. The GUI still loads the newest 500 and filters those.
+- There is no migration from the ring, and the database is not encrypted: see [Security](#security).
+
 ## AI agents (MCP)
 
 `peeling-machine mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdio that gives an agent read-only access to what a running Peeling Machine has captured. It reads the API token from `~/.peeling-machine/api-token` and talks to the API, so start `peeling-machine` first. With the binary on your `PATH`, register it in Claude Code:
@@ -277,9 +297,9 @@ claude mcp add peeling-machine -- peeling-machine mcp
 
 | Tool | What it does |
 | --- | --- |
-| `list_exchanges` | newest-first summaries, filtered by host glob, method, status or status range, path substring, content type, errors only, time window; `limit` and `before_id` for paging |
+| `list_exchanges` | newest-first summaries, filtered by host glob, method, status or status range, path substring, content type, errors only, time window; `limit` and `before_id` for paging. The instance runs the search, so with `--store=sqlite` it covers the whole saved history |
 | `get_exchange` | one exchange: headers plus bodies with `gzip`/`br`/`zstd`/`deflate` undone, JSON pretty-printed, binary as a hex preview, each body capped (`max_body_bytes`) with a note |
-| `get_stats` | counts by status class, method and host, errors, in-flight, durations, over the buffer or a filtered subset |
+| `get_stats` | counts by status class, method and host, errors, in-flight, durations, over everything captured (the newest 20 000 at most) or a filtered subset |
 | `wait_for_exchange` | block until a matching exchange finishes (or starts), with a timeout |
 
 `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key` and `X-Auth-Token` values are redacted by default (`Bearer [redacted]`, `sid=[redacted]`); add more with `--mcp-redact-header`, or turn it off with `--mcp-show-secrets`. Bodies and URLs are not redacted, and the agent sees decrypted traffic, so route only what you are willing to share with it. Other clients, flags (`--api-url`, `--ca-dir`), the full tool reference and the security notes are in [`docs/mcp.md`](docs/mcp.md).
@@ -292,6 +312,7 @@ Before you install the CA, understand:
 
 - **Install only on devices you own.** Installing this CA on a machine you don't own is indistinguishable from an attacker planting a MITM certificate.
 - **Uninstall when finished.** Treat the CA like a debug-only backstage pass, not a permanent trust anchor. The private key lives in `~/.peeling-machine/ca.key` — anyone with access to that file and to your machine's network can decrypt TLS from any device that trusts the CA.
+- **The capture database is decrypted traffic.** With `--store=sqlite`, every captured request and response (bodies up to `--body-cap`, cookies and `Authorization` headers included) is written in the clear to `~/.peeling-machine/captures.db` and kept until retention removes it (a week by default). The file (and its `-wal` / `-shm` companions) is created `0600` and a directory it creates `0700`; an existing directory such as `/tmp` is left as it is, so keep `--store-path` in a private one. Delete the file (or press **Clear**) when you are done, and don't put it in synced or backed-up folders you don't control.
 - **The GUI enforces this with a two-checkbox interstitial** before the browser download; the `ca export` CLI prints a `WARN:` banner on stderr. `/api/ca` itself stays an unauthenticated raw PEM so scripted flows like `curl --cacert "$(peeling-machine ca export)" ...` keep working — the friction lives in the UX, not the endpoint.
 
 ### API access
@@ -325,9 +346,9 @@ The contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 
 | Method | Path | Token | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/api/exchanges?limit=100` | yes | newest-first list of captured exchanges |
+| `GET` | `/api/exchanges?limit=100` | yes | newest-first list of captured exchanges, with `total`; filter fields (`host`, `method`, `status`, `status_min`/`max`, `path_contains`, `content_type`, `errored_only`, `since`/`until`/`last_seconds`) search on the server, `before_id` / `after_id` page, `bodies=0` leaves bodies out |
 | `GET` | `/api/exchanges/{id}` | yes | full detail for one exchange; `?decode=1` adds bodies with `Content-Encoding` undone |
-| `DELETE` | `/api/exchanges` | yes | clear the in-memory buffer |
+| `DELETE` | `/api/exchanges` | yes | clear every capture (the SQLite database too, with `--store=sqlite`) |
 | `POST` | `/api/exchanges/{id}/replay` | yes | re-send a captured request; returns the new exchange (`replay_of` set) |
 | `POST` | `/api/replay` | yes | send an ad-hoc / edited request (method, url, headers, base64 body) |
 | `GET` `POST` `DELETE` | `/api/breakpoints` | yes | list / add / clear breakpoint rules; `PUT` / `DELETE /api/breakpoints/{id}` edit or remove one |
@@ -366,7 +387,7 @@ internal/breakpoint   breakpoint rules and the hold queue (release / edit / abor
 internal/rewrite      rewrite rules (match + actions), the bandwidth throttle, the rules file
 internal/filewatch    poll-based hot reload shared by the proxies and rewrites files
 internal/transport    pluggable upstream RoundTripper (direct today, chained proxies later)
-internal/capture      bounded ring buffer + fanout of Exchange records
+internal/capture      Store interface: in-memory ring or SQLite, search, fanout of Exchange records
 internal/api          REST + SSE server for the GUI; also serves the embedded SPA
 internal/mcp          read-only MCP server (`peeling-machine mcp`), a client of the API
 internal/config       flag defaults

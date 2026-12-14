@@ -35,7 +35,7 @@ type handlers struct {
 	now      func() time.Time
 }
 
-const instructions = `Peeling Machine is a local HTTP/HTTPS debugging proxy. These tools read the traffic it has captured (decrypted, in an in-memory ring buffer of recent exchanges). They are read-only.
+const instructions = `Peeling Machine is a local HTTP/HTTPS debugging proxy. These tools read the traffic it has captured (decrypted: the most recent exchanges in memory, or a longer history kept in SQLite when the instance runs with --store=sqlite). They are read-only.
 
 Typical flow: get_stats for an overview, list_exchanges with filters to find candidates, get_exchange for headers and the decoded body of one exchange. To catch a request the user is about to trigger, note the newest id from list_exchanges and call wait_for_exchange with after_id.`
 
@@ -55,7 +55,12 @@ func NewServer(o Options) *mcp.Server {
 	if version == "" {
 		version = "dev"
 	}
-	h := &handlers{c: o.Client, search: clientSearch{c: o.Client, now: now}, redactor: o.Redactor, now: now}
+	h := &handlers{
+		c:        o.Client,
+		search:   serverSearch{c: o.Client, now: now, fallback: clientSearch{c: o.Client, now: now}},
+		redactor: o.Redactor,
+		now:      now,
+	}
 
 	s := mcp.NewServer(&mcp.Implementation{Name: "peeling-machine", Title: "Peeling Machine", Version: version},
 		&mcp.ServerOptions{Instructions: instructions, Logger: sdkLogger})
@@ -68,7 +73,7 @@ func NewServer(o Options) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "list_exchanges",
 		Annotations: readOnly("List captured exchanges"),
-		Description: `Search the HTTP(S) exchanges Peeling Machine has captured, newest first. All filters are optional and combine with AND. Each result is a summary (id, time, method, full URL, status, state, duration, response content type, captured body sizes, error); call get_exchange with an id for headers and bodies. 'total' counts every match; page with before_id set to the smallest id you got. Only the in-memory buffer is searched (the most recent exchanges, 1000 by default).`,
+		Description: `Search the HTTP(S) exchanges Peeling Machine has captured, newest first. All filters are optional and combine with AND. Each result is a summary (id, time, method, full URL, status, state, duration, response content type, captured body sizes, error); call get_exchange with an id for headers and bodies. 'total' counts every match; page with before_id set to the smallest id you got. The search runs on the instance: its in-memory buffer (the most recent exchanges, 1000 by default) or, with --store=sqlite, its whole saved history.`,
 		InputSchema: mustSchema[ListInput](func(s *jsonschema.Schema) {
 			limits(s, "limit", 1, maxListLimit)
 		}),
@@ -89,7 +94,7 @@ func NewServer(o Options) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "get_stats",
 		Annotations: readOnly("Traffic statistics"),
-		Description: `Summarize the captured exchanges currently in the buffer: totals, in-flight, held (paused at a breakpoint) and errored counts, counts by status class (1xx–5xx, plus no_response) and by method, average and maximum duration of finished exchanges, the time span covered, and the busiest hosts with their error, 4xx and 5xx counts. Accepts the same optional filters as list_exchanges, to get stats for a subset (e.g. one host).`,
+		Description: `Summarize the captured exchanges (the newest 20000 at most; 'matched' says when more matched): totals, in-flight, held (paused at a breakpoint) and errored counts, counts by status class (1xx–5xx, plus no_response) and by method, average and maximum duration of finished exchanges, the time span covered, and the busiest hosts with their error, 4xx and 5xx counts. Accepts the same optional filters as list_exchanges, to get stats for a subset (e.g. one host).`,
 		InputSchema: mustSchema[StatsInput](func(s *jsonschema.Schema) {
 			limits(s, "top_hosts", 1, 200)
 		}),
@@ -98,7 +103,7 @@ func NewServer(o Options) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "wait_for_exchange",
 		Annotations: readOnly("Wait for a matching exchange"),
-		Description: `Block until an exchange matching the filters is captured, then return its summary (call get_exchange for details). Use it to catch a request the user is about to trigger. event 'finished' (default) waits until the response is complete; 'started' returns as soon as the exchange matches while still in flight (useful for long streams; status and content_type filters can only match once response headers arrived). With after_id set, an exchange with a higher id that is already in the buffer is returned at once, so nothing is missed between a list_exchanges call and this one; without it only exchanges seen after this call count. Returns matched=false when timeout_seconds (default 30, max 300) passes.`,
+		Description: `Block until an exchange matching the filters is captured, then return its summary (call get_exchange for details). Use it to catch a request the user is about to trigger. event 'finished' (default) waits until the response is complete; 'started' returns as soon as the exchange matches while still in flight (useful for long streams; status and content_type filters can only match once response headers arrived). With after_id set, an exchange with a higher id that is already captured is returned at once, so nothing is missed between a list_exchanges call and this one; without it only exchanges seen after this call count. Returns matched=false when timeout_seconds (default 30, max 300) passes.`,
 		InputSchema: mustSchema[WaitInput](func(s *jsonschema.Schema) {
 			limits(s, "timeout_seconds", 1, maxWaitSeconds)
 			s.Properties["event"].Enum = []any{"finished", "started"}
@@ -171,7 +176,7 @@ func (h *handlers) list(ctx context.Context, _ *mcp.CallToolRequest, in ListInpu
 		limit = defaultListLimit
 	}
 	limit = min(limit, maxListLimit)
-	exs, total, err := h.search.Search(ctx, in.Filter, in.BeforeID, limit)
+	exs, total, err := h.search.Search(ctx, SearchRequest{Filter: in.Filter, BeforeID: in.BeforeID, Limit: limit})
 	if err != nil {
 		return nil, ListOutput{}, err
 	}
@@ -229,8 +234,13 @@ type HostStats struct {
 	Status5xx int    `json:"status_5xx"`
 }
 
+// maxStatsExchanges bounds get_stats over a large SQLite history: the
+// newest ones are counted.
+const maxStatsExchanges = 20000
+
 type Stats struct {
 	Total         int            `json:"total" jsonschema:"exchanges counted (after filters)"`
+	Matched       int            `json:"matched,omitempty" jsonschema:"set when more exchanges matched than were counted (only the newest 20000 are): the number that matched"`
 	InFlight      int            `json:"in_flight" jsonschema:"not finished yet (pending, receiving or held)"`
 	Held          int            `json:"held" jsonschema:"paused at a breakpoint right now (also counted in in_flight)"`
 	Errors        int            `json:"errors" jsonschema:"upstream failures (non-empty error)"`
@@ -247,7 +257,7 @@ type Stats struct {
 }
 
 func (h *handlers) stats(ctx context.Context, _ *mcp.CallToolRequest, in StatsInput) (*mcp.CallToolResult, Stats, error) {
-	exs, _, err := h.search.Search(ctx, in.Filter, 0, 0)
+	exs, matched, err := h.search.Search(ctx, SearchRequest{Filter: in.Filter, Limit: maxStatsExchanges, NoBodies: true})
 	if err != nil {
 		return nil, Stats{}, err
 	}
@@ -255,7 +265,11 @@ func (h *handlers) stats(ctx context.Context, _ *mcp.CallToolRequest, in StatsIn
 	if top <= 0 {
 		top = 20
 	}
-	return nil, computeStats(exs, min(top, 200)), nil
+	st := computeStats(exs, min(top, 200))
+	if matched > st.Total {
+		st.Matched = matched
+	}
+	return nil, st, nil
 }
 
 func computeStats(exs []Exchange, topHosts int) Stats {
@@ -342,7 +356,7 @@ const (
 
 type WaitInput struct {
 	Filter
-	AfterID        uint64 `json:"after_id,omitempty" jsonschema:"only exchanges with an id above this; ones already in the buffer are returned at once. Usually the newest id from list_exchanges"`
+	AfterID        uint64 `json:"after_id,omitempty" jsonschema:"only exchanges with an id above this; ones already captured are returned at once. Usually the newest id from list_exchanges"`
 	Event          string `json:"event,omitempty" jsonschema:"finished (default): the response is complete; started: as soon as an in-flight exchange matches"`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"how long to wait (default 30, max 300)"`
 }
@@ -354,7 +368,7 @@ type WaitOutput struct {
 }
 
 func (h *handlers) wait(ctx context.Context, _ *mcp.CallToolRequest, in WaitInput) (*mcp.CallToolResult, WaitOutput, error) {
-	cf, err := in.Filter.compile(h.now())
+	cf, err := in.Filter.Compile(h.now())
 	if err != nil {
 		return nil, WaitOutput{}, err
 	}
@@ -375,7 +389,7 @@ func (h *handlers) wait(ctx context.Context, _ *mcp.CallToolRequest, in WaitInpu
 		if finished && ex.State != capture.StateDone {
 			return false
 		}
-		return cf.match(ex)
+		return cf.Match(ex)
 	}
 
 	wctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
@@ -386,7 +400,7 @@ func (h *handlers) wait(ctx context.Context, _ *mcp.CallToolRequest, in WaitInpu
 		if in.AfterID == 0 {
 			return true
 		}
-		all, err := h.c.List(wctx)
+		all, _, err := h.search.Search(wctx, SearchRequest{Filter: in.Filter, AfterID: in.AfterID})
 		if err != nil {
 			backfillErr = err
 			return false

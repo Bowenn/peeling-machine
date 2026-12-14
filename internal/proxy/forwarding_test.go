@@ -25,7 +25,7 @@ const bigBody = 11 << 20
 // tlsRig is a proxy whose upstream trusts the given TLS origin, plus a client
 // that trusts the proxy's CA. ForceAttemptHTTP2 mirrors transport.baseTransport.
 type tlsRig struct {
-	store     *capture.Store
+	store     capture.Store
 	client    *http.Client
 	proxyAddr string
 	pool      *x509.CertPool
@@ -58,7 +58,7 @@ func newTLSRig(t *testing.T, origin *httptest.Server, bodyCap int64) *tlsRig {
 }
 
 // plainRig is a proxy for plain-HTTP origins with the given body cap.
-func newPlainClient(t *testing.T, bodyCap int64) (*capture.Store, *http.Client) {
+func newPlainClient(t *testing.T, bodyCap int64) (capture.Store, *http.Client) {
 	t.Helper()
 	_, store, rootCA, _ := newTestProxy(t)
 	srv := New("", rootCA, store, &http.Transport{}, bodyCap, nil)
@@ -71,7 +71,7 @@ func newPlainClient(t *testing.T, bodyCap int64) (*capture.Store, *http.Client) 
 // waitForCapture polls until n exchanges are recorded and finished; Finish
 // can land a hair after the client has its response, and exchanges are
 // listed from the moment they start.
-func waitForCapture(t *testing.T, store *capture.Store, n int) []*capture.Exchange {
+func waitForCapture(t *testing.T, store capture.Store, n int) []*capture.Exchange {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {

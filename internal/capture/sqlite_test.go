@@ -1,0 +1,232 @@
+package capture
+
+import (
+	"database/sql"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+)
+
+func TestSQLiteSurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "captures.db")
+	s, err := OpenSQLite(path, SQLiteOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []uint64
+	for i := range 3 {
+		ex := s.Begin("https", fakeReq("POST", fmt.Sprintf("https://example.com/%d", i)))
+		s.SetReqBody(ex, []byte("in"), 1<<20)
+		s.SetResponseHead(ex, 200, sseHeader())
+		s.UpdateRespBody(ex, []byte("data: 1\n\n"), 1<<20)
+		s.SetResponse(ex, &http.Response{StatusCode: 200, Header: sseHeader()}, []byte("data: 1\n\n"), 1<<20)
+		s.Finish(ex)
+		want = append([]uint64{ex.ID}, want...)
+	}
+	// Close saves what is still queued: no Flush first.
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s2 := openTestSQLite(t, path, SQLiteOptions{})
+	got := s2.List(0)
+	if !slices.Equal(ids(got), want) {
+		t.Fatalf("after restart: %v, want %v", ids(got), want)
+	}
+	ex := got[0]
+	if ex.State != StateDone || string(ex.ReqBody) != "in" || string(ex.RespBody) != "data: 1\n\n" ||
+		len(ex.RespTiming) == 0 || ex.RespHeaders.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("restored exchange: %+v", ex)
+	}
+	if next := finish(s2, "GET", "http://after/"); next.ID <= want[0] {
+		t.Fatalf("id %d after restart reuses an old one (max %d)", next.ID, want[0])
+	}
+
+	// An id handed to an exchange that was never saved (in flight at
+	// shutdown) is not handed out again by the next run.
+	inFlight := s2.Begin("http", fakeReq("GET", "http://in-flight/"))
+	s2.SetReqBody(inFlight, nil, 0)
+	s2.Close()
+	s2 = openTestSQLite(t, path, SQLiteOptions{})
+	if next := finish(s2, "GET", "http://after-in-flight/"); next.ID <= inFlight.ID {
+		t.Fatalf("id %d reuses the unsaved in-flight id %d", next.ID, inFlight.ID)
+	}
+
+	// Ids keep counting after Clear, even across a restart.
+	last := finish(s2, "GET", "http://last/")
+	s2.Flush()
+	if err := s2.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	s2.Close()
+	s3 := openTestSQLite(t, path, SQLiteOptions{})
+	if l := s3.List(0); len(l) != 0 {
+		t.Fatalf("clear did not persist: %v", ids(l))
+	}
+	if next := finish(s3, "GET", "http://x/"); next.ID <= last.ID {
+		t.Fatalf("id %d after clear + restart, want > %d", next.ID, last.ID)
+	}
+}
+
+func TestSQLiteFileModes(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "new", "dir")
+	path := filepath.Join(dir, "captures.db")
+	s := openTestSQLite(t, path, SQLiteOptions{})
+	finish(s, "GET", "http://a/")
+	s.Flush()
+	mode := func(p string) os.FileMode {
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Mode().Perm()
+	}
+	if m := mode(dir); m != 0o700 {
+		t.Errorf("directory mode %o, want 700", m)
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if m := mode(p); m != 0o600 {
+			t.Errorf("%s mode %o, want 600", filepath.Base(p), m)
+		}
+	}
+	s.Close()
+
+	// An existing file that is too open is tightened.
+	loose := filepath.Join(t.TempDir(), "loose.db")
+	if err := os.WriteFile(loose, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(loose, 0o644)
+	openTestSQLite(t, loose, SQLiteOptions{})
+	if m := mode(loose); m != 0o600 {
+		t.Errorf("existing file mode %o, want 600", m)
+	}
+}
+
+func TestSQLiteMaxAge(t *testing.T) {
+	s := openTestSQLite(t, filepath.Join(t.TempDir(), "c.db"), SQLiteOptions{MaxAge: time.Hour})
+	old := s.Begin("http", fakeReq("GET", "http://old/"))
+	old.StartedAt = time.Now().Add(-2 * time.Hour)
+	s.Finish(old)
+	fresh := finish(s, "GET", "http://fresh/")
+	s.Flush()
+	if l := s.List(0); !slices.Equal(ids(l), []uint64{fresh.ID}) {
+		t.Fatalf("after age retention: %v, want only %d", ids(l), fresh.ID)
+	}
+}
+
+func TestSQLiteRefusesNewerSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.db")
+	s := openTestSQLite(t, path, SQLiteOptions{})
+	s.Close()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA user_version = 99`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if s, err := OpenSQLite(path, SQLiteOptions{}); err == nil {
+		s.Close()
+		t.Fatal("opened a database from a newer schema")
+	}
+}
+
+// A database that stops answering must not slow the proxy path: recording
+// returns at once, everything stays readable from memory, and once the
+// queue is full the oldest queued exchanges are dropped instead of waited
+// for.
+func TestSQLiteSlowDatabaseNeverStallsRecording(t *testing.T) {
+	gate := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	s := openTestSQLite(t, filepath.Join(t.TempDir(), "c.db"), SQLiteOptions{
+		MaxPending: 500,
+		beforeWrite: func() {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-gate
+		},
+	})
+
+	first := finish(s, "GET", "http://first/")
+	<-entered // the writer is now stuck on the first batch
+
+	const n = 2000
+	body := make([]byte, 4096)
+	start := time.Now()
+	var worst time.Duration
+	for i := range n {
+		t0 := time.Now()
+		ex := s.Begin("http", fakeReq("GET", fmt.Sprintf("http://slow/%d", i)))
+		s.SetReqBody(ex, body, 1<<20)
+		s.SetResponseHead(ex, 200, http.Header{})
+		s.SetResponse(ex, &http.Response{StatusCode: 200, Header: http.Header{}}, body, 1<<20)
+		s.Finish(ex)
+		worst = max(worst, time.Since(t0))
+	}
+	total := time.Since(start)
+	if worst > 100*time.Millisecond || total > 5*time.Second {
+		t.Fatalf("recording waited on the database: worst %v, total %v for %d exchanges", worst, total, n)
+	}
+
+	// Reads still work while the writer is stuck: the queue is searchable.
+	p, err := s.Search(Query{Filter: Filter{Host: "slow"}, Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Total != 500 {
+		t.Fatalf("queued and searchable: %d, want the 500 the queue holds", p.Total)
+	}
+	if got, ok := s.Get(first.ID); !ok || got.State != StateDone {
+		t.Fatalf("the exchange being written is not readable: %v %v", got, ok)
+	}
+	if d := s.Dropped(); d != n-500 {
+		t.Fatalf("dropped %d, want %d", d, n-500)
+	}
+
+	close(gate)
+	s.Flush()
+	p, _ = s.Search(Query{})
+	if p.Total != 501 {
+		t.Fatalf("written after the database recovered: %d, want 501", p.Total)
+	}
+	s.mu.RLock()
+	left := len(s.mem)
+	s.mu.RUnlock()
+	if left != 0 {
+		t.Fatalf("%d exchanges still held in memory after flush", left)
+	}
+}
+
+// BenchmarkRecord compares one full exchange lifecycle on each store. With
+// SQLite the cost is the in-memory queue, not the disk.
+func BenchmarkRecord(b *testing.B) {
+	body := make([]byte, 2048)
+	run := func(b *testing.B, s Store) {
+		req := fakeReq("GET", "http://bench/")
+		b.ReportAllocs()
+		for b.Loop() {
+			ex := s.Begin("http", req)
+			s.SetReqBody(ex, body, 1<<20)
+			s.SetResponseHead(ex, 200, http.Header{})
+			s.SetResponse(ex, &http.Response{StatusCode: 200, Header: http.Header{}}, body, 1<<20)
+			s.Finish(ex)
+		}
+	}
+	b.Run("ring", func(b *testing.B) { run(b, NewRingStore(1000)) })
+	b.Run("sqlite", func(b *testing.B) {
+		s, err := OpenSQLite(filepath.Join(b.TempDir(), "c.db"), SQLiteOptions{})
+		if err != nil {
+			b.Fatal(err)
+		}
+		defer s.Close()
+		run(b, s)
+	})
+}

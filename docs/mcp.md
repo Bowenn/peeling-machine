@@ -114,8 +114,9 @@ Stdout carries the protocol; all logs go to stderr.
 
 ## Tools
 
-All tools search the in-memory ring buffer (the most recent `--buffer-size`
-exchanges, 1000 by default) and are marked read-only.
+All tools are marked read-only. They search what the running instance keeps:
+its in-memory ring (the most recent `--buffer-size` exchanges, 1000 by
+default) or, when it runs with `--store=sqlite`, its whole saved history.
 
 ### Filters
 
@@ -134,9 +135,13 @@ filters. Every filter that is set must match.
 | `since`, `until` | string | RFC 3339 times; started at or after `since`, before `until` |
 | `last_seconds` | integer | started within the last N seconds |
 
-Filtering runs inside the MCP server over `GET /api/exchanges` today. When A4
-adds server-side search, it moves behind the same `Searcher` interface
-(`internal/mcp/filter.go`) without changing the tools.
+These are the API's search parameters ([`api.md`](api.md#get-apiexchanges))
+and the GUI's filter fields: one model (`capture.Filter`) for all three. The
+search runs on the instance (`GET /api/exchanges` with the filter as query
+parameters), so only the page crosses the wire; `last_seconds` is turned into
+`since` on the MCP server's clock first. Against an instance from before
+server-side search (no `total` in its answer), the MCP server fetches the
+list and filters it itself.
 
 ### `list_exchanges`
 
@@ -174,7 +179,8 @@ longer than what was stored), and when decoding failed or stopped early.
 
 ### `get_stats`
 
-A summary of the buffer, or of the exchanges matching the filters:
+A summary of what is captured, or of the exchanges matching the filters
+(the newest 20 000 at most; `matched` gives the full count when more matched):
 `total`, `in_flight`, `held` (paused at a breakpoint), `errors`, `replays`, `by_status_class` (`1xx`–`5xx` and
 `no_response`), `by_method`, `avg_duration_ms` / `max_duration_ms` /
 `slowest_id` over finished exchanges, `oldest` / `newest` start times, and
@@ -192,7 +198,7 @@ trigger.
 | --- | --- | --- |
 | *filters* | | see above |
 | `event` | `finished` | `finished`: the response is complete. `started`: as soon as an in-flight exchange matches (for long streams). Status and content-type filters can only match once the response headers are in |
-| `after_id` | | only ids above this. A match already in the buffer is returned at once, so nothing is lost between a `list_exchanges` call and this one. Without it, only exchanges seen after the call count |
+| `after_id` | | only ids above this. A match already captured is returned at once, so nothing is lost between a `list_exchanges` call and this one. Without it, only exchanges seen after the call count |
 | `timeout_seconds` | 30 | at most 300 |
 
 Returns `matched` and `exchange`, or `matched: false` with a `message` on
@@ -203,8 +209,9 @@ timeout (not an error). It follows `GET /api/stream?live=1`.
 **An agent with this server sees decrypted traffic.** Everything the proxy
 captured (URLs, headers, request and response bodies from every app routed
 through it) can end up in the agent's context and, from there, with the
-model provider. Route only traffic you are willing to share, and clear the
-buffer (`DELETE /api/exchanges`, or the GUI's clear button) before connecting
+model provider. With `--store=sqlite` that includes everything still in the
+database from earlier runs. Route only traffic you are willing to share, and
+clear the captures (`DELETE /api/exchanges`, or the GUI's clear button) before connecting
 an agent if it holds something sensitive.
 
 **Header redaction is on by default.** These request and response headers are

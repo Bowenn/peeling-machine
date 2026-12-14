@@ -7,7 +7,7 @@ import (
 )
 
 func TestHeldStateEvents(t *testing.T) {
-	s := NewStore(10)
+	s := NewRingStore(10)
 	ch, cancel := s.SubscribeEvents()
 	defer cancel()
 

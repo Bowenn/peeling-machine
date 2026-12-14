@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/bowen/peeling-machine/internal/breakpoint"
 	"github.com/bowen/peeling-machine/internal/ca"
@@ -25,7 +26,7 @@ import (
 
 type Server struct {
 	Addr  string
-	Store *capture.Store
+	Store capture.Store
 	CA    *ca.CA
 	// Token is required on /api/* (see auth.go). Empty disables the token
 	// check; main always sets it from LoadOrCreateToken.
@@ -44,7 +45,7 @@ type Server struct {
 	session     string
 }
 
-func New(addr string, store *capture.Store, c *ca.CA) *Server {
+func New(addr string, store capture.Store, c *ca.CA) *Server {
 	return &Server{Addr: addr, Store: store, CA: c}
 }
 
@@ -89,20 +90,67 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return s.http.Shutdown(ctx)
 }
 
+// listExchanges is the listing and the server-side search: the filter
+// fields are capture.Filter's (the MCP tools' and the GUI's filter model),
+// before_id / after_id page by id, and total counts every match.
 func (s *Server) listExchanges(w http.ResponseWriter, r *http.Request) {
-	limit := 100
-	if v := r.URL.Query().Get("limit"); v != "" {
+	q := r.URL.Query()
+	query := capture.Query{Limit: 100}
+	if v := q.Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
-			limit = n
+			query.Limit = n
 		}
 	}
+	for _, c := range []struct {
+		name string
+		dst  *uint64
+	}{{"before_id", &query.BeforeID}, {"after_id", &query.AfterID}} {
+		if v := q.Get(c.name); v != "" {
+			n, err := strconv.ParseUint(v, 10, 64)
+			if err != nil {
+				http.Error(w, c.name+": want a non-negative integer", http.StatusBadRequest)
+				return
+			}
+			*c.dst = n
+		}
+	}
+	if v := q.Get("bodies"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			http.Error(w, "bodies: want true or false", http.StatusBadRequest)
+			return
+		}
+		query.NoBodies = !b
+	}
+	f, err := capture.ParseFilter(q)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	query.Filter = f
+	if _, err := f.Compile(time.Now()); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	page, err := s.Store.Search(query)
+	if err != nil {
+		http.Error(w, "search: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if page.Exchanges == nil {
+		page.Exchanges = []*capture.Exchange{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"exchanges": s.Store.List(limit),
+		"exchanges": page.Exchanges,
+		"total":     page.Total,
 	})
 }
 
 func (s *Server) clearExchanges(w http.ResponseWriter, r *http.Request) {
-	s.Store.Clear()
+	if err := s.Store.Clear(); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

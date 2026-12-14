@@ -38,8 +38,11 @@ type Event struct {
 	Exchange Exchange
 }
 
-// ErrNotFound is returned for an id that is not (or no longer) in the ring.
-var ErrNotFound = errors.New("exchange not found (never captured, or evicted from the in-memory buffer)")
+// ErrNotFound is returned for an id that is not (or no longer) captured.
+var ErrNotFound = errors.New("exchange not found (never captured, evicted from the in-memory buffer, removed by retention, or cleared)")
+
+// errNoServerSearch: the instance predates server-side search (A4).
+var errNoServerSearch = errors.New("server-side search not supported")
 
 // Client talks to a running Peeling Machine API.
 type Client struct {
@@ -167,10 +170,10 @@ func (c *Client) Ping(ctx context.Context) error {
 	return c.getJSON(ctx, "/api/exchanges", url.Values{"limit": {"1"}}, &out)
 }
 
-// listAll is larger than any ring buffer; the API returns what it has.
+// listAll is larger than any store; the API returns what it has.
 const listAll = 1 << 30
 
-// List returns every exchange in the buffer, newest first.
+// List returns every captured exchange, newest first (clientSearch only).
 func (c *Client) List(ctx context.Context) ([]Exchange, error) {
 	var out struct {
 		Exchanges []Exchange `json:"exchanges"`
@@ -179,6 +182,38 @@ func (c *Client) List(ctx context.Context) ([]Exchange, error) {
 		return nil, err
 	}
 	return out.Exchanges, nil
+}
+
+// Search runs the server-side search (GET /api/exchanges with the filter
+// as query parameters). It returns errNoServerSearch when the instance
+// answers without "total", i.e. ignored the filter.
+func (c *Client) Search(ctx context.Context, r SearchRequest) ([]Exchange, int, error) {
+	q := r.Filter.Values()
+	limit := r.Limit
+	if limit <= 0 {
+		limit = listAll
+	}
+	q.Set("limit", strconv.Itoa(limit))
+	if r.BeforeID > 0 {
+		q.Set("before_id", strconv.FormatUint(r.BeforeID, 10))
+	}
+	if r.AfterID > 0 {
+		q.Set("after_id", strconv.FormatUint(r.AfterID, 10))
+	}
+	if r.NoBodies {
+		q.Set("bodies", "0")
+	}
+	var out struct {
+		Exchanges []Exchange `json:"exchanges"`
+		Total     *int       `json:"total"`
+	}
+	if err := c.getJSON(ctx, "/api/exchanges", q, &out); err != nil {
+		return nil, 0, err
+	}
+	if out.Total == nil {
+		return nil, 0, errNoServerSearch
+	}
+	return out.Exchanges, *out.Total, nil
 }
 
 // Get returns one exchange with decoded bodies (?decode=1).

@@ -184,7 +184,7 @@ same-origin and doesn't use CORS at all.
   event's end offset.
 - `replay_of` is present only on exchanges created by the replay endpoints
   below. It points at the source exchange, which may since have been evicted
-  from the ring. Omitted (not `0`) on ordinary captures.
+  from the ring or removed by retention. Omitted (not `0`) on ordinary captures.
 - `state: "held"` means a breakpoint has paused the exchange; `hold` says at
   which phase and until when (see [Breakpoints](#breakpoints-and-the-hold-queue)).
   A request-phase hold goes back to `pending` when released, a response-phase
@@ -237,19 +237,67 @@ detail endpoints may therefore return exchanges whose `state` is `pending` or
 All endpoints need the token (see [Authentication](#authentication)) except
 `GET /api/ca` and `GET /api/health`.
 
-### `GET /api/exchanges?limit=100`
+### `GET /api/exchanges`
 
-Newest-first listing of captured exchanges, ordered by when they started
-(exchanges enter the list when they start, not when they finish). Includes
-in-flight exchanges (`state` other than `done`). `limit` default 100.
+Newest-first listing and server-side search of captured exchanges. Includes
+in-flight exchanges (`state` other than `done`): exchanges are listed from
+the moment they start, not when they finish. Results are ordered by `id`,
+newest first; ids are handed out when a request starts and never reused
+(not after `DELETE`, and with `--store=sqlite` not after a restart).
 
 ```jsonc
-{ "exchanges": [ /* Exchange, newest first */ ] }
+{
+  "exchanges": [ /* Exchange, newest first */ ],
+  "total": 1234   // every match, before limit (added with A4)
+}
 ```
+
+Every parameter is optional and they combine with AND. The filter fields
+are the same model as the MCP tools' filter ([`mcp.md`](mcp.md)) and the
+GUI's typed query (`toServerFilter` in `web/src/filterQuery.ts`), with the
+same names and meanings, so one filter means the same thing to all three.
+
+| Parameter | Meaning |
+| --- | --- |
+| `limit` | page size, default `100`; `0` or negative returns every match |
+| `before_id` | only ids below this: pass the smallest id of the previous page to get the next, older, one |
+| `after_id` | only ids above this: what arrived since a known id |
+| `bodies` | `0` / `false` leaves `req_body`, `resp_body` and `resp_timing` out (summaries, stats) |
+| `host` | host glob, case-insensitive, Go `path.Match` rules (`*` spans dots): `api.example.com`, `*.example.com` (subdomains only), `*example.com` (both). Matched against the hostname without port, unless the pattern has a port (`localhost:3000`). Comma-separated globs: any matches |
+| `method` | method, case-insensitive; comma-separated list: any matches |
+| `status` | exact status code |
+| `status_min`, `status_max` | status range, inclusive. An exchange without a response yet (status 0) never matches a status filter |
+| `path_contains` | case-insensitive substring of the path including the query string |
+| `content_type` | case-insensitive substring of the response `Content-Type` |
+| `errored_only` | `1` / `true`: only exchanges whose upstream round trip failed (non-empty `error`) |
+| `since`, `until` | RFC 3339 start time bounds; `since` inclusive, `until` exclusive |
+| `last_seconds` | only exchanges started in the last N seconds (combines with `since` / `until`) |
+
+A malformed value (a bad glob, a non-integer, a time that isn't RFC 3339,
+`status_min` above `status_max`) is `400` with a message, never an empty
+result. Unknown parameters are ignored.
+
+```bash
+# 5xx from the API host in the last hour, ten at a time
+curl -H "Authorization: Bearer $TOKEN" \
+  'http://127.0.0.1:9090/api/exchanges?host=*.api.dev&status_min=500&status_max=599&last_seconds=3600&limit=10'
+# the next page: before_id = the smallest id of this one
+curl -H "Authorization: Bearer $TOKEN" \
+  'http://127.0.0.1:9090/api/exchanges?host=*.api.dev&status_min=500&status_max=599&last_seconds=3600&limit=10&before_id=4711'
+```
+
+What is searched depends on `--store`, not on the request: the in-memory
+ring (`--store=ring`, the newest `--buffer-size`) or the whole SQLite
+history (`--store=sqlite`, within its retention limits), in both cases
+together with the exchanges still in flight. A client can't tell the two
+apart except by how far back the results go. Servers before A4 ignore the
+filter parameters and answer without `total`; a client that sees no
+`total` should filter by itself (the MCP server does).
 
 ### `GET /api/exchanges/{id}`
 
-Full detail for one exchange. `404` if evicted from the ring.
+Full detail for one exchange. `404` if it was never captured, was evicted
+from the ring, removed by SQLite retention, or cleared.
 
 #### `?decode=1` — bodies with `Content-Encoding` undone
 
@@ -279,7 +327,10 @@ Without the flag the response is unchanged.
 
 ### `DELETE /api/exchanges`
 
-Clears the in-memory buffer. Responds `204 No Content`.
+Clears every capture: the ring, or with `--store=sqlite` the database rows
+too. Exchanges in flight keep running but are not recorded when they finish.
+Ids keep counting up. Responds `204 No Content` (`500` if the database
+could not be cleared).
 
 ### `POST /api/exchanges/{id}/replay`
 
@@ -300,7 +351,7 @@ Responses:
 - `200` — the new `Exchange` (already finished and also pushed on
   `/api/stream`). An upstream failure is still `200`: the exchange carries
   `error` and `status: 0`, the same as a failed live request.
-- `400` invalid id · `404` id not in the ring · `409` truncated request body
+- `400` invalid id · `404` id not captured (any more) · `409` truncated request body
   · `503` replay not configured on this server.
 
 ### `POST /api/replay`
@@ -621,7 +672,7 @@ Liveness probe. Returns `200 OK` with body `ok`. No token required.
 
 These are planned in `docs/plan.md` and will be added here when they ship:
 
-- Persistence past the in-memory ring buffer (A4, SQLite).
+- HAR import / export and MCP write actions (C2).
 
 The API itself stays on SSE for server-to-client events; there is no
 WebSocket endpoint. (The proxy does tunnel WebSocket traffic it forwards;
