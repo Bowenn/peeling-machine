@@ -15,6 +15,10 @@ interface Props {
   onEditReplay: (ex: Exchange) => void;
   hiddenByFilter?: boolean; // selected, but the current filter hides it from the views
   onClearFilter?: () => void;
+  // The exchange is a body-less summary (bodies_omitted) while App fetches
+  // the full one (useFullExchange); bodiesError if that failed.
+  bodiesLoading?: boolean;
+  bodiesError?: string;
 }
 
 type Tab = 'request' | 'response';
@@ -27,6 +31,8 @@ export function ExchangeDetail({
   onEditReplay,
   hiddenByFilter = false,
   onClearFilter,
+  bodiesLoading = false,
+  bodiesError,
 }: Props) {
   const [tab, setTab] = useState<Tab>('request');
   const [replaying, setReplaying] = useState(false);
@@ -64,6 +70,13 @@ export function ExchangeDetail({
     }
   }
 
+  // Bodies not here yet (or not available): say so instead of "no body".
+  const noBodies = exchange.bodies_omitted ? (
+    <div className={bodiesError ? 'error-box' : 'dim'}>
+      {bodiesError ? `Body not available: ${bodiesError}` : bodiesLoading ? 'Loading body…' : 'Body not loaded.'}
+    </div>
+  ) : null;
+
   const elapsed = live ? Math.max(exchange.duration_ms, now - new Date(exchange.started_at).getTime()) : exchange.duration_ms;
 
   return (
@@ -80,8 +93,9 @@ export function ExchangeDetail({
           </button>
           <button
             className="btn"
+            disabled={!!exchange.bodies_omitted}
             onClick={() => onEditReplay(exchange)}
-            title="Edit method, URL, headers or body, then send"
+            title={exchange.bodies_omitted ? 'Loading the request body…' : 'Edit method, URL, headers or body, then send'}
           >
             Edit &amp; Replay
           </button>
@@ -165,7 +179,7 @@ export function ExchangeDetail({
 
       {tab === 'request' ? (
         <Side key={`${exchange.id}-req`} headers={exchange.req_headers}>
-          <BodyViewer
+          {noBodies ?? <BodyViewer
             headers={exchange.req_headers}
             body={exchange.req_body}
             truncated={!!exchange.req_truncated}
@@ -174,12 +188,14 @@ export function ExchangeDetail({
             decodeError={decoded.error}
             startedAt={exchange.started_at}
             live={false}
-          />
+          />}
         </Side>
       ) : (
         <Side key={`${exchange.id}-resp`} headers={exchange.resp_headers} errorMsg={exchange.error}>
           {exchange.state === 'pending' ? (
             <div className="dim">Waiting for the response…</div>
+          ) : noBodies ? (
+            noBodies
           ) : (
             <BodyViewer
               headers={exchange.resp_headers}

@@ -246,7 +246,7 @@ func TestTokenFileMissingIsExplained(t *testing.T) {
 func TestListExchangesFilters(t *testing.T) {
 	a := newTestAPI(t)
 	old := time.Now().Add(-2 * time.Hour).UTC()
-	id1 := a.add(exSpec{url: "https://api.example.com/v1/users?page=2", status: 200, respH: http.Header{"Content-Type": {"application/json"}}, started: old})
+	id1 := a.add(exSpec{url: "https://api.example.com/v1/users?page=2", status: 200, respH: http.Header{"Content-Type": {"application/json"}}, reqBody: []byte("q"), respBody: []byte("[]"), started: old})
 	id2 := a.add(exSpec{method: "POST", url: "https://api.example.com/v1/login", status: 401})
 	id3 := a.add(exSpec{url: "https://example.com/", status: 503})
 	id4 := a.add(exSpec{scheme: "http", url: "http://localhost:3000/health", status: 200, respH: http.Header{"Content-Type": {"text/plain"}}})
@@ -277,6 +277,12 @@ func TestListExchangesFilters(t *testing.T) {
 		{"since", map[string]any{"since": old.Add(time.Minute).Format(time.RFC3339), "host": "*.example.com"}, []uint64{id2}},
 		{"limit keeps total", map[string]any{"limit": 2}, []uint64{id6, id5}},
 		{"before id pages", map[string]any{"before_id": id3, "limit": 1}, []uint64{id2}},
+		{"status list", map[string]any{"status": "401,5xx"}, []uint64{id3, id2}},
+		{"status range string", map[string]any{"status": "200-299"}, []uint64{id4, id1}},
+		{"state live", map[string]any{"state": "live"}, []uint64{id6}},
+		{"has body", map[string]any{"has_body": true}, []uint64{id1}},
+		{"query", map[string]any{"query": "host:*example.com status:4xx,5xx"}, []uint64{id3, id2}},
+		{"query bare word and field", map[string]any{"query": "login", "method": "POST"}, []uint64{id2}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -292,7 +298,8 @@ func TestListExchangesFilters(t *testing.T) {
 		t.Fatalf("total/returned = %d/%d, want 6/2", out.Total, out.Returned)
 	}
 	s := structured[ListOutput](t, call(t, cs, "list_exchanges", map[string]any{"path_contains": "page=2"})).Exchanges[0]
-	if s.URL != "https://api.example.com/v1/users?page=2" || s.Status != 200 || s.State != "done" || s.ContentType != "application/json" {
+	if s.URL != "https://api.example.com/v1/users?page=2" || s.Status != 200 || s.State != "done" || s.ContentType != "application/json" ||
+		s.ReqBytes != 1 || s.RespBytes != 2 {
 		t.Fatalf("summary = %+v", s)
 	}
 
@@ -300,6 +307,9 @@ func TestListExchangesFilters(t *testing.T) {
 		{"since": "yesterday"},
 		{"status_min": 500, "status_max": 400},
 		{"host": "[unclosed"},
+		{"status": "4x"},
+		{"state": "running"},
+		{"query": "hots:x"},
 	} {
 		if res := call(t, cs, "list_exchanges", bad); !res.IsError {
 			t.Errorf("%v: want a tool error", bad)

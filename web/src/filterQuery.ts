@@ -1,23 +1,27 @@
 // The GUI's exchange filter: a model, a typed query syntax that maps to it
 // both ways, and a compiled matcher.
 //
-// Field names and meanings follow the MCP server's Filter
-// (internal/mcp/filter.go) wherever they overlap, so a filter means the same
-// thing in both places and toServerFilter can hand it to a server-side
-// search later (A4):
+// Field names and meanings follow the server's Filter
+// (internal/capture/filter.go), which the API's search (GET /api/exchanges)
+// and the MCP tools share, so a filter means the same thing in all three and
+// toServerFilter hands it to the server search without loss:
 //
-//   query                         model            MCP Filter
+//   query                         model            server Filter
 //   host:*.api.dev,localhost:3000 host[]           host (comma list, same globs)
 //   method:POST,PUT               method[]         method
-//   status:404 / 5xx / 400-499    status[]         status / status_min+max (one term)
-//   path:/users  (path_contains:) path_contains[]  path_contains (one term)
-//   type:json    (content_type:)  content_type[]   content_type (one term)
+//   status:404,5xx,400-499        status[]         status (same list)
+//   path:/users  (path_contains:) path_contains[]  path_contains (first term; more go in query)
+//   type:json    (content_type:)  content_type[]   content_type (first term; more go in query)
 //   is:error     (errored_only:true) errored_only  errored_only
 //   last:5m      (last_seconds:300)  last_seconds  last_seconds
 //   since:<RFC 3339> until:<RFC 3339> since, until since, until
-//   state:held,live  (is:held)    state[]          (GUI only for now)
-//   has:body     (has_body:true)  has_body         (GUI only for now)
-//   bare words                    text[]           (GUI only for now)
+//   state:held,live  (is:held)    state[]          state
+//   has:body     (has_body:true)  has_body         has_body
+//   bare words                    text[]           query
+//
+// The server also parses this whole syntax (Filter.query,
+// internal/capture/query.go); internal/capture/testdata/query_cases.json
+// holds the cases both sides must agree on.
 //
 // Lists within one term (comma-separated) and repeated list keys are ORed;
 // different keys, repeated path/type terms and bare words are ANDed.
@@ -523,7 +527,8 @@ export function compileFilter(m: FilterModel, now: number = Date.now()): Matcher
       return set.has(s) || (live && s !== 'done');
     });
   }
-  if (m.has_body) checks.push((ex) => !!ex.resp_body);
+  // A body-less snapshot (bodies=0) carries the captured size instead.
+  if (m.has_body) checks.push((ex) => (ex.bodies_omitted ? (ex.resp_size ?? 0) > 0 : !!ex.resp_body));
   if (m.errored_only) checks.push((ex) => !!ex.error);
   let since = m.since ? Date.parse(m.since) : -Infinity;
   if (m.last_seconds > 0) since = Math.max(since, now - m.last_seconds * 1000);
@@ -546,57 +551,51 @@ export function compileFilter(m: FilterModel, now: number = Date.now()): Matcher
   };
 }
 
-// ---------- server-side search (A4) ----------
+// ---------- server-side search (A4, B2b) ----------
 
-// The MCP server's Filter (internal/mcp/filter.go), field for field.
+// The server's Filter (internal/capture/filter.go), field for field.
 export interface ServerFilter {
   host?: string;
   method?: string;
-  status?: number;
+  status?: string; // '404,5xx,400-403'
   status_min?: number;
   status_max?: number;
   path_contains?: string;
   content_type?: string;
+  state?: string; // 'held,live'
+  has_body?: boolean;
   errored_only?: boolean;
   since?: string;
   until?: string;
   last_seconds?: number;
+  query?: string; // the rest, in this file's query syntax
 }
 
-// Translates the model into the MCP / future server-side Filter. `complete`
-// is false when some part (bare words, state, has:body, several status /
-// path / type terms) has no server equivalent yet: the caller must still
-// filter the result locally with compileFilter.
+// Translates the model into the server's Filter. Every term has a server
+// equivalent: bare words and the second and later path / type terms go into
+// `query`, which the server parses with this grammar. `complete` says the
+// server answers exactly what compileFilter would; it is false only for a
+// model the server cannot take (none today), in which case the caller must
+// filter the result locally with compileFilter. Invalid terms are left out,
+// as compileFilter ignores them too.
 export function toServerFilter(m: FilterModel): { filter: ServerFilter; complete: boolean } {
   const f: ServerFilter = {};
-  let complete = m.text.length === 0 && m.state.length === 0 && !m.has_body && m.invalid.length === 0;
   if (m.host.length) f.host = m.host.join(',');
   if (m.method.length) f.method = m.method.join(',');
-  if (m.status.length === 1) {
-    const [lo, hi] = statusRange(m.status[0]);
-    if (lo === hi) f.status = lo;
-    else {
-      f.status_min = lo;
-      f.status_max = hi;
-    }
-  } else if (m.status.length > 1) {
-    // Narrow to the covering range; exact matching stays local.
-    const rs = m.status.map(statusRange);
-    f.status_min = Math.min(...rs.map((r) => r[0]));
-    f.status_max = Math.max(...rs.map((r) => r[1]));
-    complete = false;
-  }
-  if (m.path_contains.length) {
-    f.path_contains = m.path_contains[0];
-    if (m.path_contains.length > 1) complete = false;
-  }
-  if (m.content_type.length) {
-    f.content_type = m.content_type[0];
-    if (m.content_type.length > 1) complete = false;
-  }
+  if (m.status.length) f.status = m.status.join(',');
+  if (m.path_contains.length) f.path_contains = m.path_contains[0];
+  if (m.content_type.length) f.content_type = m.content_type[0];
+  if (m.state.length) f.state = m.state.join(',');
+  if (m.has_body) f.has_body = true;
   if (m.errored_only) f.errored_only = true;
   if (m.since) f.since = m.since;
   if (m.until) f.until = m.until;
   if (m.last_seconds > 0) f.last_seconds = m.last_seconds;
-  return { filter: f, complete };
+  const rest = emptyFilter();
+  rest.path_contains = m.path_contains.slice(1);
+  rest.content_type = m.content_type.slice(1);
+  rest.text = m.text;
+  const q = serializeQuery(rest);
+  if (q) f.query = q;
+  return { filter: f, complete: true };
 }

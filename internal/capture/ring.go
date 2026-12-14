@@ -106,7 +106,9 @@ func snapshotFor(ex *Exchange, q Query) *Exchange {
 	return c
 }
 
+// stripBodies turns a snapshot into a body-less one (see BodiesOmitted).
 func stripBodies(ex *Exchange) {
+	ex.ReqSize, ex.RespSize, ex.BodiesOmitted = len(ex.ReqBody), len(ex.RespBody), true
 	ex.ReqBody, ex.RespBody, ex.RespTiming = nil, nil, nil
 }
 

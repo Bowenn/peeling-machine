@@ -457,7 +457,7 @@ func (s *SQLiteStore) List(limit int) []*Exchange {
 
 // Search combines the in-memory exchanges (in flight, or not yet written)
 // with the database. The filter's cheap fields (ids, time, method, status,
-// error) become SQL; host globs and substrings are checked in Go with the
+// state, has_body, error) become SQL; host globs and substrings are checked in Go with the
 // same Matcher the ring uses, so both stores agree.
 func (s *SQLiteStore) Search(q Query) (Page, error) {
 	m, err := q.compile()
@@ -510,42 +510,14 @@ func (s *SQLiteStore) searchDB(q Query, m *Matcher) (Page, error) {
 	if q.AfterID > 0 {
 		cond("id > ?", int64(q.AfterID))
 	}
-	if !m.since.IsZero() {
-		cond("started_ns >= ?", m.since.UnixNano())
-	}
-	if !m.until.IsZero() {
-		cond("started_ns < ?", m.until.UnixNano())
-	}
-	if len(m.methods) > 0 {
-		ph := strings.TrimSuffix(strings.Repeat("?,", len(m.methods)), ",")
-		a := make([]any, len(m.methods))
-		for i, v := range m.methods {
-			a[i] = v // HTTP methods are ASCII tokens, so SQL upper() equals strings.ToUpper
-		}
-		cond("upper(method) IN ("+ph+")", a...)
-	}
-	if m.hasStatus() {
-		cond("status <> 0")
-		if m.status != 0 {
-			cond("status = ?", m.status)
-		}
-		if m.statusMin != 0 {
-			cond("status >= ?", m.statusMin)
-		}
-		if m.statusMax != 0 {
-			cond("status <= ?", m.statusMax)
-		}
-	}
-	if m.errored {
-		cond("error <> ''")
-	}
+	m.sqlConds(cond)
 	w := ""
 	if len(where) > 0 {
 		w = " WHERE " + strings.Join(where, " AND ")
 	}
 	bodies := "req_body, resp_body"
 	if q.NoBodies {
-		bodies = "NULL, NULL"
+		bodies = "length(req_body), length(resp_body)"
 	}
 	limit := q.Limit
 	if limit <= 0 {
@@ -570,7 +542,7 @@ func (s *SQLiteStore) searchDB(q Query, m *Matcher) (Page, error) {
 
 	// Scan the narrowed candidates' small columns, match in Go, then load
 	// the page's rows.
-	rows, err := tx.Query("SELECT id, started_ns, method, host, path, status, error, resp_ctype FROM exchanges"+w+" ORDER BY id DESC", args...)
+	rows, err := tx.Query("SELECT id, started_ns, method, host, path, status, error, resp_ctype, coalesce(length(resp_body), 0) FROM exchanges"+w+" ORDER BY id DESC", args...)
 	if err != nil {
 		return Page{}, err
 	}
@@ -579,10 +551,11 @@ func (s *SQLiteStore) searchDB(q Query, m *Matcher) (Page, error) {
 		var ex Exchange
 		var id, started int64
 		var ctype string
-		if err := rows.Scan(&id, &started, &ex.Method, &ex.Host, &ex.Path, &ex.Status, &ex.Error, &ctype); err != nil {
+		if err := rows.Scan(&id, &started, &ex.Method, &ex.Host, &ex.Path, &ex.Status, &ex.Error, &ctype, &ex.RespSize); err != nil {
 			rows.Close()
 			return Page{}, err
 		}
+		ex.State, ex.BodiesOmitted = StateDone, true
 		ex.StartedAt = time.Unix(0, started)
 		ex.RespHeaders = Header{{"Content-Type", ctype}}
 		if !m.Match(&ex) {
@@ -605,6 +578,56 @@ func (s *SQLiteStore) searchDB(q Query, m *Matcher) (Page, error) {
 	return p, err
 }
 
+// sqlConds adds the conditions SQL can check on the summary columns: time,
+// method, status, state, has_body, error, then the same for Filter.Query.
+// The rest (globs, substrings) is left to Matcher.Match.
+func (m *Matcher) sqlConds(cond func(string, ...any)) {
+	if !m.since.IsZero() {
+		cond("started_ns >= ?", m.since.UnixNano())
+	}
+	if !m.until.IsZero() {
+		cond("started_ns < ?", m.until.UnixNano())
+	}
+	if len(m.methods) > 0 {
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(m.methods)), ",")
+		a := make([]any, len(m.methods))
+		for i, v := range m.methods {
+			a[i] = v // HTTP methods are ASCII tokens, so SQL upper() equals strings.ToUpper
+		}
+		cond("upper(method) IN ("+ph+")", a...)
+	}
+	if m.hasStatus() {
+		cond("status <> 0")
+		if len(m.statuses) > 0 {
+			ors := make([]string, len(m.statuses))
+			a := make([]any, 0, 2*len(m.statuses))
+			for i, r := range m.statuses {
+				ors[i] = "status BETWEEN ? AND ?"
+				a = append(a, r[0], r[1])
+			}
+			cond("("+strings.Join(ors, " OR ")+")", a...)
+		}
+		if m.statusMin != 0 {
+			cond("status >= ?", m.statusMin)
+		}
+		if m.statusMax != 0 {
+			cond("status <= ?", m.statusMax)
+		}
+	}
+	if m.errored {
+		cond("error <> ''")
+	}
+	if len(m.states) > 0 && !m.matchState(StateDone) {
+		cond("0") // rows are written on Finish: every one is done
+	}
+	if m.hasBody {
+		cond("length(resp_body) > 0")
+	}
+	if m.sub != nil {
+		m.sub.sqlConds(cond)
+	}
+}
+
 func (s *SQLiteStore) loadRows(tx *sql.Tx, q Query, query string, args ...any) ([]*Exchange, error) {
 	rows, err := tx.Query(query, args...)
 	if err != nil {
@@ -613,12 +636,15 @@ func (s *SQLiteStore) loadRows(tx *sql.Tx, q Query, query string, args ...any) (
 	defer rows.Close()
 	var out []*Exchange
 	for rows.Next() {
-		ex, err := scanExchange(rows)
+		var ex *Exchange
+		var err error
+		if q.NoBodies {
+			ex, err = scanSummary(rows)
+		} else {
+			ex, err = scanExchange(rows)
+		}
 		if err != nil {
 			return nil, err
-		}
-		if q.NoBodies {
-			stripBodies(ex)
 		}
 		out = append(out, ex)
 	}
@@ -635,6 +661,24 @@ func scanExchange(row interface{ Scan(...any) error }) (*Exchange, error) {
 		return nil, fmt.Errorf("decode stored exchange: %w", err)
 	}
 	ex.ReqBody, ex.RespBody = req, resp
+	ex.published = true
+	return ex, nil
+}
+
+// scanSummary reads a row selected with the body lengths in place of the
+// bodies (see BodiesOmitted).
+func scanSummary(row interface{ Scan(...any) error }) (*Exchange, error) {
+	var doc []byte
+	var req, resp sql.NullInt64
+	if err := row.Scan(&doc, &req, &resp); err != nil {
+		return nil, err
+	}
+	ex := &Exchange{}
+	if err := json.Unmarshal(doc, ex); err != nil {
+		return nil, fmt.Errorf("decode stored exchange: %w", err)
+	}
+	ex.RespTiming = nil
+	ex.ReqSize, ex.RespSize, ex.BodiesOmitted = int(req.Int64), int(resp.Int64), true
 	ex.published = true
 	return ex, nil
 }

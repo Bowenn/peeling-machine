@@ -50,8 +50,8 @@ func summarize(ex *Exchange) Summary {
 		State:         ex.State,
 		DurationMS:    ex.DurationMS,
 		ContentType:   headerValue(ex.RespHeaders, "Content-Type"),
-		ReqBytes:      len(ex.ReqBody),
-		RespBytes:     len(ex.RespBody),
+		ReqBytes:      max(len(ex.ReqBody), ex.ReqSize), // ReqSize: fetched with bodies=0
+		RespBytes:     max(len(ex.RespBody), ex.RespSize),
 		ReqTruncated:  ex.ReqTruncated,
 		RespTruncated: ex.RespTruncated,
 		Error:         ex.Error,

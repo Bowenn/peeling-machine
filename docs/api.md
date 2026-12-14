@@ -252,7 +252,8 @@ newest first; ids are handed out when a request starts and never reused
 ```jsonc
 {
   "exchanges": [ /* Exchange, newest first */ ],
-  "total": 1234   // every match, before limit (added with A4)
+  "total": 1234,  // every match, before limit (added with A4)
+  "store": "sqlite" // "ring" (in memory, the newest --buffer-size) or "sqlite" (saved history); added with B2b
 }
 ```
 
@@ -260,26 +261,32 @@ Every parameter is optional and they combine with AND. The filter fields
 are the same model as the MCP tools' filter ([`mcp.md`](mcp.md)) and the
 GUI's typed query (`toServerFilter` in `web/src/filterQuery.ts`), with the
 same names and meanings, so one filter means the same thing to all three.
+Since B2b the GUI's whole query fits: status lists, `state`, `has_body`, and
+`query` for everything else.
 
 | Parameter | Meaning |
 | --- | --- |
 | `limit` | page size, default `100`; `0` or negative returns every match |
 | `before_id` | only ids below this: pass the smallest id of the previous page to get the next, older, one |
 | `after_id` | only ids above this: what arrived since a known id |
-| `bodies` | `0` / `false` leaves `req_body`, `resp_body` and `resp_timing` out (summaries, stats) |
+| `bodies` | `0` / `false` leaves `req_body`, `resp_body` and `resp_timing` out (summaries, stats); each exchange then has `bodies_omitted: true` and the captured lengths in `req_size` / `resp_size` (absent when 0). Fetch `GET /api/exchanges/{id}` for the bodies |
 | `host` | host glob, case-insensitive, Go `path.Match` rules (`*` spans dots): `api.example.com`, `*.example.com` (subdomains only), `*example.com` (both). Matched against the hostname without port, unless the pattern has a port (`localhost:3000`). Comma-separated globs: any matches |
 | `method` | method, case-insensitive; comma-separated list: any matches |
-| `status` | exact status code |
-| `status_min`, `status_max` | status range, inclusive. An exchange without a response yet (status 0) never matches a status filter |
+| `status` | status codes, comma-separated, any matches: exact codes (`404`), classes (`5xx`) and inclusive ranges (`400-403`), e.g. `404,5xx,400-403`. A single code works as before |
+| `status_min`, `status_max` | status range, inclusive (ANDed with `status`). An exchange without a response yet (status 0) never matches a status filter |
 | `path_contains` | case-insensitive substring of the path including the query string |
 | `content_type` | case-insensitive substring of the response `Content-Type` |
+| `state` | lifecycle state, comma-separated, any matches: `pending`, `receiving`, `held`, `done`, or `live` (anything not `done`). Exchanges saved by `--store=sqlite` are always `done`; in-flight ones are in memory |
+| `has_body` | `1` / `true`: only exchanges with a non-empty captured response body |
 | `errored_only` | `1` / `true`: only exchanges whose upstream round trip failed (non-empty `error`) |
 | `since`, `until` | RFC 3339 start time bounds; `since` inclusive, `until` exclusive |
 | `last_seconds` | only exchanges started in the last N seconds (combines with `since` / `until`) |
+| `query` | a filter in the GUI's typed query syntax, ANDed with the other parameters: `host:*.api.dev method:POST status:4xx,5xx path:/users type:json state:live is:error has:body last:5m since:… until:…` and bare words (each must be a substring of the host, the path or the status). Repeated `path:` / `type:` terms and bare words all must match. Parsed by `internal/capture/query.go`, the same grammar as `web/src/filterQuery.ts`; `internal/capture/testdata/query_cases.json` holds the cases both run. A term that doesn't parse is a `400` (the GUI ignores it instead) |
 
 A malformed value (a bad glob, a non-integer, a time that isn't RFC 3339,
-`status_min` above `status_max`) is `400` with a message, never an empty
-result. Unknown parameters are ignored.
+`status_min` above `status_max`, a status like `4x` or `500-400`, an
+unknown `state`, a `query` term that doesn't parse) is `400` with a
+message, never an empty result. Unknown parameters are ignored.
 
 ```bash
 # 5xx from the API host in the last hour, ten at a time
@@ -288,13 +295,16 @@ curl -H "Authorization: Bearer $TOKEN" \
 # the next page: before_id = the smallest id of this one
 curl -H "Authorization: Bearer $TOKEN" \
   'http://127.0.0.1:9090/api/exchanges?host=*.api.dev&status_min=500&status_max=599&last_seconds=3600&limit=10&before_id=4711'
+# a GUI search verbatim, summaries only
+curl -G -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:9090/api/exchanges' \
+  --data-urlencode 'query=host:*.api.dev status:404,5xx login' -d bodies=0 -d limit=50
 ```
 
 What is searched depends on `--store`, not on the request: the in-memory
 ring (`--store=ring`, the newest `--buffer-size`) or the whole SQLite
 history (`--store=sqlite`, within its retention limits), in both cases
-together with the exchanges still in flight. A client can't tell the two
-apart except by how far back the results go. Servers before A4 ignore the
+together with the exchanges still in flight. `store` says which (absent on
+servers before B2b). Servers before A4 ignore the
 filter parameters and answer without `total`; a client that sees no
 `total` should filter by itself (the MCP server does).
 

@@ -112,10 +112,26 @@ func (s *Server) listExchanges(w http.ResponseWriter, r *http.Request) {
 	if page.Exchanges == nil {
 		page.Exchanges = []*capture.Exchange{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"exchanges": page.Exchanges,
 		"total":     page.Total,
-	})
+	}
+	if k := storeKind(s.Store); k != "" {
+		out["store"] = k
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// storeKind names the capture store for clients: "ring" keeps only the
+// newest exchanges in memory, "sqlite" the saved history (--store).
+func storeKind(st capture.Store) string {
+	switch st.(type) {
+	case *capture.RingStore:
+		return "ring"
+	case *capture.SQLiteStore:
+		return "sqlite"
+	}
+	return ""
 }
 
 // searchQuery reads the search parameters shared by GET /api/exchanges and

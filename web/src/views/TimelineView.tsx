@@ -42,6 +42,8 @@ export interface TimelineProps {
   now?: number;
   /** Override the width rule (< 760 px column → compact view bar). */
   compact?: boolean;
+  /** Shown at the foot of the view (the "load older" control). */
+  footer?: React.ReactNode;
 }
 
 export function TimelineView(props: TimelineProps) {
@@ -484,6 +486,7 @@ export function TimelineView(props: TimelineProps) {
           pin(nw1);
         }}
       />
+      {props.footer}
     </div>
   );
 }

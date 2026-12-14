@@ -109,6 +109,14 @@ type Exchange struct {
 	State         string     `json:"state"`                 // StatePending | StateReceiving | StateDone | StateHeld
 	RespTiming    [][2]int64 `json:"resp_timing,omitempty"` // stream bodies only: [captured bytes so far, ms since started_at] per upstream read
 
+	// BodiesOmitted marks a snapshot taken without bodies (Query.NoBodies,
+	// ?bodies=0): ReqBody, RespBody and RespTiming are left out, and
+	// ReqSize / RespSize give the captured body lengths instead. Never set on
+	// a stored exchange.
+	BodiesOmitted bool `json:"bodies_omitted,omitempty"`
+	ReqSize       int  `json:"req_size,omitempty"`
+	RespSize      int  `json:"resp_size,omitempty"`
+
 	Hold  *HoldInfo    `json:"hold,omitempty"`  // set while State is StateHeld
 	Holds []HoldRecord `json:"holds,omitempty"` // finished breakpoint holds, oldest first
 	// Rewrites lists the rewrite rules that changed this exchange.
