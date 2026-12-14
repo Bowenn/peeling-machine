@@ -54,7 +54,7 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 6 | ✅ **A3** Rewrite rules + throttling | |
 | 7 | ✅ **B2** Richer filters + saved searches | |
 | 8 | **B3** Alternate views (designed in Claude Design first) | |
-| 9 | **A4** SQLite persistence | Pays off once there is a lot of history to search |
+| 9 | ✅ **A4** SQLite persistence | Pays off once there is a lot of history to search |
 | 10 | **C2** HAR import/export, copy as cURL, MCP actions | |
 | 11 | **B4** Toolbox + custom shortcut buttons | Needs the actions from A1–A3 to exist |
 | 12 | **A5** Inbound SOCKS5 + raw TCP/UDP streams | |
@@ -381,3 +381,4 @@ Details live in `CLAUDE.md` (architecture) and `docs/walkthrough/` (history).
 | A2 — Breakpoints + hold queue | PR #6 (`36c5617`) | `internal/breakpoint` rules pause requests before upstream and/or responses before the client; `/api/breakpoints` CRUD, `/api/held` with edit / release / abort and ordered batch release; `state:"held"`, `--hold-timeout` (default 2 min); breakpoints drawer, hold queue and held badges in the GUI. |
 | A3 — Rewrite rules + throttling | PR #9 (`10b4161`) | `internal/rewrite` rules (match on method / host / path / headers) with `set-header`, `remove-header`, `rewrite-url`, `delay`, `bandwidth`, `return-status`, `mock-body`; `--rewrites` file hot-reloaded through the shared `internal/filewatch`; rewrites run before breakpoints at each pause point; `GET/PUT /api/rewrites` with a `version` check; `rewrites` field on exchanges; GUI ⇄ Rules panel with throttle profiles. Schema in `docs/rewrites.md`. |
 | B2 — Filters + saved searches | PR #8 (`0c42a44`) | Filter bar with chips and a typed query (`host:*.api.dev status:5xx`) that share the MCP filter's field names, filter kept in `?q=` so views are shareable links, recent and named saved filters in `localStorage`, Vitest added to the GUI. Client-side only until A4. |
+| A4 — SQLite capture store | PR #11 (`2d44598`) | `capture.Store` interface with `RingStore` and `SQLiteStore` (`modernc.org/sqlite`, no CGO); in-flight exchanges stay in memory and finished ones go through a bounded write queue (drop-oldest, counted), so the proxy never waits on disk; `--store`, `--store-path`, `--store-max-rows`, `--store-max-age`; DB file 0600; one `capture.Filter` shared by the API, MCP and the GUI's `toServerFilter`; `GET /api/exchanges` filter params, `before_id` / `after_id` paging and `total`. GUI "load older" not done yet. |
