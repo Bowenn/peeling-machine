@@ -55,8 +55,8 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 7 | ✅ **B2** Richer filters + saved searches | |
 | 8 | ✅ **B3** Alternate views (designed in Claude Design first) | |
 | 9 | ✅ **A4** SQLite persistence | Pays off once there is a lot of history to search |
-| 10 | **B2b** History search: server-side search + "load older" in the GUI | Finishes B2 now that A4 can search the whole history; the GUI still sees only the newest 500 |
-| 11 | **C2** HAR import/export, copy as cURL, MCP actions | |
+| 10 | ✅ **B2b** History search: server-side search + "load older" in the GUI | Finishes B2 now that A4 can search the whole history; the GUI still sees only the newest 500 |
+| 11 | ✅ **C2** HAR import/export, copy as cURL, MCP actions | |
 | 12 | **B4** Toolbox + custom shortcut buttons | Needs the actions from A1–A3 to exist |
 | 13 | **A5** Inbound SOCKS5 + raw TCP/UDP streams | |
 | 14 | **A6** JSON-defined protocol decoders | Builds on A5's raw streams |
@@ -419,3 +419,5 @@ Details live in `CLAUDE.md` (architecture) and `docs/walkthrough/` (history).
 | A4 — SQLite capture store | PR #11 (`2d44598`) | `capture.Store` interface with `RingStore` and `SQLiteStore` (`modernc.org/sqlite`, no CGO); in-flight exchanges stay in memory and finished ones go through a bounded write queue (drop-oldest, counted), so the proxy never waits on disk; `--store`, `--store-path`, `--store-max-rows`, `--store-max-age`; DB file 0600; one `capture.Filter` shared by the API, MCP and the GUI's `toServerFilter`; `GET /api/exchanges` filter params, `before_id` / `after_id` paging and `total`. GUI "load older" not done yet. |
 | B3 — Alternate views | PR #12 (`03683d6`), follow-ups PR #14 (`4bbadf5`) | View switcher with List, Timeline (lanes per host, compressible gaps, held / in-flight bars) and Domains (host → path tree with counts and error badges), designed in Claude Design; all views share B2's filtered list and the selection. Follow-ups: held / in-flight exchanges kept past the 1000 cap, response-phase hold drawing, re-closable gaps, "hidden by the current filter" note. |
 | Fix — SSE subscribe race + hygiene | PR #13 (`e87430f`) | Stream handlers subscribe before flushing headers; GUI backfill waits for the stream to open and merges in id order; gofmt; `*.tsbuildinfo` untracked. |
+| C2 — HAR, copy as cURL, MCP write tools | PR #15 (`7c005fc`) | `GET /api/export.har` (same filter params as the list) and `POST /api/import.har` (fresh ids through the store's queue, marked imported); Copy as cURL plus Export / Import HAR in the GUI; MCP write tools (replay, edit & resend, breakpoints, hold queue incl. ordered release, rewrite rules with the `version` check) listed only with `--mcp-allow-write`, results redacted like reads. |
+| B2b — History search | PR #16 (`c5caa5e`) | `capture.Filter` widened (status lists and ranges, `state`, `has_body`) in both stores and the MCP tools; "load older" in all three views pages the saved history with the current filter and shows `total`; list and paging use `bodies=0`, the detail pane loads bodies on demand. |
