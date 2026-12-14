@@ -37,7 +37,7 @@ then build the GUI against the updated contract (as Phases 1 and 2 did).
 | --- | --- | --- |
 | **0** | Hardening, required by all three tracks | 0 |
 | **A** | Capture & network control | A1 Replay · A2 Breakpoints + hold queue · A3 Rewrite + throttling · A4 SQLite · A5 Inbound SOCKS5 + raw streams · A6 JSON protocol decoders · A7 Packet-level capture |
-| **B** | UI / UX | B1 Body viewers · B2 Filters + saved searches · B3 Alternate views · B4 Toolbox + shortcut buttons · B5 Phone pairing page |
+| **B** | UI / UX | B1 Body viewers · B2 Filters + saved searches · B2b History search · B3 Alternate views · B4 Toolbox + shortcut buttons · B5 Phone pairing page |
 | **C** | Third-party use | C1 MCP (read-only) · C2 HAR / cURL + MCP actions · C3 Headless/CI mode + VS Code extension |
 
 ## Sequence
@@ -53,14 +53,15 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 5 | ✅ **A2** Breakpoints + hold queue | The race-condition feature; A3 reuses its pause mechanism |
 | 6 | ✅ **A3** Rewrite rules + throttling | |
 | 7 | ✅ **B2** Richer filters + saved searches | |
-| 8 | **B3** Alternate views (designed in Claude Design first) | |
+| 8 | ✅ **B3** Alternate views (designed in Claude Design first) | |
 | 9 | ✅ **A4** SQLite persistence | Pays off once there is a lot of history to search |
-| 10 | **C2** HAR import/export, copy as cURL, MCP actions | |
-| 11 | **B4** Toolbox + custom shortcut buttons | Needs the actions from A1–A3 to exist |
-| 12 | **A5** Inbound SOCKS5 + raw TCP/UDP streams | |
-| 13 | **A6** JSON-defined protocol decoders | Builds on A5's raw streams |
-| 14 | **C3** Headless/CI mode, then VS Code extension | The extension mostly wraps the GUI and MCP, so it comes late |
-| 15 | **B5** Phone pairing page | Needs the LAN opt-in from item 0 |
+| 10 | **B2b** History search: server-side search + "load older" in the GUI | Finishes B2 now that A4 can search the whole history; the GUI still sees only the newest 500 |
+| 11 | **C2** HAR import/export, copy as cURL, MCP actions | |
+| 12 | **B4** Toolbox + custom shortcut buttons | Needs the actions from A1–A3 to exist |
+| 13 | **A5** Inbound SOCKS5 + raw TCP/UDP streams | |
+| 14 | **A6** JSON-defined protocol decoders | Builds on A5's raw streams |
+| 15 | **C3** Headless/CI mode, then VS Code extension | The extension mostly wraps the GUI and MCP, so it comes late |
+| 16 | **B5** Phone pairing page | Needs the LAN opt-in from item 0 |
 | — | **A7** Packet-level capture | Separate program; unscheduled |
 
 ---
@@ -273,6 +274,21 @@ for implementation. Small components go straight to code.
 **Files:** `web/src/components/FilterBar.tsx` *(new)*,
 `web/src/useFilteredExchanges.ts` *(new)*.
 
+### B2b — History search
+
+The remainder of B2, unblocked by A4.
+
+**Scope**
+- Widen the shared `capture.Filter` (`internal/capture/filter.go`) so the
+  GUI's `toServerFilter` is nearly lossless: status lists and ranges
+  (`404,5xx,400-403`), `state`, `has_body`; optionally a `query` string parsed
+  with the same grammar as `web/src/filterQuery.ts` (shared JSON test fixtures).
+- GUI: a "load older" row in all three views that pages with
+  `before_id` + the current filter, shows `total`, and keeps older pages
+  outside the live 1000-cap list.
+- Initial load and paging use `bodies=0`; the detail pane fetches bodies lazily.
+- MCP tools accept the widened filter.
+
 ### B3 — Alternate views
 
 **Scope**
@@ -352,6 +368,25 @@ Scoped to a web page only (no companion native app), per decision on 2026-04-23.
 
 ---
 
+## Follow-ups from shipped items
+
+Gaps the item sessions left on purpose. Small ones get picked up next to
+related work; bigger ones become items.
+
+- **A2/A3, client gone inside HTTPS tunnels:** holds, delays and throttle waits
+  don't notice a client that leaves inside a CONNECT tunnel; only timeouts end
+  them.
+- **A2:** breakpoint rules are in memory only; no staged edits inside an
+  ordered batch release.
+- **A3:** rules match only the request (no response status / content type, no
+  query string); no body find/replace; `mock-body` is text only; the throttle
+  is per exchange, not a shared link; no per-rule hit counters; an ordered
+  release of throttled responses can hit A2's 10 s hand-off timeout and fall
+  back to unordered.
+- **B3:** the 120 ms smooth-zoom animation; `domainTree`'s first-seen map
+  grows for the session.
+- **Web tooling:** no ESLint (only `tsc -b`).
+
 ## Parked ideas (unscheduled)
 
 - User scripts that inspect or modify traffic as it passes (mitmproxy-addon
@@ -382,3 +417,5 @@ Details live in `CLAUDE.md` (architecture) and `docs/walkthrough/` (history).
 | A3 — Rewrite rules + throttling | PR #9 (`10b4161`) | `internal/rewrite` rules (match on method / host / path / headers) with `set-header`, `remove-header`, `rewrite-url`, `delay`, `bandwidth`, `return-status`, `mock-body`; `--rewrites` file hot-reloaded through the shared `internal/filewatch`; rewrites run before breakpoints at each pause point; `GET/PUT /api/rewrites` with a `version` check; `rewrites` field on exchanges; GUI ⇄ Rules panel with throttle profiles. Schema in `docs/rewrites.md`. |
 | B2 — Filters + saved searches | PR #8 (`0c42a44`) | Filter bar with chips and a typed query (`host:*.api.dev status:5xx`) that share the MCP filter's field names, filter kept in `?q=` so views are shareable links, recent and named saved filters in `localStorage`, Vitest added to the GUI. Client-side only until A4. |
 | A4 — SQLite capture store | PR #11 (`2d44598`) | `capture.Store` interface with `RingStore` and `SQLiteStore` (`modernc.org/sqlite`, no CGO); in-flight exchanges stay in memory and finished ones go through a bounded write queue (drop-oldest, counted), so the proxy never waits on disk; `--store`, `--store-path`, `--store-max-rows`, `--store-max-age`; DB file 0600; one `capture.Filter` shared by the API, MCP and the GUI's `toServerFilter`; `GET /api/exchanges` filter params, `before_id` / `after_id` paging and `total`. GUI "load older" not done yet. |
+| B3 — Alternate views | PR #12 (`03683d6`), follow-ups PR #14 (`4bbadf5`) | View switcher with List, Timeline (lanes per host, compressible gaps, held / in-flight bars) and Domains (host → path tree with counts and error badges), designed in Claude Design; all views share B2's filtered list and the selection. Follow-ups: held / in-flight exchanges kept past the 1000 cap, response-phase hold drawing, re-closable gaps, "hidden by the current filter" note. |
+| Fix — SSE subscribe race + hygiene | PR #13 (`e87430f`) | Stream handlers subscribe before flushing headers; GUI backfill waits for the stream to open and merges in id order; gofmt; `*.tsbuildinfo` untracked. |
