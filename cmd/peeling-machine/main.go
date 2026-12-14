@@ -65,7 +65,11 @@ func run(args []string) error {
 	fs.StringVar(&cfg.ProxyAddr, "proxy-addr", cfg.ProxyAddr, "proxy listen address")
 	fs.StringVar(&cfg.APIAddr, "api-addr", cfg.APIAddr, "API + SSE listen address")
 	fs.StringVar(&cfg.CADir, "ca-dir", cfg.CADir, "directory for root CA material")
-	fs.IntVar(&cfg.BufferSize, "buffer-size", cfg.BufferSize, "in-memory capture ring size")
+	fs.IntVar(&cfg.BufferSize, "buffer-size", cfg.BufferSize, "capture ring size (--store=ring)")
+	fs.StringVar(&cfg.Store, "store", cfg.Store, "where captures live: ring (in memory, the newest --buffer-size) or sqlite (--store-path, kept across restarts)")
+	fs.StringVar(&cfg.StorePath, "store-path", cfg.StorePath, "SQLite capture database for --store=sqlite (default captures.db in --ca-dir). It holds decrypted traffic")
+	fs.IntVar(&cfg.StoreMaxRows, "store-max-rows", cfg.StoreMaxRows, "--store=sqlite: keep at most this many exchanges, dropping the oldest (0: no limit)")
+	fs.DurationVar(&cfg.StoreMaxAge, "store-max-age", cfg.StoreMaxAge, "--store=sqlite: drop exchanges older than this (0: keep forever)")
 	fs.Int64Var(&cfg.BodyCap, "body-cap", cfg.BodyCap, "per-body byte cap for captures")
 	fs.StringVar(&cfg.UpstreamHTTP, "upstream-http", cfg.UpstreamHTTP, "chain through an HTTP upstream proxy, e.g. http://user:pass@host:8080")
 	fs.StringVar(&cfg.UpstreamSOCKS5, "upstream-socks5", cfg.UpstreamSOCKS5, "chain through a SOCKS5 proxy, e.g. host:1080 or socks5://user:pass@host:1080")
@@ -102,7 +106,15 @@ func run(args []string) error {
 		return fmt.Errorf("api token: %w", err)
 	}
 
-	store := capture.NewRingStore(cfg.BufferSize)
+	store, storeDesc, err := openStore(cfg, logger)
+	if err != nil {
+		return fmt.Errorf("store: %w", err)
+	}
+	defer func() {
+		if err := store.Close(); err != nil {
+			logger.Error("closing the capture store", "err", err)
+		}
+	}()
 	proxySrv := proxy.New(cfg.ProxyAddr, rootCA, store, upstream, cfg.BodyCap, logger)
 	apiSrv := api.New(cfg.APIAddr, store, rootCA)
 	apiSrv.Token = token
@@ -124,7 +136,7 @@ func run(args []string) error {
 	logger.Info("peeling-machine starting",
 		"proxy", cfg.ProxyAddr, "api", cfg.APIAddr, "gui", "http://"+displayAddr(cfg.APIAddr)+"/",
 		"ca", rootCA.CertPath(), "token", api.TokenPath(cfg.CADir), "upstream", upstreamKind,
-		"rewrites", rewritesDesc(rewrites))
+		"rewrites", rewritesDesc(rewrites), "store", storeDesc)
 
 	errCh := make(chan error, 2)
 	go func() {
@@ -153,6 +165,39 @@ func run(args []string) error {
 	_ = proxySrv.Shutdown(ctx)
 	_ = apiSrv.Shutdown(ctx)
 	return nil
+}
+
+// openStore builds the capture store --store asks for, and says what it is
+// for the startup line.
+func openStore(cfg config.Config, logger *slog.Logger) (capture.Store, string, error) {
+	switch cfg.Store {
+	case "", "ring":
+		return capture.NewRingStore(cfg.BufferSize), fmt.Sprintf("ring (%d exchanges, in memory)", cfg.BufferSize), nil
+	case "sqlite":
+		if cfg.StoreMaxRows < 0 || cfg.StoreMaxAge < 0 {
+			return nil, "", errors.New("--store-max-rows and --store-max-age must not be negative")
+		}
+		s, err := capture.OpenSQLite(cfg.StoreFile(), capture.SQLiteOptions{
+			MaxRows: cfg.StoreMaxRows,
+			MaxAge:  cfg.StoreMaxAge,
+			Logger:  logger,
+		})
+		if err != nil {
+			return nil, "", err
+		}
+		limits := []string{}
+		if cfg.StoreMaxRows > 0 {
+			limits = append(limits, fmt.Sprintf("max %d rows", cfg.StoreMaxRows))
+		}
+		if cfg.StoreMaxAge > 0 {
+			limits = append(limits, "max age "+cfg.StoreMaxAge.String())
+		}
+		if len(limits) == 0 {
+			limits = append(limits, "no retention limit")
+		}
+		return s, fmt.Sprintf("sqlite %s (%s)", s.Path(), strings.Join(limits, ", ")), nil
+	}
+	return nil, "", fmt.Errorf("--store must be ring or sqlite, not %q", cfg.Store)
 }
 
 // rewritesDesc says where rewrite rules come from, for the startup line.
