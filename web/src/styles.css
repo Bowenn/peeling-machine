@@ -135,14 +135,6 @@ pre,
   color: var(--red);
 }
 
-/* ---------- Split ---------- */
-.split {
-  display: grid;
-  grid-template-columns: minmax(420px, 45%) 1fr;
-  flex: 1;
-  min-height: 0;
-}
-
 /* ---------- List ---------- */
 .list {
   display: flex;
@@ -154,7 +146,7 @@ pre,
 .list-header,
 .row {
   display: grid;
-  grid-template-columns: 70px 56px minmax(120px, 1fr) minmax(120px, 2fr) 56px;
+  grid-template-columns: 70px 56px minmax(80px, 1fr) minmax(80px, 2fr) 56px;
   gap: 8px;
   align-items: center;
   padding: 6px 12px;

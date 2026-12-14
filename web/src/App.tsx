@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ExchangeList } from './components/ExchangeList';
 import { ExchangeDetail } from './components/ExchangeDetail';
 import { Toolbar } from './components/Toolbar';
 import { FilterBar } from './components/FilterBar';
@@ -12,6 +11,14 @@ import { useFilterQuery } from './filterState';
 import { useFilteredExchanges } from './useFilteredExchanges';
 import { clearExchanges } from './api';
 import type { Exchange } from './types';
+import { ListView } from './views/ListView';
+import { TimelineView } from './views/TimelineView';
+import { DomainGroupedView } from './views/DomainGroupedView';
+import { MainSplit } from './views/MainSplit';
+import { ViewSwitcher } from './views/ViewSwitcher';
+import { useViewState } from './views/persist';
+import { useMedia } from './views/hooks';
+import './views/views.css';
 
 export function App() {
   const { exchanges, status, clear, refresh } = useLiveExchanges();
@@ -24,6 +31,8 @@ export function App() {
   const queue = useHoldQueue(exchanges);
   const [bpOpen, setBpOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [view, setView] = useViewState();
+  const wide = useMedia('(min-width: 1200px)');
 
   // Open the breakpoints drawer when something gets held while none was.
   const heldCount = queue.items.length;
@@ -44,6 +53,15 @@ export function App() {
     setSelectedId(ex.id);
   };
 
+  // Every view gets the same filtered list and the one selection (B3).
+  const viewProps = {
+    exchanges: filtered,
+    total: exchanges.length,
+    selectedId,
+    onSelect: setSelectedId,
+    onClearFilter: () => filter.setQuery(''),
+  };
+
   const methods = useMemo(() => {
     const s = new Set<string>();
     exchanges.forEach((e) => s.add(e.method));
@@ -59,6 +77,7 @@ export function App() {
         heldCount={heldCount}
         breakpointsOpen={bpOpen}
         onToggleBreakpoints={() => setBpOpen((o) => !o)}
+        switcher={<ViewSwitcher view={view} onChange={setView} iconsOnly={!wide} />}
         onClear={async () => {
           await clearExchanges();
           clear();
@@ -71,30 +90,38 @@ export function App() {
         </button>
       </Toolbar>
       <FilterBar filter={filter} methods={methods} />
-      <div className={bpOpen ? 'split with-drawer' : 'split'}>
-        <ExchangeList
-          exchanges={filtered}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
-        />
-        <ExchangeDetail
-          exchange={selected}
-          originalAvailable={
-            !!selected?.replay_of && exchanges.some((e) => e.id === selected.replay_of)
-          }
-          onSelect={setSelectedId}
-          onReplayed={onReplayed}
-          onEditReplay={setEditSource}
-        />
-        {bpOpen && (
+      <MainSplit
+        view={view}
+        viewColumn={
+          view === 'timeline' ? (
+            <TimelineView {...viewProps} />
+          ) : view === 'domains' ? (
+            <DomainGroupedView {...viewProps} />
+          ) : (
+            <ListView {...viewProps} />
+          )
+        }
+        detail={
+          <ExchangeDetail
+            exchange={selected}
+            originalAvailable={
+              !!selected?.replay_of && exchanges.some((e) => e.id === selected.replay_of)
+            }
+            onSelect={setSelectedId}
+            onReplayed={onReplayed}
+            onEditReplay={setEditSource}
+          />
+        }
+        drawerOpen={bpOpen}
+        drawer={
           <BreakpointsDrawer
             queue={queue}
             selected={selected}
             onSelectExchange={setSelectedId}
             onClose={() => setBpOpen(false)}
           />
-        )}
-      </div>
+        }
+      />
       <RulesPanel open={rulesOpen} onClose={() => setRulesOpen(false)} selected={selected} />
       <ReplayModal
         source={editSource}

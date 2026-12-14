@@ -11,6 +11,7 @@ interface Props {
   onToggleBreakpoints: () => void;
   onClear: () => void;
   children?: ReactNode; // extra buttons (e.g. Rules), before Download CA
+  switcher?: ReactNode; // the view switcher, right of the SSE status pill
 }
 
 export function Toolbar({
@@ -22,6 +23,7 @@ export function Toolbar({
   onToggleBreakpoints,
   onClear,
   children,
+  switcher,
 }: Props) {
   const [caModalOpen, setCaModalOpen] = useState(false);
   return (
@@ -39,6 +41,8 @@ export function Toolbar({
         <span className="status-dot" />
         {status}
       </span>
+
+      {switcher}
 
       <div className="spacer" />
 
