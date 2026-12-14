@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -105,11 +106,32 @@ func TestSearchExchanges(t *testing.T) {
 			if len(r.Exchanges) != 1 || r.Exchanges[0].ID != b || r.Exchanges[0].RespBody != nil || r.Exchanges[0].ReqBody != nil {
 				t.Fatalf("bodies=0: %+v", r.Exchanges)
 			}
+			if e := r.Exchanges[0]; !e.BodiesOmitted || e.ReqSize != 1 || e.RespSize != 4 {
+				t.Fatalf("bodies=0 sizes: omitted=%v %d/%d", e.BodiesOmitted, e.ReqSize, e.RespSize)
+			}
+			// B2b: status lists, state, has_body and the GUI query.
+			r = get("status=201,5xx", 200)
+			if !slices.Equal(idsOf(r), []uint64{d, c5, b}) {
+				t.Fatalf("status list: %v", idsOf(r))
+			}
+			r = get("status=500-502&state=done&has_body=1", 200)
+			if !slices.Equal(idsOf(r), []uint64{d, c5}) {
+				t.Fatalf("range+state+has_body: %v", idsOf(r))
+			}
+			r = get("state=live", 200)
+			if len(r.Exchanges) != 0 {
+				t.Fatalf("state=live: %v", idsOf(r))
+			}
+			r = get("query="+url.QueryEscape("host:*.example.com users status:2xx,500"), 200)
+			if !slices.Equal(idsOf(r), []uint64{d, b, a}) || r.Total != 3 {
+				t.Fatalf("query: %v total %d", idsOf(r), r.Total)
+			}
 			r = get("host=nothing.invalid", 200)
 			if r.Exchanges == nil || len(r.Exchanges) != 0 || r.Total != 0 {
 				t.Fatalf("no match: %+v", r)
 			}
-			for _, bad := range []string{"host=[", "status=abc", "since=yesterday", "before_id=-1", "errored_only=maybe", "bodies=x", "status_min=500&status_max=400"} {
+			for _, bad := range []string{"host=[", "status=abc", "since=yesterday", "before_id=-1", "errored_only=maybe", "bodies=x", "status_min=500&status_max=400",
+				"status=4x", "status=500-400", "state=running", "has_body=maybe", "query=hots:x"} {
 				get(bad, http.StatusBadRequest)
 			}
 		})
