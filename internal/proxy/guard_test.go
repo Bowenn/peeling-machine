@@ -23,7 +23,7 @@ func TestRemoteClientCannotReachLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := capture.NewStore(10)
+	store := capture.NewRingStore(10)
 	srv := New("127.0.0.1:0", c, store, transport.GuardSelf(transport.Direct(), "127.0.0.1:9090"), 1<<20, nil)
 
 	send := func(remote string) int {

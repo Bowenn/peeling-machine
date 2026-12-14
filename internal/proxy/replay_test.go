@@ -15,10 +15,10 @@ import (
 )
 
 // replayServer is a proxy.Server used only through Replay (no listener).
-func replayServer(t *testing.T, up http.RoundTripper, bodyCap int64) (*Server, *capture.Store) {
+func replayServer(t *testing.T, up http.RoundTripper, bodyCap int64) (*Server, capture.Store) {
 	t.Helper()
 	_, _, rootCA, _ := newTestProxy(t)
-	store := capture.NewStore(100)
+	store := capture.NewRingStore(100)
 	return New("", rootCA, store, up, bodyCap, nil), store
 }
 

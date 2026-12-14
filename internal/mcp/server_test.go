@@ -26,7 +26,7 @@ const testToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abc
 // testAPI is a real api.Server with the token required, over a store the
 // test fills directly.
 type testAPI struct {
-	store *capture.Store
+	store capture.Store
 	ts    *httptest.Server
 }
 
@@ -36,7 +36,7 @@ func newTestAPI(t *testing.T) *testAPI {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := capture.NewStore(100)
+	store := capture.NewRingStore(100)
 	s := api.New("127.0.0.1:9090", store, c)
 	s.Token = testToken
 	ts := httptest.NewServer(s.Handler())

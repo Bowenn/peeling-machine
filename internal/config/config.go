@@ -21,6 +21,25 @@ type Config struct {
 	// Rewrites is the rewrite rules file (docs/rewrites.md); empty keeps
 	// rules in memory only.
 	Rewrites string
+
+	// Store is "ring" (in memory, BufferSize exchanges) or "sqlite"
+	// (StorePath, kept across restarts).
+	Store string
+	// StorePath is the SQLite database; empty means captures.db in CADir.
+	StorePath string
+	// StoreMaxRows and StoreMaxAge are the SQLite retention limits; 0
+	// turns one off.
+	StoreMaxRows int
+	StoreMaxAge  time.Duration
+}
+
+// StoreFile is the SQLite capture database: StorePath, or captures.db in
+// the CA directory.
+func (c Config) StoreFile() string {
+	if c.StorePath != "" {
+		return c.StorePath
+	}
+	return filepath.Join(c.CADir, "captures.db")
 }
 
 func Default() (Config, error) {
@@ -38,6 +57,10 @@ func Default() (Config, error) {
 		BodyCap:    1 << 20,
 		// A breakpoint hold nobody decides is released after this long.
 		HoldTimeout: 2 * time.Minute,
+		Store:       "ring",
+		// The database holds decrypted traffic: keep a week by default.
+		StoreMaxRows: 100000,
+		StoreMaxAge:  7 * 24 * time.Hour,
 	}, nil
 }
 

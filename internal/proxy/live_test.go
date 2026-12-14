@@ -28,9 +28,9 @@ func TestStreamingExchangeIsLiveBeforeFinish(t *testing.T) {
 			_, _ = io.WriteString(w, "data: last\n\n")
 		}
 	}
-	check := func(t *testing.T, store *capture.Store, client *http.Client, u string, release chan struct{}) {
+	check := func(t *testing.T, store capture.Store, client *http.Client, u string, release chan struct{}) {
 		t.Helper()
-		store.UpdateInterval = 10 * time.Millisecond
+		store.(*capture.RingStore).UpdateInterval = 10 * time.Millisecond
 		events, cancel := store.SubscribeEvents()
 		defer cancel()
 

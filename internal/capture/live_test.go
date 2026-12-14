@@ -33,7 +33,7 @@ func sseHeader() http.Header {
 }
 
 func TestLiveLifecycle(t *testing.T) {
-	s := NewStore(10)
+	s := NewRingStore(10)
 	s.UpdateInterval = time.Hour // only immediate events in this test
 	ch, cancel := s.SubscribeEvents()
 	defer cancel()
@@ -81,7 +81,7 @@ func TestLiveLifecycle(t *testing.T) {
 }
 
 func TestLiveSnapshotsAreIsolated(t *testing.T) {
-	s := NewStore(10)
+	s := NewRingStore(10)
 	ex := s.Begin("http", fakeReq("GET", "http://example.com/"))
 	s.SetReqBody(ex, nil, 100)
 	before, _ := s.Get(ex.ID)
@@ -92,7 +92,7 @@ func TestLiveSnapshotsAreIsolated(t *testing.T) {
 }
 
 func TestLiveUpdatesThrottledWithTrailingEdge(t *testing.T) {
-	s := NewStore(10)
+	s := NewRingStore(10)
 	s.UpdateInterval = 100 * time.Millisecond
 	ch, cancel := s.SubscribeEvents()
 	defer cancel()
@@ -122,7 +122,7 @@ func TestLiveUpdatesThrottledWithTrailingEdge(t *testing.T) {
 }
 
 func TestLiveFanoutNeverBlocks(t *testing.T) {
-	s := NewStore(10)
+	s := NewRingStore(10)
 	s.UpdateInterval = 0 // every write is an event
 	_, cancelEvents := s.SubscribeEvents()
 	defer cancelEvents()
@@ -152,7 +152,7 @@ func TestLiveFanoutNeverBlocks(t *testing.T) {
 }
 
 func TestLegacySubscribeOnlyFinished(t *testing.T) {
-	s := NewStore(10)
+	s := NewRingStore(10)
 	ch, cancel := s.Subscribe()
 	defer cancel()
 	ex := s.Begin("http", fakeReq("GET", "http://example.com/"))
@@ -175,7 +175,7 @@ func TestLegacySubscribeOnlyFinished(t *testing.T) {
 }
 
 func TestLiveEvictedInFlightNotReinserted(t *testing.T) {
-	s := NewStore(1)
+	s := NewRingStore(1)
 	a := s.Begin("http", fakeReq("GET", "http://a/"))
 	s.SetReqBody(a, nil, 100)
 	b := s.Begin("http", fakeReq("GET", "http://b/"))
@@ -187,7 +187,7 @@ func TestLiveEvictedInFlightNotReinserted(t *testing.T) {
 }
 
 func TestTimingOnlyForStreamTypes(t *testing.T) {
-	s := NewStore(10)
+	s := NewRingStore(10)
 	ex := s.Begin("http", fakeReq("GET", "http://example.com/"))
 	s.SetReqBody(ex, nil, 100)
 	h := http.Header{}

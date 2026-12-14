@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bowen/peeling-machine/internal/capture"
 )
 
 type sseFrame struct{ event, data string }
@@ -63,7 +65,7 @@ func nextFrame(t *testing.T, frames <-chan sseFrame) sseFrame {
 
 func TestStreamLiveEvents(t *testing.T) {
 	s, ts := newAPI(t)
-	s.Store.UpdateInterval = time.Millisecond
+	s.Store.(*capture.RingStore).UpdateInterval = time.Millisecond
 	live := openStream(t, ts.URL+"/api/stream?live=1")
 	plain := openStream(t, ts.URL+"/api/stream")
 
