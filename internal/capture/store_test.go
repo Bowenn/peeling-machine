@@ -12,14 +12,14 @@ func fakeReq(method, url string) *http.Request {
 	return r
 }
 
-func finish(s *Store, method, url string) *Exchange {
+func finish(s Store, method, url string) *Exchange {
 	ex := s.Begin("http", fakeReq(method, url))
 	s.Finish(ex)
 	return ex
 }
 
 func TestStoreRingWrap(t *testing.T) {
-	s := NewStore(3)
+	s := NewRingStore(3)
 	for i := 0; i < 5; i++ {
 		finish(s, "GET", "http://example.com/")
 	}
@@ -34,7 +34,7 @@ func TestStoreRingWrap(t *testing.T) {
 }
 
 func TestStoreGetAfterEviction(t *testing.T) {
-	s := NewStore(2)
+	s := NewRingStore(2)
 	first := finish(s, "GET", "http://a/")
 	finish(s, "GET", "http://b/")
 	finish(s, "GET", "http://c/")
@@ -44,7 +44,7 @@ func TestStoreGetAfterEviction(t *testing.T) {
 }
 
 func TestSubscribeReceivesFinish(t *testing.T) {
-	s := NewStore(10)
+	s := NewRingStore(10)
 	ch, cancel := s.Subscribe()
 	defer cancel()
 
@@ -61,7 +61,7 @@ func TestSubscribeReceivesFinish(t *testing.T) {
 }
 
 func TestSubscribeCancel(t *testing.T) {
-	s := NewStore(10)
+	s := NewRingStore(10)
 	ch, cancel := s.Subscribe()
 	cancel()
 	// second cancel must not panic.
@@ -72,7 +72,7 @@ func TestSubscribeCancel(t *testing.T) {
 }
 
 func TestClear(t *testing.T) {
-	s := NewStore(4)
+	s := NewRingStore(4)
 	finish(s, "GET", "http://a/")
 	finish(s, "GET", "http://b/")
 	s.Clear()

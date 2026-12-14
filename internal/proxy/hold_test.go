@@ -20,7 +20,7 @@ import (
 // holdRig is a proxy with breakpoints, for a plain or a TLS origin.
 type holdRig struct {
 	srv   *Server
-	store *capture.Store
+	store capture.Store
 	bp    *breakpoint.Manager
 	pu    *url.URL
 	pool  *x509.CertPool
@@ -163,7 +163,7 @@ func (o *recordingOrigin) order() []string {
 	return append([]string(nil), o.seen...)
 }
 
-func captured(t *testing.T, store *capture.Store, id uint64) *capture.Exchange {
+func captured(t *testing.T, store capture.Store, id uint64) *capture.Exchange {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {

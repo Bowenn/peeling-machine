@@ -25,7 +25,7 @@ import (
 
 type Server struct {
 	Addr  string
-	Store *capture.Store
+	Store capture.Store
 	CA    *ca.CA
 	// Token is required on /api/* (see auth.go). Empty disables the token
 	// check; main always sets it from LoadOrCreateToken.
@@ -44,7 +44,7 @@ type Server struct {
 	session     string
 }
 
-func New(addr string, store *capture.Store, c *ca.CA) *Server {
+func New(addr string, store capture.Store, c *ca.CA) *Server {
 	return &Server{Addr: addr, Store: store, CA: c}
 }
 

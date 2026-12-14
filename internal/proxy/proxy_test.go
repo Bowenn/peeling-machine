@@ -17,13 +17,13 @@ import (
 	"github.com/bowen/peeling-machine/internal/transport"
 )
 
-func newTestProxy(t *testing.T) (*Server, *capture.Store, *ca.CA, string) {
+func newTestProxy(t *testing.T) (*Server, capture.Store, *ca.CA, string) {
 	t.Helper()
 	c, err := ca.LoadOrCreate(t.TempDir())
 	if err != nil {
 		t.Fatalf("ca: %v", err)
 	}
-	store := capture.NewStore(100)
+	store := capture.NewRingStore(100)
 	srv := New("127.0.0.1:0", c, store, transport.Direct(), 1<<20, nil)
 	// Start on an ephemeral port via a custom listener.
 	ts := httptest.NewUnstartedServer(http.HandlerFunc(srv.serve))

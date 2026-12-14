@@ -22,7 +22,7 @@ func newTokenAPI(t *testing.T) (*Server, *httptest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New("127.0.0.1:9090", capture.NewStore(100), c)
+	s := New("127.0.0.1:9090", capture.NewRingStore(100), c)
 	s.Token = testToken
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)

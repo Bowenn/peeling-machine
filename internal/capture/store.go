@@ -2,13 +2,18 @@
 // fans them out to subscribers (the SSE stream, tests, etc.).
 //
 // An exchange is published twice over its life: once it is started (request
-// captured, see SetReqBody) it sits in the ring and subscribers see it
-// change; Finish completes it. Every read (List, Get, events) returns a
-// snapshot copy taken under the store lock, because the proxy keeps writing
-// to the live exchange while it streams.
+// captured, see SetReqBody) it is visible to readers and subscribers see it
+// change; Finish completes it. Every read (List, Search, Get, events)
+// returns a snapshot copy taken under the store lock, because the proxy
+// keeps writing to the live exchange while it streams.
+//
+// Two Stores share that recording core: RingStore keeps the newest
+// exchanges in memory, SQLiteStore keeps in-flight ones in memory and
+// persists each one when it finishes (see sqlite.go).
 package capture
 
 import (
+	"log/slog"
 	"mime"
 	"net/http"
 	"sync"
@@ -112,22 +117,70 @@ type Exchange struct {
 	Rev uint64 `json:"rev"`
 
 	startedMono time.Time
-	published   bool        // in the ring (or evicted from it) and visible to readers
+	published   bool        // handed to the keeper (it may have dropped it since) and visible to readers
 	timed       bool        // response is a stream type; record RespTiming
 	dirty       bool        // changed since the last EventUpdated
 	lastEmit    time.Time   // when the last EventUpdated went out
 	timer       *time.Timer // pending trailing EventUpdated
 }
 
-// Store is a bounded ring buffer of Exchanges with live subscribers.
-type Store struct {
-	capacity int
+// Store is where captures live. The recording methods (Begin … Finish) are
+// the proxy's hot path: no implementation may block them on I/O, and fan-out
+// to subscribers never blocks (a slow subscriber drops events). The reading
+// methods serve the API.
+type Store interface {
+	// Recording, in lifecycle order (see the methods on core).
+	Begin(scheme string, r *http.Request) *Exchange
+	SetReqBody(ex *Exchange, body []byte, cap int64)
+	SetResponseHead(ex *Exchange, status int, h http.Header)
+	UpdateRespBody(ex *Exchange, body []byte, cap int64)
+	SetResponse(ex *Exchange, resp *http.Response, body []byte, cap int64)
+	SetHeld(ex *Exchange, info HoldInfo, resp *http.Response)
+	EndHold(ex *Exchange, outcome string)
+	SetRequest(ex *Exchange, scheme string, r *http.Request, body []byte, bodySet bool, cap int64)
+	SetRewrites(ex *Exchange, hits []RewriteHit)
+	SetError(ex *Exchange, err error)
+	Finish(ex *Exchange)
+
+	// List returns up to limit newest exchanges (limit <= 0: all), newest
+	// first. It is Search with an empty filter.
+	List(limit int) []*Exchange
+	// Search returns the exchanges matching q, newest first by id, in
+	// flight or finished. The error is a bad filter or a storage failure.
+	Search(q Query) (Page, error)
+	// Get returns one exchange; false if it was never captured, evicted, or
+	// removed by Clear or retention.
+	Get(id uint64) (*Exchange, bool)
+	// Clear removes every exchange. In-flight ones keep running but are not
+	// recorded when they finish.
+	Clear() error
+
+	Subscribe() (<-chan *Exchange, func())
+	SubscribeEvents() (<-chan Event, func())
+
+	// Close stops background work and saves what is pending. Recording
+	// after Close is harmless but no longer kept.
+	Close() error
+}
+
+// keeper is what a Store adds to core: where published exchanges go. Both
+// methods run under core.mu, so they must not block on I/O.
+type keeper interface {
+	// publishedLocked: ex became visible (started, or finished without
+	// ever starting). Called once per exchange.
+	publishedLocked(ex *Exchange)
+	// finishedLocked: ex is done. Called once, after publishedLocked.
+	finishedLocked(ex *Exchange)
+}
+
+// core is the recording half every Store shares: the Exchange lifecycle,
+// snapshots and the started / updated / finished fan-out. mu also guards the
+// keeper's own in-memory state.
+type core struct {
+	keep keeper
+	log  *slog.Logger
 
 	mu          sync.RWMutex
-	ring        []*Exchange
-	next        int
-	count       int
-	byID        map[uint64]*Exchange
 	subscribers map[int]chan *Exchange
 	eventSubs   map[int]chan Event
 	subSeq      int
@@ -138,24 +191,20 @@ type Store struct {
 	nextID atomic.Uint64
 }
 
-func NewStore(capacity int) *Store {
-	if capacity < 1 {
-		capacity = 1
+func (s *core) init(keep keeper, log *slog.Logger) {
+	if log == nil {
+		log = slog.Default()
 	}
-	return &Store{
-		capacity:    capacity,
-		ring:        make([]*Exchange, capacity),
-		byID:        make(map[uint64]*Exchange, capacity),
-		subscribers: map[int]chan *Exchange{},
-		eventSubs:   map[int]chan Event{},
-
-		UpdateInterval: DefaultUpdateInterval,
-	}
+	s.keep = keep
+	s.log = log
+	s.subscribers = map[int]chan *Exchange{}
+	s.eventSubs = map[int]chan Event{}
+	s.UpdateInterval = DefaultUpdateInterval
 }
 
 // Begin creates a new Exchange seeded from the incoming request. Body is not
 // read here; the proxy fills ReqBody via SetReqBody before Finish.
-func (s *Store) Begin(scheme string, r *http.Request) *Exchange {
+func (s *core) Begin(scheme string, r *http.Request) *Exchange {
 	ex := &Exchange{
 		ID:          s.nextID.Add(1),
 		StartedAt:   time.Now().UTC(),
@@ -173,20 +222,20 @@ func (s *Store) Begin(scheme string, r *http.Request) *Exchange {
 // SetReqBody records the request body, honoring cap. The request half is
 // then complete, so the exchange is published as started: it enters the ring
 // and subscribers get an EventStarted.
-func (s *Store) SetReqBody(ex *Exchange, body []byte, cap int64) {
+func (s *core) SetReqBody(ex *Exchange, body []byte, cap int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ex.Rev++
 	ex.ReqBody, ex.ReqTruncated = truncate(body, cap)
 	if !ex.published {
-		s.insertLocked(ex)
+		s.publishLocked(ex)
 		s.emitLocked(EventStarted, ex)
 	}
 }
 
 // SetResponseHead records the status and headers as soon as they arrive,
 // before the body streams, and emits an EventUpdated right away.
-func (s *Store) SetResponseHead(ex *Exchange, status int, h http.Header) {
+func (s *core) SetResponseHead(ex *Exchange, status int, h http.Header) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ex.Rev++
@@ -204,7 +253,7 @@ func (s *Store) SetResponseHead(ex *Exchange, status int, h http.Header) {
 // UpdateRespBody records the response body captured so far (honoring cap)
 // while it streams. Subscribers get at most one EventUpdated per
 // UpdateInterval, and a trailing one so the last bytes before a pause show up.
-func (s *Store) UpdateRespBody(ex *Exchange, body []byte, cap int64) {
+func (s *core) UpdateRespBody(ex *Exchange, body []byte, cap int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ex.State == StateDone {
@@ -237,7 +286,7 @@ func (s *Store) UpdateRespBody(ex *Exchange, body []byte, cap int64) {
 }
 
 // flushUpdate is the trailing edge of the UpdateRespBody throttle.
-func (s *Store) flushUpdate(ex *Exchange) {
+func (s *core) flushUpdate(ex *Exchange) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ex.timer = nil
@@ -250,7 +299,7 @@ func (s *Store) flushUpdate(ex *Exchange) {
 }
 
 // SetResponse records response fields, honoring cap on the body.
-func (s *Store) SetResponse(ex *Exchange, resp *http.Response, body []byte, cap int64) {
+func (s *core) SetResponse(ex *Exchange, resp *http.Response, body []byte, cap int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ex.Rev++
@@ -262,7 +311,7 @@ func (s *Store) SetResponse(ex *Exchange, resp *http.Response, body []byte, cap 
 // SetHeld marks ex as paused by a breakpoint and emits an EventUpdated. For
 // a response-phase hold, resp carries the upstream status and headers, which
 // are recorded as they arrived.
-func (s *Store) SetHeld(ex *Exchange, info HoldInfo, resp *http.Response) {
+func (s *core) SetHeld(ex *Exchange, info HoldInfo, resp *http.Response) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ex.Rev++
@@ -280,7 +329,7 @@ func (s *Store) SetHeld(ex *Exchange, info HoldInfo, resp *http.Response) {
 // EndHold records how the current hold ended and moves ex back into its
 // lifecycle: pending after a request-phase hold, receiving after a
 // response-phase one. It emits an EventUpdated.
-func (s *Store) EndHold(ex *Exchange, outcome string) {
+func (s *core) EndHold(ex *Exchange, outcome string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ex.Hold == nil {
@@ -305,7 +354,7 @@ func (s *Store) EndHold(ex *Exchange, outcome string) {
 // SetRequest replaces the recorded request with an edited one (released
 // from a breakpoint with edits), so the capture shows what was forwarded.
 // body replaces ReqBody only when bodySet is true.
-func (s *Store) SetRequest(ex *Exchange, scheme string, r *http.Request, body []byte, bodySet bool, cap int64) {
+func (s *core) SetRequest(ex *Exchange, scheme string, r *http.Request, body []byte, bodySet bool, cap int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ex.Rev++
@@ -322,7 +371,7 @@ func (s *Store) SetRequest(ex *Exchange, scheme string, r *http.Request, body []
 // SetRewrites replaces the record of rewrite rules that touched ex (the
 // proxy passes the whole list each time it grows) and emits an
 // EventUpdated.
-func (s *Store) SetRewrites(ex *Exchange, hits []RewriteHit) {
+func (s *core) SetRewrites(ex *Exchange, hits []RewriteHit) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ex.Rev++
@@ -333,7 +382,7 @@ func (s *Store) SetRewrites(ex *Exchange, hits []RewriteHit) {
 }
 
 // SetError stores a transport-level error message on the exchange.
-func (s *Store) SetError(ex *Exchange, err error) {
+func (s *core) SetError(ex *Exchange, err error) {
 	if err != nil {
 		s.mu.Lock()
 		ex.Rev++
@@ -342,9 +391,10 @@ func (s *Store) SetError(ex *Exchange, err error) {
 	}
 }
 
-// Finish finalizes the exchange, adds it to the ring if it was never started
-// (e.g. the request body could not be read), and fans out to subscribers.
-func (s *Store) Finish(ex *Exchange) {
+// Finish finalizes the exchange, publishes it if it was never started (e.g.
+// the request body could not be read), hands it to the keeper and fans out
+// to subscribers.
+func (s *core) Finish(ex *Exchange) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ex.timer != nil {
@@ -356,30 +406,22 @@ func (s *Store) Finish(ex *Exchange) {
 	ex.State = StateDone
 	ex.Hold = nil
 	if !ex.published {
-		s.insertLocked(ex)
+		s.publishLocked(ex)
 	}
+	s.keep.finishedLocked(ex)
 	s.emitLocked(EventFinished, ex)
 }
 
-// insertLocked puts ex in the ring, evicting the oldest entry when full.
-// An exchange evicted while still in flight is not re-inserted by Finish.
-func (s *Store) insertLocked(ex *Exchange) {
+// publishLocked makes ex visible to readers.
+func (s *core) publishLocked(ex *Exchange) {
 	ex.published = true
-	if old := s.ring[s.next]; old != nil {
-		delete(s.byID, old.ID)
-	}
-	s.ring[s.next] = ex
-	s.byID[ex.ID] = ex
-	s.next = (s.next + 1) % s.capacity
-	if s.count < s.capacity {
-		s.count++
-	}
+	s.keep.publishedLocked(ex)
 }
 
 // emitLocked fans a snapshot of ex out to subscribers. Sends never block: a
 // slow subscriber drops events rather than stalling the proxy path. Sending
 // under the lock keeps one exchange's events in order.
-func (s *Store) emitLocked(kind EventKind, ex *Exchange) {
+func (s *core) emitLocked(kind EventKind, ex *Exchange) {
 	if len(s.eventSubs) == 0 && (kind != EventFinished || len(s.subscribers) == 0) {
 		return
 	}
@@ -411,55 +453,9 @@ func snapshot(ex *Exchange) *Exchange {
 	return &c
 }
 
-// List returns up to limit newest Exchanges, newest first.
-func (s *Store) List(limit int) []*Exchange {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if limit <= 0 || limit > s.count {
-		limit = s.count
-	}
-	out := make([]*Exchange, 0, limit)
-	idx := s.next - 1
-	if idx < 0 {
-		idx += s.capacity
-	}
-	for i := 0; i < limit; i++ {
-		if s.ring[idx] == nil {
-			break
-		}
-		out = append(out, snapshot(s.ring[idx]))
-		idx--
-		if idx < 0 {
-			idx += s.capacity
-		}
-	}
-	return out
-}
-
-func (s *Store) Get(id uint64) (*Exchange, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	ex, ok := s.byID[id]
-	if !ok {
-		return nil, false
-	}
-	return snapshot(ex), true
-}
-
-func (s *Store) Clear() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.ring {
-		s.ring[i] = nil
-	}
-	s.byID = make(map[uint64]*Exchange)
-	s.next = 0
-	s.count = 0
-}
-
 // Subscribe returns a channel receiving every Finish'd Exchange plus a cancel fn.
 // Buffer is small on purpose: the proxy must not block on slow consumers.
-func (s *Store) Subscribe() (<-chan *Exchange, func()) {
+func (s *core) Subscribe() (<-chan *Exchange, func()) {
 	ch := make(chan *Exchange, 64)
 	s.mu.Lock()
 	s.subSeq++
@@ -480,7 +476,7 @@ func (s *Store) Subscribe() (<-chan *Exchange, func()) {
 
 // SubscribeEvents is Subscribe for the whole life of an exchange: started,
 // throttled updates while it streams, and finished. Same non-blocking rules.
-func (s *Store) SubscribeEvents() (<-chan Event, func()) {
+func (s *core) SubscribeEvents() (<-chan Event, func()) {
 	ch := make(chan Event, 256)
 	s.mu.Lock()
 	s.subSeq++

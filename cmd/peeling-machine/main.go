@@ -102,7 +102,7 @@ func run(args []string) error {
 		return fmt.Errorf("api token: %w", err)
 	}
 
-	store := capture.NewStore(cfg.BufferSize)
+	store := capture.NewRingStore(cfg.BufferSize)
 	proxySrv := proxy.New(cfg.ProxyAddr, rootCA, store, upstream, cfg.BodyCap, logger)
 	apiSrv := api.New(cfg.APIAddr, store, rootCA)
 	apiSrv.Token = token
