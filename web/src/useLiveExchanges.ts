@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Exchange } from './types';
+import { isDone } from './types';
 import { listExchanges, openLiveStream } from './api';
 
 export type Status = 'connecting' | 'live' | 'error';
@@ -24,9 +25,20 @@ function notOlder(a: Exchange, b: Exchange): boolean {
   return (b.resp_body?.length ?? 0) >= (a.resp_body?.length ?? 0);
 }
 
+// Keeps the newest MAX_KEPT exchanges, plus any older one still in flight or
+// held at a breakpoint: those are still in the hold queue (or still
+// streaming), so they must stay selectable until they finish. Once one is
+// done it goes with the next trim.
+export function trimKept(list: Exchange[], max = MAX_KEPT): Exchange[] {
+  if (list.length <= max) return list;
+  const out = list.slice(0, max);
+  for (let i = max; i < list.length; i++) if (!isDone(list[i])) out.push(list[i]);
+  return out;
+}
+
 // Merges incoming snapshots into the newest-first list by id, keeping
 // whichever snapshot of an exchange is further along.
-function mergeAll(prev: Exchange[], incoming: Iterable<Exchange>): Exchange[] {
+export function mergeAll(prev: Exchange[], incoming: Iterable<Exchange>): Exchange[] {
   let next: Exchange[] | null = null;
   const index = new Map<number, number>();
   prev.forEach((e, i) => index.set(e.id, i));
@@ -50,7 +62,7 @@ function mergeAll(prev: Exchange[], incoming: Iterable<Exchange>): Exchange[] {
   }
   if (added.length === 0) return next ?? prev;
   added.sort((a, b) => b.id - a.id);
-  return [...added, ...(next ?? prev)].slice(0, MAX_KEPT);
+  return trimKept([...added, ...(next ?? prev)]);
 }
 
 // Subscribes to /api/stream?live=1 (exchanges appear when they start and
