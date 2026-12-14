@@ -76,29 +76,6 @@ pre,
   box-shadow: 0 0 10px rgba(122, 162, 247, 0.5);
 }
 
-.filter {
-  flex: 1;
-  max-width: 420px;
-  padding: 6px 10px;
-  background: var(--bg);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  outline: none;
-}
-
-.filter:focus {
-  border-color: var(--accent);
-}
-
-.method-select {
-  padding: 6px 8px;
-  background: var(--bg);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-
 .count {
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;

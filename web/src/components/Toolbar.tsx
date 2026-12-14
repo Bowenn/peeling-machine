@@ -6,11 +6,6 @@ interface Props {
   status: Status;
   count: number;
   total: number;
-  filter: string;
-  onFilterChange: (v: string) => void;
-  methodFilter: string;
-  onMethodFilterChange: (v: string) => void;
-  methods: string[];
   heldCount: number;
   breakpointsOpen: boolean;
   onToggleBreakpoints: () => void;
@@ -22,11 +17,6 @@ export function Toolbar({
   status,
   count,
   total,
-  filter,
-  onFilterChange,
-  methodFilter,
-  onMethodFilterChange,
-  methods,
   heldCount,
   breakpointsOpen,
   onToggleBreakpoints,
@@ -41,29 +31,7 @@ export function Toolbar({
         <span>Peeling Machine</span>
       </div>
 
-      <input
-        className="filter"
-        type="search"
-        placeholder="Filter host / path / status…"
-        value={filter}
-        onChange={(e) => onFilterChange(e.target.value)}
-      />
-
-      <select
-        className="method-select"
-        value={methodFilter}
-        onChange={(e) => onMethodFilterChange(e.target.value)}
-        aria-label="Filter by method"
-      >
-        <option value="">All methods</option>
-        {methods.map((m) => (
-          <option key={m} value={m}>
-            {m}
-          </option>
-        ))}
-      </select>
-
-      <span className="count">
+      <span className="count" title="Shown / captured">
         {count} / {total}
       </span>
 

@@ -2,19 +2,21 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExchangeList } from './components/ExchangeList';
 import { ExchangeDetail } from './components/ExchangeDetail';
 import { Toolbar } from './components/Toolbar';
+import { FilterBar } from './components/FilterBar';
 import { ReplayModal } from './components/ReplayModal';
 import { BreakpointsDrawer } from './components/breakpoints/BreakpointsDrawer';
 import { useHoldQueue } from './components/breakpoints/useHoldQueue';
 import { RulesPanel } from './components/rules/RulesPanel';
 import { useLiveExchanges } from './useLiveExchanges';
+import { useFilterQuery } from './filterState';
+import { useFilteredExchanges } from './useFilteredExchanges';
 import { clearExchanges } from './api';
 import type { Exchange } from './types';
 
 export function App() {
   const { exchanges, status, clear, refresh } = useLiveExchanges();
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [filter, setFilter] = useState('');
-  const [methodFilter, setMethodFilter] = useState<string>('');
+  const filter = useFilterQuery();
   const [editSource, setEditSource] = useState<Exchange | null>(null);
   // The replay response can beat its SSE event; keep it so selecting the new
   // exchange shows it right away.
@@ -31,18 +33,7 @@ export function App() {
     prevHeld.current = heldCount;
   }, [heldCount]);
 
-  const filtered = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    return exchanges.filter((ex) => {
-      if (methodFilter && ex.method !== methodFilter) return false;
-      if (!q) return true;
-      return (
-        ex.host.toLowerCase().includes(q) ||
-        ex.path.toLowerCase().includes(q) ||
-        String(ex.status).includes(q)
-      );
-    });
-  }, [exchanges, filter, methodFilter]);
+  const filtered = useFilteredExchanges(exchanges, filter.model);
 
   const selected: Exchange | undefined =
     exchanges.find((e) => e.id === selectedId) ??
@@ -65,11 +56,6 @@ export function App() {
         status={status}
         count={filtered.length}
         total={exchanges.length}
-        filter={filter}
-        onFilterChange={setFilter}
-        methodFilter={methodFilter}
-        onMethodFilterChange={setMethodFilter}
-        methods={methods}
         heldCount={heldCount}
         breakpointsOpen={bpOpen}
         onToggleBreakpoints={() => setBpOpen((o) => !o)}
@@ -84,6 +70,7 @@ export function App() {
           ⇄ Rules
         </button>
       </Toolbar>
+      <FilterBar filter={filter} methods={methods} />
       <div className={bpOpen ? 'split with-drawer' : 'split'}>
         <ExchangeList
           exchanges={filtered}
