@@ -33,6 +33,9 @@ go run ./cmd/peeling-machine
 go run ./cmd/peeling-machine api token
 go run ./cmd/peeling-machine api url
 
+# MCP server on stdio against the running instance (read-only; see docs/mcp.md)
+go run ./cmd/peeling-machine mcp --api-url http://127.0.0.1:9090
+
 # Print root CA cert path (for installing into OS/browser trust store)
 go run ./cmd/peeling-machine ca export
 
@@ -66,6 +69,8 @@ The proxy is one `http.Server` on `127.0.0.1:8080`; HTTPS is handled by hijackin
 7. `internal/api` — separate `http.Server` on `127.0.0.1:9090` (so the proxy port only speaks proxy protocol). Endpoints are frozen in `docs/api.md`. `auth.go` guards the whole port: a `Host` allowlist (localhost, IP literals, the configured API host) blocks DNS rebinding, and `/api/*` needs the token from `~/.peeling-machine/api-token` as `Authorization: Bearer` or the `pm_session_<port>` cookie. The cookie holds a random per-process session secret, never the token. A top-level navigation (`Sec-Fetch-Mode: navigate` + `Sec-Fetch-Dest: document`, when sent) to a GUI page from a loopback peer sets it; non-loopback peers must open `/?token=…` first, which swaps the token for the cookie. `/api/ca` and `/api/health` stay public. CORS allows exact loopback origins only, without credentials. This server also mounts the embedded SPA at `/`: non-`/api/*` paths are served from `web.DistFS()`, with a fallback to `index.html` so the React app owns client-side routes. `assets/*` keeps strict 404s — hashed asset names must not be rewritten.
 8. `web/` — Vite + React + TypeScript GUI. `web/embed.go` uses `//go:embed all:dist` to bake the built app into the Go binary. A committed placeholder `web/dist/index.html` (a "build the GUI with pnpm" page) ensures `go build` works before the first `pnpm run build`. Every real build overwrites it: run `git checkout web/dist/index.html` before committing, so the hashed build never lands in git.
 
+9. `internal/mcp` — `peeling-machine mcp`, a read-only MCP server on stdio (official Go SDK, `github.com/modelcontextprotocol/go-sdk`). It is only a client of the HTTP API (bearer token read from `<ca-dir>/api-token` on every request, or `PEELING_MACHINE_API_TOKEN`) and never starts a proxy. Tools: `list_exchanges`, `get_exchange` (`?decode=1`, text/pretty JSON/hex, capped), `get_stats`, `wait_for_exchange` (`/api/stream?live=1`, backfills from the list when given `after_id`). Filters live in `filter.go` behind the `Searcher` interface: today `clientSearch` filters `GET /api/exchanges` locally; A4's server-side search plugs in there. `redact.go` masks sensitive headers unless `--mcp-show-secrets`. `main.go` only dispatches to `mcp.Main`.
+
 ## Key invariants
 
 - **Two ports, two roles.** `:8080` is a proxy listener and must never serve API traffic; `:9090` is the API and must never accept proxy requests. Keep handlers cleanly separated.
@@ -81,9 +86,11 @@ The proxy is one `http.Server` on `127.0.0.1:8080`; HTTPS is handled by hijackin
 - **Ordering is per connection.** HTTP/1.1 is serial on one connection, so `ReleaseInOrder` reorders across connections only; the CONNECT loop handles one request at a time per tunnel.
 - **Upgrades are tunneled, not parsed.** `Upgrade` + `Connection` are kept for upgrade requests (`stripHopByHopKeepUpgrade`); on `101` the handshake is captured and `Finish`ed, then `splice` pipes raw bytes both ways.
 
+- **MCP stays an API client.** `internal/mcp` must not import `proxy`, `transport` or touch the store directly; everything goes through `docs/api.md`, so it works against any running instance and inherits the API's auth. Stdout is the MCP protocol: log to stderr only. Tools stay read-only until C2 adds write tools behind `--mcp-allow-write`. Header redaction is on by default; new tools that show headers must go through `Redactor`.
+
 ## API contract
 
-`docs/api.md` is the contract between this Go core and its clients (the React GUI, scripts, and later the MCP server). Treat it as a schema: changes there should be paired with changes to `internal/api` and `internal/capture.Exchange`.
+`docs/api.md` is the contract between this Go core and its clients (the React GUI, scripts, and the MCP server in `internal/mcp`). Treat it as a schema: changes there should be paired with changes to `internal/api` and `internal/capture.Exchange`.
 
 ## Testing conventions
 
@@ -94,6 +101,7 @@ The proxy is one `http.Server` on `127.0.0.1:8080`; HTTPS is handled by hijackin
 - `internal/proxy/hold_test.go`: holds on both phases, each on the plain and CONNECT paths (`forBoth`), via `holdRig` (a proxy with a `breakpoint.Manager`, clients with keep-alives off so each request is its own connection). The ordered-release test fires A then B, releases B before A, and asserts the origin saw B first (5 rounds); others cover timeout, abort (client read error + recorded error), request/response edits, client-gone, a released SSE still streaming, and Replay being held.
 - `internal/breakpoint`: glob matching, rule validation, first-match-wins, batch validation (nothing released on an unknown id), timeouts and a proxy that never hands off.
 - `internal/api`: hit endpoints through `httptest.Server`; SSE tests need a short `time.Sleep` before pushing to let the subscriber register. `newAPI` runs with auth off; `auth_test.go` uses `newTokenAPI` for the token, cookie, Host allowlist and CORS cases (non-loopback peers via `httptest.NewRecorder` with a LAN `RemoteAddr`).
+- `internal/mcp`: tools run against a real `api.Server` with a token (`newTestAPI`) over an in-memory MCP client session (`mcp.NewInMemoryTransports`); exchanges are added straight into the store. Covers each filter, paging, wrong token / unreachable errors, redaction on and off, gzip decode + JSON pretty-print, body capping, binary hex, `wait_for_exchange` backfill / live / `started` / timeout.
 - `internal/transport`: `HTTP()` is exercised with an "upstream" `httptest` server that records the absolute-form RequestURI and forwards to a second origin server — proves the chain and that URL userinfo becomes `Proxy-Authorization`. `SOCKS5()` is tested at the constructor level (input parsing / error cases); wire-level SOCKS5 behavior is covered by `golang.org/x/net/proxy`. `Ruleset` / `WatchedRules` tests cover glob matching, JSON schema (happy path + all error cases with `DisallowUnknownFields`), first-match-wins dispatch via two `httptest` upstreams, synchronous `Reload()`, reload-failure-keeps-previous, warn-once on broken edits and missing files, and the poll goroutine end-to-end (short interval passed to `rulesFromFile` + explicit mtime bump so the test is portable across filesystems with coarse mtime granularity). `GuardSelf` is table-tested against loopback / unspecified / `localhost` destinations on the guarded ports; its name resolution for remote clients goes through an injectable lookup (`guardSelf(rt, lookup, …)`), with a fake DNS table and an `HTTP()` upstream standing in for a chain.
 
 ## Commit messages
@@ -118,4 +126,4 @@ Follow the existing history (`git log --oneline`):
 
 ## Out of scope (current phase)
 
-No persistence, no rewrite rules / throttling. These are tracked in `docs/plan.md`, not implemented here. Phases 1–3c, the streaming fix, Track 0 (hardening: loopback defaults, exact CORS, Host allowlist, API token), A1 (replay), B1 (body viewers, live exchanges) and A2 (breakpoints + hold queue; rules are in memory only) are shipped. Future work is split into three tracks (A capture & network control, B UI/UX, C third-party use: MCP, VS Code), run in the order of the plan's Sequence table.
+No persistence, no rewrite rules / throttling. These are tracked in `docs/plan.md`, not implemented here. Phases 1–3c, the streaming fix, Track 0 (hardening: loopback defaults, exact CORS, Host allowlist, API token), A1 (replay), B1 (body viewers, live exchanges), A2 (breakpoints + hold queue; rules are in memory only) and C1 (read-only MCP server) are shipped. Future work is split into three tracks (A capture & network control, B UI/UX, C third-party use: MCP, VS Code), run in the order of the plan's Sequence table.

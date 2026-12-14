@@ -17,8 +17,9 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Both ports listen on loopback only by default, and the API requires a token. The GUI on the same machine is signed in automatically; see [API access](#api-access).
 - Any captured request can be replayed, unchanged or edited (method, URL, headers, body), from the GUI or the API. Replays go through the same upstream and capture path as live traffic and show up as new exchanges marked ↻ and linked to their original.
 - Breakpoints pause matching traffic before it goes upstream or before the response reaches the client. Held requests and responses can be inspected, edited, aborted, or released **in an order you choose**, which is how you reproduce race conditions in your own apps. Every hold auto-releases after a timeout.
+- AI agents can read the captures through a read-only MCP server (`peeling-machine mcp`): search with filters, read headers and decoded bodies, get stats, wait for the next matching request. Secret headers are redacted by default. See [AI agents (MCP)](#ai-agents-mcp).
 
-Still planned, in three tracks: capture & network control (rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (filters, views, toolbox, phone pairing), and third-party use (MCP server for AI agents, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned, in three tracks: capture & network control (rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (filters, views, toolbox, phone pairing), and third-party use (MCP write actions, HAR export, VS Code extension). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -65,6 +66,7 @@ The repo ships a placeholder `web/dist/index.html` (a page that says to build th
 | `peeling-machine ca export` | print the root CA path, with a `WARN:` banner on stderr |
 | `peeling-machine api token` | print the API token, creating it if needed (for curl, scripts, the MCP server) |
 | `peeling-machine api url` | print the GUI link with the token, for a browser on another device |
+| `peeling-machine mcp` | MCP server on stdio for AI agents, reading a running instance (see [AI agents (MCP)](#ai-agents-mcp)) |
 
 `ca` and `api` take `--ca-dir`; `api url` also takes `--api-addr`.
 
@@ -213,6 +215,23 @@ curl -H "$AUTH" -X POST http://localhost:9090/api/held/release \
 
 Full details (edits, results, events) in [`docs/api.md`](docs/api.md#breakpoints-and-the-hold-queue).
 
+## AI agents (MCP)
+
+`peeling-machine mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdio that gives an agent read-only access to what a running Peeling Machine has captured. It reads the API token from `~/.peeling-machine/api-token` and talks to the API, so start `peeling-machine` first. With the binary on your `PATH`, register it in Claude Code:
+
+```bash
+claude mcp add peeling-machine -- peeling-machine mcp
+```
+
+| Tool | What it does |
+| --- | --- |
+| `list_exchanges` | newest-first summaries, filtered by host glob, method, status or status range, path substring, content type, errors only, time window; `limit` and `before_id` for paging |
+| `get_exchange` | one exchange: headers plus bodies with `gzip`/`br`/`zstd`/`deflate` undone, JSON pretty-printed, binary as a hex preview, each body capped (`max_body_bytes`) with a note |
+| `get_stats` | counts by status class, method and host, errors, in-flight, durations, over the buffer or a filtered subset |
+| `wait_for_exchange` | block until a matching exchange finishes (or starts), with a timeout |
+
+`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key` and `X-Auth-Token` values are redacted by default (`Bearer [redacted]`, `sid=[redacted]`); add more with `--mcp-redact-header`, or turn it off with `--mcp-show-secrets`. Bodies and URLs are not redacted, and the agent sees decrypted traffic, so route only what you are willing to share with it. Other clients, flags (`--api-url`, `--ca-dir`), the full tool reference and the security notes are in [`docs/mcp.md`](docs/mcp.md).
+
 ## Security
 
 Peeling Machine's root CA is an **attack primitive**. Any device that trusts it will accept forged certificates for **any** hostname from this process, which lets Peeling Machine decrypt every TLS connection on that device — not just traffic you intentionally route through the proxy.
@@ -294,9 +313,11 @@ internal/breakpoint   breakpoint rules and the hold queue (release / edit / abor
 internal/transport    pluggable upstream RoundTripper (direct today, chained proxies later)
 internal/capture      bounded ring buffer + fanout of Exchange records
 internal/api          REST + SSE server for the GUI; also serves the embedded SPA
+internal/mcp          read-only MCP server (`peeling-machine mcp`), a client of the API
 internal/config       flag defaults
 web/                  Vite + React + TypeScript GUI; web/dist is //go:embed-ed
 docs/api.md           frozen GUI contract
+docs/mcp.md           MCP server setup and tool reference
 docs/plan.md          build plan / roadmap
 CLAUDE.md             architecture notes & invariants for future work
 ```
