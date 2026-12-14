@@ -15,7 +15,8 @@ flag is not set. You can edit them in three ways:
 
 When a file is configured, the GUI and the API write their changes back to it,
 so the file always holds the active rules. A file that doesn't exist yet
-means "no rules"; the first save creates it (mode `0600`). Without
+means "no rules"; the first save creates it (mode `0600`, and its directory
+if needed). Without
 `--rewrites`, rules are kept in memory and are lost on restart.
 
 A broken edit (invalid JSON, an unknown field, a bad rule) is rejected as a
@@ -66,7 +67,7 @@ an action's type (for example `status` on a `delay`).
 | `method` | the method, exactly, case-insensitive |
 | `host` | a glob on the hostname (no port), case-insensitive. `*` matches any run of characters except `/`, so `*.example.com` matches `api.example.com` but not `example.com`. |
 | `path` | a glob on the URL path (no query). `*` also crosses `/`, so `/api/*` matches `/api/users/7`. |
-| `headers` | a list; every entry must match a request header. `name` is the header name (any case). `value`, when set, is a case-insensitive glob (`*` crosses `/`) that one of the header's values must match; without `value` the header only has to be present. |
+| `headers` | a list; every entry must match a request header. `name` is the header name (any case). `value`, when set, is a case-insensitive glob (`*` crosses `/`) that one of the header's values must match; without `value` the header only has to be present. `Host` matches the request's Host header. |
 
 Globs also support `?` (one character) and `[...]` classes, as in Go's
 `path.Match`.
@@ -126,7 +127,7 @@ carry no body (`204`, `304`) are sent without one. Response-phase actions
 its actions apply in order. Combined effects:
 
 - **Headers:** a later `set-header` of the same header wins.
-- **Delays:** the delays of one phase add up.
+- **Delays:** the delays of one phase add up, to at most 5 minutes.
 - **Bandwidth:** the lowest limit per direction wins.
 - **Local answers:** the first `status` and the first `body` win.
 - **URL rewrites:** they apply one after the other.
@@ -170,7 +171,7 @@ on:
   rewrites apply to their handshake; response rewrites, delays and throttles
   don't apply to the 101 or to the tunneled bytes.
 
-A delay waits at most 5 minutes (the `ms` limit). On plain HTTP and replays,
+A phase waits at most 5 minutes in total, however many delays add up. On plain HTTP and replays,
 a client that goes away cuts it short; inside HTTPS tunnels it runs out.
 
 ## Exchange records
@@ -186,7 +187,9 @@ An exchange changed by rules lists them in `rewrites` (see
 
 Only actions that took effect are listed, as types, in the order they first
 applied. For example, a `remove-header` for a header that wasn't there is not
-listed, and neither is an upload `bandwidth` on a request without a body. A
+listed, and neither is a `bandwidth` with nothing to shape: an upload limit on
+a request without a body or one answered locally, or a download limit on a
+response without a body (HEAD, `204`, `304`). A
 rule that matched but changed nothing is not listed. After a request rewrite,
 the recorded `method`, `host`, `path` and `req_headers` show what was
 forwarded; `status`, `resp_headers` and `resp_body` show what the client

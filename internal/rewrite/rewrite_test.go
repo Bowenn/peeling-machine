@@ -90,6 +90,7 @@ func TestParseErrors(t *testing.T) {
 		"duplicate id":             `{"rules":[{"id":"a","actions":[{"type":"delay","ms":1}]},{"id":"a","actions":[{"type":"delay","ms":1}]}]}`,
 		"bad id":                   `{"rules":[{"id":"a b","actions":[{"type":"delay","ms":1}]}]}`,
 		"trailing data":            `{"rules":[]} {}`,
+		"trailing brace":           `{"rules":[]}}`,
 		"not json":                 `rules: []`,
 		"enabled not bool":         `{"rules":[{"enabled":"yes","actions":[{"type":"delay","ms":1}]}]}`,
 		"content type injection":   `{"rules":[{"actions":[{"type":"mock-body","body":"x","content_type":"a\nb"}]}]}`,
@@ -196,7 +197,7 @@ func TestApplyRequestHeadersAndHits(t *testing.T) {
 	// Hits list action types per rule: the response-phase set-header of
 	// rule a is already listed.
 	h := http.Header{"Server": {"x"}}
-	rfx := p.ApplyResponse(h)
+	rfx := p.ApplyResponse(h, true)
 	if !rfx.Changed || h.Get("X-Resp") != "r" || h.Get("Server") != "x" {
 		t.Fatalf("response: %+v %v", rfx, h)
 	}
@@ -260,7 +261,7 @@ func TestApplyTimingAndLocalAnswers(t *testing.T) {
 	if fx.UploadBPS != 0 {
 		t.Fatalf("upload throttle on a local answer: %d", fx.UploadBPS)
 	}
-	rfx := p.ApplyResponse(http.Header{})
+	rfx := p.ApplyResponse(http.Header{}, true)
 	if rfx.DownloadBPS != 2000 || rfx.Delay != 30*time.Millisecond {
 		t.Fatalf("response effects = %+v, want 2000 B/s (lowest wins) and 30ms", rfx)
 	}
@@ -474,4 +475,65 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(p)
+}
+
+func TestReviewFixes(t *testing.T) {
+	// A headers match on Host sees the Host header (Go keeps it out of Header).
+	req := newReq(t, "GET", "http://a.test/x")
+	req.Host = "virtual.test"
+	if planFor(t, `{"rules":[{"match":{"headers":[{"name":"host","value":"virtual.*"}]},"actions":[{"type":"delay","ms":1}]}]}`, req) == nil {
+		t.Fatal("Host header match did not match")
+	}
+
+	// The total delay of a phase is capped, however many rules add to it.
+	var many []string
+	for range 3 {
+		many = append(many, `{"actions":[{"type":"delay","ms":300000},{"type":"delay","phase":"response","ms":300000}]}`)
+	}
+	req = newReq(t, "GET", "http://a.test/x")
+	p := planFor(t, `{"rules":[`+strings.Join(many, ",")+`]}`, req)
+	if fx := p.ApplyRequest(req); fx.Delay != 5*time.Minute {
+		t.Fatalf("request delay %v, want capped at 5m", fx.Delay)
+	}
+	if fx := p.ApplyResponse(http.Header{}, true); fx.Delay != 5*time.Minute {
+		t.Fatalf("response delay %v, want capped at 5m", fx.Delay)
+	}
+
+	// A download throttle on a body-less response, and an upload throttle on
+	// a locally answered request, take no effect and are not hits.
+	req = newReq(t, "POST", "http://a.test/x")
+	req.Body = io.NopCloser(strings.NewReader("data"))
+	p = planFor(t, `{"rules":[{"id":"t","actions":[{"type":"bandwidth","kbps":8},{"type":"bandwidth","phase":"request","kbps":8}]},
+		{"id":"m","actions":[{"type":"return-status","status":204}]}]}`, req)
+	if fx := p.ApplyRequest(req); fx.UploadBPS != 0 {
+		t.Fatalf("upload throttle on a local answer: %+v", fx)
+	}
+	if fx := p.ApplyResponse(http.Header{}, false); fx.DownloadBPS != 0 {
+		t.Fatalf("download throttle without a body: %+v", fx)
+	}
+	if h := p.Hits(); len(h) != 1 || h[0].RuleID != "m" {
+		t.Fatalf("hits = %+v, want only the local answer", h)
+	}
+}
+
+func TestManagerPutCreatesDirAndSeesPendingEdit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sub", "dir", "rewrites.json")
+	m, err := FromFile(path, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Stop()
+	_, v, err := m.Put([]Rule{{Enabled: true, Actions: []Action{{Type: "delay", MS: 1}}}}, 0)
+	if err != nil {
+		t.Fatalf("first save into a missing directory: %v", err)
+	}
+	// An edit of the file the poll hasn't picked up yet still makes a PUT
+	// based on the older version a conflict, instead of being overwritten.
+	writeBumped(t, path, `{"rules":[{"id":"ext","actions":[{"type":"delay","ms":2}]}]}`, 2*time.Second)
+	if _, _, err := m.Put(nil, v); !errors.Is(err, ErrConflict) {
+		t.Fatalf("PUT over a pending file edit: %v, want ErrConflict", err)
+	}
+	if r, _ := m.Rules(); len(r) != 1 || r[0].ID != "ext" {
+		t.Fatalf("pending edit not loaded: %+v", r)
+	}
 }

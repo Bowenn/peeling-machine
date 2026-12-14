@@ -566,3 +566,51 @@ func TestRewriteAppliesToReplayAndReloads(t *testing.T) {
 		t.Fatalf("origin didn't see the rewritten header: %v", ex.RespHeaders)
 	}
 }
+
+// A local answer inside a tunnel must not leave the unread rest of a large
+// request body on the connection, where it would be parsed as the next
+// request. A raw TLS conn sends both requests on one tunnel (Go's client
+// would drop a connection whose upload was cut short).
+func TestMockedLargeUploadKeepsTunnelInSync(t *testing.T) {
+	o := newRecordingOrigin(t, true)
+	r := newRewriteRig(t, o.Server, 1024, `{"rules":[{"match":{"path":"/mock"},"actions":[{"type":"return-status","status":202}]}]}`)
+	ou, _ := url.Parse(o.URL)
+	raw, err := net.Dial("tcp", r.pu.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	_ = raw.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = io.WriteString(raw, "CONNECT "+ou.Host+" HTTP/1.1\r\nHost: "+ou.Host+"\r\n\r\n")
+	if cresp, err := http.ReadResponse(bufio.NewReader(raw), nil); err != nil || cresp.StatusCode != 200 {
+		t.Fatalf("CONNECT: %v %v", cresp, err)
+	}
+	conn := tls.Client(raw, &tls.Config{RootCAs: r.pool, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12})
+	big := strings.Repeat("u", 256<<10)
+	go func() {
+		_, _ = fmt.Fprintf(conn, "POST /mock HTTP/1.1\r\nHost: %s\r\nContent-Length: %d\r\n\r\n%s", ou.Host, len(big), big)
+		_, _ = fmt.Fprintf(conn, "GET /next HTTP/1.1\r\nHost: %s\r\n\r\n", ou.Host)
+	}()
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil || resp.StatusCode != 202 {
+		t.Fatalf("mock: %v %v", resp, err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp, err = http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("next request on the tunnel: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 || string(body) != "origin:/next" {
+		t.Fatalf("next request: %d %q", resp.StatusCode, body)
+	}
+	// Leftover body bytes glued to "GET" would still parse, as a request
+	// with a long junk method: check what the origin saw.
+	o.mu.Lock()
+	method := o.last.Method
+	o.mu.Unlock()
+	if method != "GET" {
+		t.Fatalf("origin saw method %.20q…, want GET: the tunnel desynced", method)
+	}
+}

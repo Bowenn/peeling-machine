@@ -54,6 +54,12 @@ func (s *Server) send(ex *capture.Exchange, req *http.Request, fx rewrite.Reques
 		sleepCtx(req.Context(), fx.Delay)
 	}
 	if fx.Local != nil {
+		// Nothing reads the request body now: close it, which drains what
+		// the capture peek left unread. Inside a tunnel those bytes would
+		// otherwise be parsed as the next request.
+		if req.Body != nil {
+			req.Body.Close()
+		}
 		return localResponse(req, fx.Local), nil
 	}
 	// Never wrap http.NoBody: see prepareRequestBody.
@@ -70,7 +76,7 @@ func (s *Server) responsePhase(ex *capture.Exchange, req *http.Request, resp *ht
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		return resp, nil, nil // tunneled, never rewritten
 	}
-	fx := plan.ApplyResponse(resp.Header)
+	fx := plan.ApplyResponse(resp.Header, bodyAllowed(req.Method, resp.StatusCode))
 	s.recordRewrites(ex, plan)
 	resp, handoff, err := s.holdResponse(ex, req, resp)
 	if err != nil {

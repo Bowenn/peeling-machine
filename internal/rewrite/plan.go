@@ -62,6 +62,9 @@ type Target struct {
 	Host   string // host or host:port
 	Path   string // URL path without query
 	Header http.Header
+	// HostHeader is the Host header (Go keeps it out of Header), for a
+	// headers match on "Host".
+	HostHeader string
 }
 
 // TargetOf builds the match target for req.
@@ -70,14 +73,18 @@ func TargetOf(req *http.Request) Target {
 	if host == "" {
 		host = req.Host
 	}
-	return Target{Method: req.Method, Host: host, Path: req.URL.Path, Header: req.Header}
+	hh := req.Host
+	if hh == "" {
+		hh = req.URL.Host
+	}
+	return Target{Method: req.Method, Host: host, Path: req.URL.Path, Header: req.Header, HostHeader: hh}
 }
 
 func match(rules []Rule, t Target) *Plan {
 	var p *Plan
 	for i := range rules {
 		r := &rules[i]
-		if !r.Enabled || !r.Match.matches(t.Method, t.Host, t.Path, t.Header) {
+		if !r.Enabled || !r.Match.matches(t) {
 			continue
 		}
 		if p == nil {
@@ -141,15 +148,32 @@ func (p *Plan) hit(r *Rule, action string) {
 	p.dirty = true
 }
 
+// maxDelay bounds the total delay of one phase: per action and summed over
+// every matching rule, a delay ends like a hold does.
+const maxDelay = MaxDelayMS * time.Millisecond
+
+// answersLocally reports whether a matched rule answers without upstream.
+func (p *Plan) answersLocally() bool {
+	for _, r := range p.rules {
+		for i := range r.Actions {
+			if t := r.Actions[i].Type; t == ActionReturnStatus || t == ActionMockBody {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ApplyRequest applies the request-phase actions to req, rule by rule and
 // action by action: header and URL changes happen now, the rest is
 // returned. For a local answer the first return-status and the first
-// mock-body win.
+// mock-body win. Delays add up, to at most MaxDelayMS.
 func (p *Plan) ApplyRequest(req *http.Request) RequestEffects {
 	var fx RequestEffects
 	if p == nil {
 		return fx
 	}
+	local := p.answersLocally()
 	for _, r := range p.rules {
 		for i := range r.Actions {
 			a := &r.Actions[i]
@@ -178,8 +202,8 @@ func (p *Plan) ApplyRequest(req *http.Request) RequestEffects {
 			case ActionDelay:
 				fx.Delay += time.Duration(a.MS) * time.Millisecond
 			case ActionBandwidth:
-				if req.Body == nil || req.Body == http.NoBody {
-					continue // nothing to upload: not a hit
+				if local || req.Body == nil || req.Body == http.NoBody {
+					continue // nothing is uploaded: not a hit
 				}
 				fx.UploadBPS = minRate(fx.UploadBPS, a.Kbps)
 			case ActionReturnStatus:
@@ -215,14 +239,16 @@ func (p *Plan) ApplyRequest(req *http.Request) RequestEffects {
 		if fx.Local.ContentType == "" && len(fx.Local.Body) > 0 {
 			fx.Local.ContentType = "text/plain; charset=utf-8"
 		}
-		fx.UploadBPS = 0 // nothing is uploaded
 	}
+	fx.Delay = min(fx.Delay, maxDelay)
 	return fx
 }
 
 // ApplyResponse applies the response-phase actions to the response headers
-// h (from upstream, or of a local answer).
-func (p *Plan) ApplyResponse(h http.Header) ResponseEffects {
+// h (from upstream, or of a local answer). hasBody says whether the response
+// carries a body at all (not for HEAD, 1xx, 204, 304): a download throttle
+// on one without is not a hit. Delays add up, to at most MaxDelayMS.
+func (p *Plan) ApplyResponse(h http.Header, hasBody bool) ResponseEffects {
 	var fx ResponseEffects
 	if p == nil {
 		return fx
@@ -246,6 +272,9 @@ func (p *Plan) ApplyResponse(h http.Header) ResponseEffects {
 			case ActionDelay:
 				fx.Delay += time.Duration(a.MS) * time.Millisecond
 			case ActionBandwidth:
+				if !hasBody {
+					continue
+				}
 				fx.DownloadBPS = minRate(fx.DownloadBPS, a.Kbps)
 			default:
 				continue
@@ -253,6 +282,7 @@ func (p *Plan) ApplyResponse(h http.Header) ResponseEffects {
 			p.hit(r, a.Type)
 		}
 	}
+	fx.Delay = min(fx.Delay, maxDelay)
 	return fx
 }
 

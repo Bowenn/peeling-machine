@@ -82,12 +82,15 @@ func (w *Watcher) Reload() error {
 }
 
 // Update runs f under the watcher's lock, so no poll reload interleaves
-// with it. f writes the file and applies what it wrote; when it succeeds the
+// with it. An edit of the file that the poll hasn't loaded yet is loaded
+// first, so f decides on the current state (and a version check in f sees
+// it). f writes the file and applies what it wrote; when it succeeds the
 // file's new mtime counts as loaded, so the next poll doesn't load the
 // caller's own write again.
 func (w *Watcher) Update(f func() error) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.checkLocked()
 	if err := f(); err != nil {
 		return err
 	}
@@ -104,6 +107,10 @@ func (w *Watcher) Update(f func() error) error {
 func (w *Watcher) Check() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.checkLocked()
+}
+
+func (w *Watcher) checkLocked() {
 	info, err := os.Stat(w.path)
 	if err != nil {
 		// Moved or removed: keep the current state and warn once per

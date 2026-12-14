@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"path"
@@ -145,7 +146,7 @@ func ParseFile(raw []byte) ([]Rule, error) {
 	if err := dec.Decode(&f); err != nil {
 		return nil, fmt.Errorf("parse rewrites: %w", err)
 	}
-	if dec.More() {
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
 		return nil, errors.New("parse rewrites: trailing data after the JSON object")
 	}
 	return Validate(f.Rules)
@@ -466,18 +467,21 @@ func parseTarget(s string) (*url.URL, error) {
 
 // --- matching ---
 
-func (m *Match) matches(method, hostport, urlPath string, h map[string][]string) bool {
-	if m.Method != "" && !strings.EqualFold(m.Method, method) {
+func (m *Match) matches(t Target) bool {
+	if m.Method != "" && !strings.EqualFold(m.Method, t.Method) {
 		return false
 	}
-	if m.Host != "" && !globMatch(m.Host, strings.ToLower(hostOnly(hostport))) {
+	if m.Host != "" && !globMatch(m.Host, strings.ToLower(hostOnly(t.Host))) {
 		return false
 	}
-	if m.Path != "" && !wideGlobMatch(m.Path, urlPath) {
+	if m.Path != "" && !wideGlobMatch(m.Path, t.Path) {
 		return false
 	}
 	for _, hm := range m.Headers {
-		vals := headerValues(h, hm.Name)
+		vals := headerValues(t.Header, hm.Name)
+		if strings.EqualFold(hm.Name, "Host") && t.HostHeader != "" {
+			vals = []string{t.HostHeader}
+		}
 		if len(vals) == 0 {
 			return false
 		}
