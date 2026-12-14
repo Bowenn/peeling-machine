@@ -94,6 +94,17 @@ func renderDetail(d *Detail, o renderOptions) string {
 		fmt.Fprintf(&b, "Held at a %s breakpoint (rule %d, hold %d) since %s; auto-releases at %s\n",
 			h.Phase, h.RuleID, h.ID, h.HeldAt.UTC().Format(time.RFC3339), h.ExpiresAt.UTC().Format(time.RFC3339))
 	}
+	if len(ex.Rewrites) > 0 {
+		parts := make([]string, len(ex.Rewrites))
+		for i, h := range ex.Rewrites {
+			name := ""
+			if h.Name != "" {
+				name = fmt.Sprintf(" %q", h.Name)
+			}
+			parts[i] = fmt.Sprintf("%s%s (%s)", h.RuleID, name, strings.Join(h.Actions, ", "))
+		}
+		fmt.Fprintf(&b, "Changed by rewrite rules: %s\n", strings.Join(parts, "; "))
+	}
 
 	anyRedacted := false
 	section := func(title string, h capture.Header, body []byte, truncated bool, dec *capture.DecodedBody, showBody bool) {

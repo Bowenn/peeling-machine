@@ -18,6 +18,9 @@ type Config struct {
 	UpstreamSOCKS5 string
 	ProxiesConfig  string
 	HoldTimeout    time.Duration
+	// Rewrites is the rewrite rules file (docs/rewrites.md); empty keeps
+	// rules in memory only.
+	Rewrites string
 }
 
 func Default() (Config, error) {

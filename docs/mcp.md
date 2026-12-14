@@ -155,7 +155,8 @@ sizes), `req_truncated` / `resp_truncated`, `error`, `replay_of`.
 
 ### `get_exchange`
 
-One exchange as readable text: request line, status, timing, error, the current breakpoint hold (if any), request
+One exchange as readable text: request line, status, timing, error, the current breakpoint hold (if any), the
+rewrite rules that changed it (if any: a mocked response says so here), request
 and response headers (sorted by name), and bodies.
 
 | Argument | Default | |

@@ -19,6 +19,7 @@ import (
 	"github.com/bowen/peeling-machine/internal/breakpoint"
 	"github.com/bowen/peeling-machine/internal/ca"
 	"github.com/bowen/peeling-machine/internal/capture"
+	"github.com/bowen/peeling-machine/internal/rewrite"
 	"github.com/bowen/peeling-machine/web"
 )
 
@@ -33,6 +34,8 @@ type Server struct {
 	Breakpoints *breakpoint.Manager
 	// Replayer backs the replay endpoints; nil makes them answer 503.
 	Replayer Replayer
+	// Rewrites backs /api/rewrites; nil makes it 503.
+	Rewrites *rewrite.Manager
 
 	http *http.Server
 
@@ -62,6 +65,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/held/{id}", s.getHeld)
 	mux.HandleFunc("POST /api/held/{id}/release", s.releaseHeld)
 	mux.HandleFunc("POST /api/held/{id}/abort", s.abortHeld)
+	mux.HandleFunc("GET /api/rewrites", s.getRewrites)
+	mux.HandleFunc("PUT /api/rewrites", s.putRewrites)
 	mux.HandleFunc("GET /api/stream", s.streamExchanges)
 	mux.HandleFunc("GET /api/ca", s.downloadCA)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
