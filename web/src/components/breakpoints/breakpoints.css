@@ -1,25 +1,5 @@
 /* ---------- Breakpoints + hold queue (A2) ---------- */
-.split.with-drawer {
-  grid-template-columns: minmax(420px, 38%) minmax(0, 1fr) 420px;
-}
-
-/* Narrow windows: the drawer floats over the detail pane instead. */
-@media (max-width: 1199px) {
-  .split.with-drawer {
-    grid-template-columns: minmax(420px, 45%) 1fr;
-    position: relative;
-  }
-  .split.with-drawer .bp-drawer {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: min(420px, 100%);
-    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.45);
-    z-index: 5;
-  }
-}
-
+/* Docked / floating placement is in views/views.css (.views-drawer). */
 .bp-drawer {
   min-height: 0;
   border-left: 1px solid var(--border);
@@ -258,19 +238,6 @@
   font-size: 10px;
   font-weight: 700;
   text-align: center;
-}
-.held-badge {
-  font-size: 9px;
-  font-weight: 700;
-  padding: 0 4px;
-  margin-left: 4px;
-  border-radius: 3px;
-  background: var(--yellow);
-  color: var(--bg);
-  vertical-align: 1px;
-}
-.held-badge.response {
-  background: var(--purple);
 }
 .row.held {
   box-shadow: inset 3px 0 0 var(--yellow);

@@ -4,7 +4,7 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 
 ## Status
 
-**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters) and C1 (read-only MCP) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
+**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B3 (alternate views) and C1 (read-only MCP) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
 
 - HTTP and HTTPS traffic routed through the proxy is captured with full headers and bodies (stored copy capped at 1 MiB per body, flagged `truncated`).
 - Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap. WebSocket (`ws://` / `wss://`) upgrades are tunneled; only the handshake is captured.
@@ -19,10 +19,11 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Breakpoints pause matching traffic before it goes upstream or before the response reaches the client. Held requests and responses can be inspected, edited, aborted, or released **in an order you choose**, which is how you reproduce race conditions in your own apps. Every hold auto-releases after a timeout.
 - Rewrite rules change matching traffic on the way through: set or remove request and response headers, send a request to another URL, add latency, limit bandwidth (real transfer speed, streams keep flowing), or answer locally with a status and a mock body. Rules live in a hot-reloaded JSON file (`--rewrites`) and are edited in the GUI's **⇄ Rules** panel, which also has one-click throttle profiles. See [Rewrite rules and throttling](#rewrite-rules-and-throttling).
 - The exchange list filters by method, status class or code, host glob, path, time window, state (live / held / done), "has body" and "errors only", from chips or a typed query (`host:*.api.dev status:5xx method:POST`). The filter lives in the URL, so a view is a shareable link; recent searches and named filters are kept in the browser. See [Filtering](#filtering).
+- Three views of the same filtered traffic: the **List**, a **Timeline** (a waterfall with one lane per host, bars placed by start time and duration, following live traffic) and **Domains** (a host → path → exchange tree with counts and error badges). See [Views](#views).
 - Captures live in memory (the newest 1000) by default, or with `--store=sqlite` in a SQLite database that survives restarts, with retention by row count and age. Either way the API searches them on the server with the same filter fields the GUI and the MCP tools use, and pages with `before_id`. See [Keeping history (SQLite)](#keeping-history-sqlite).
 - AI agents can read the captures through a read-only MCP server (`peeling-machine mcp`): search with filters, read headers and decoded bodies, get stats, wait for the next matching request. Secret headers are redacted by default. See [AI agents (MCP)](#ai-agents-mcp).
 
-Still planned, in three tracks: capture & network control (inbound SOCKS5, custom protocol decoders), UI/UX (views, toolbox, phone pairing), and third-party use (MCP write actions, HAR export, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned, in three tracks: capture & network control (inbound SOCKS5, custom protocol decoders), UI/UX (toolbox, phone pairing), and third-party use (MCP write actions, HAR export, VS Code extension). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -271,6 +272,16 @@ The bar under the toolbar filters the exchange list. Click chips (method, `2xx`�
 Commas inside one term mean OR; separate terms mean AND. Quote values with spaces: `path:"a b"`. A term that doesn't parse is underlined in red and ignored. The field names and meanings are the MCP server's (`path_contains:`, `content_type:`, `errored_only:true`, `last_seconds:300` work too), so a filter you build here describes the same exchanges to an agent.
 
 The query is kept in the page URL (`/?q=status%3A5xx`): copy the address bar, or **★ Saved → Copy link**, to share a view. **★ Saved** also lists recent searches and lets you save the current filter under a name; both live in this browser's `localStorage`.
+
+## Views
+
+The switcher in the toolbar (or the keys `1`, `2`, `3`) picks how the filtered exchanges are shown. All three share the filter bar, the selection and the detail pane: switching keeps the selected exchange and scrolls it into view. The view is kept in the URL (`?view=timeline`, next to `?q=`), so a link opens the same view.
+
+- **List**: newest first, one row per exchange. `↑` / `↓` move the selection.
+- **Timeline**: one lane per host (`host:port`), each exchange a bar from its start, as long as it took; overlapping calls stack into sub-rows. The colour is the status class: transport errors are outlined in red, a pending request is hollow, a streaming response has moving stripes with a tick per chunk, a held exchange is hatched (yellow at the request, purple at the response) with a dotted line to its auto-release, a mocked answer has a dashed orange outline, and a replay is linked to its original on hover. By default the timeline follows "now" over a 2 min window; dragging, scrolling sideways or zooming pins it, and **Live** (or `End` / `F`) resumes. Zoom with `Ctrl`/`⌘` + wheel, `+` / `−`, the window menu or the overview at the bottom; `0` fits everything, `Z` zooms to the selection, `R` switches the axis between clock time and time relative to the selection. Silences of 20 s or more are compressed to a short break (click it to expand). `←` / `→` and `↑` / `↓` move between bars, `[` / `]` by id. Click a lane header to fold it (`Alt`-click folds the others).
+- **Domains**: a tree of host → path (without the query string) → exchanges, each node with its count, 4xx / 5xx / ERR badges, live / held / rewritten / replay counters, the slowest finished call and the last activity. Rows never move under live traffic; new hosts and paths are added at the end. **Focus errors** (`E`) opens the paths with errors and folds the rest. **Collapse IDs** groups `/users/1` and `/users/2` as `/users/:id`; **Nest subdomains** puts `api.github.com` under `github.com` (IPs and `localhost` stay apart, and ports are never merged). Arrow keys walk the tree; `Shift` + `→` / `←` open or fold a whole subtree.
+
+Drag the edge between the view and the detail pane to resize it (double-click to reset); the width, the timeline zoom and the tree's folding are remembered in the browser.
 
 ## Keeping history (SQLite)
 
