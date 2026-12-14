@@ -1062,3 +1062,38 @@ kbd.k {
     animation: none;
   }
 }
+
+/* ---------- Load older (B2b) ---------- */
+.load-older {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text-dim);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.load-older > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.load-older .lo-btn {
+  padding: 2px 10px;
+  font-size: 12px;
+}
+.load-older .lo-err,
+.load-older .lo-wrap { white-space: normal; }
+.load-older .lo-err { color: var(--red); }
+.load-older .lo-note {
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  font-size: 11px;
+  cursor: help;
+}
+.load-older code { font-size: 11px; color: var(--text); }

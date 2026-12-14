@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type * as React from 'react';
+import type { ReactNode } from 'react';
 import type { Exchange } from '../types';
 import { isDone } from '../types';
 import { useNow } from '../useNow';
@@ -14,9 +15,11 @@ interface Props {
   selectedId: number | null;
   onSelect: (id: number | null) => void;
   onClearFilter?: () => void;
+  /** Shown below the rows (the "load older" control). */
+  footer?: ReactNode;
 }
 
-export function ListView({ exchanges, total, selectedId, onSelect, onClearFilter }: Props) {
+export function ListView({ exchanges, total, selectedId, onSelect, onClearFilter, footer }: Props) {
   const anyLive = exchanges.some((ex) => !isDone(ex));
   const now = useNow(anyLive, 1000);
   const body = useRef<HTMLDivElement>(null);
@@ -100,6 +103,7 @@ export function ListView({ exchanges, total, selectedId, onSelect, onClearFilter
           })}
         </div>
       )}
+      {footer}
     </div>
   );
 }

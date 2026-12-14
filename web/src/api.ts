@@ -7,6 +7,7 @@ import type {
   HoldResult,
   ReplayRequest,
 } from './types';
+import type { ServerFilter } from './filterQuery';
 
 // When bundled and served by Go, the app is same-origin as the API (:9090).
 // In Vite dev, Vite proxies /api → :9090 (see vite.config.ts). Either way
@@ -17,11 +18,41 @@ import type {
 // automatically by fetch and EventSource), or is added by the Vite proxy in
 // dev. See docs/api.md "Authentication".
 
+// The newest exchanges, without bodies (bodies_omitted; the detail pane
+// fetches them with getExchange).
 export async function listExchanges(limit = 500): Promise<Exchange[]> {
-  const r = await fetch(`/api/exchanges?limit=${limit}`);
+  const r = await fetch(`/api/exchanges?limit=${limit}&bodies=0`);
   if (!r.ok) throw new Error(`list exchanges: ${r.status}`);
   const j: { exchanges: Exchange[] } = await r.json();
   return j.exchanges ?? [];
+}
+
+export interface SearchPage {
+  exchanges: Exchange[]; // newest first, without bodies
+  total: number; // every match in range, before limit
+  store?: 'ring' | 'sqlite'; // which capture store answered
+}
+
+// Server-side search (GET /api/exchanges with a filter, see docs/api.md),
+// without bodies. beforeId pages towards older exchanges.
+export async function searchExchanges(
+  filter: ServerFilter,
+  opts: { beforeId?: number; afterId?: number; limit: number },
+  signal?: AbortSignal,
+): Promise<SearchPage> {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(filter)) {
+    if (v === undefined || v === '' || v === false) continue;
+    q.set(k, v === true ? '1' : String(v));
+  }
+  if (opts.beforeId) q.set('before_id', String(opts.beforeId));
+  if (opts.afterId) q.set('after_id', String(opts.afterId));
+  q.set('limit', String(opts.limit));
+  q.set('bodies', '0');
+  const r = await fetch(`/api/exchanges?${q}`, { signal });
+  if (!r.ok) throw await apiError(r, 'search');
+  const j: SearchPage = await r.json();
+  return { exchanges: j.exchanges ?? [], total: j.total ?? 0, store: j.store };
 }
 
 export async function getExchange(id: number): Promise<Exchange> {
@@ -66,10 +97,15 @@ export class ApiError extends Error {
 async function apiError(r: Response, what: string): Promise<ApiError> {
   let msg = `${what}: ${r.status}`;
   try {
-    const j: { error?: string } = await r.json();
-    if (j.error) msg = j.error;
+    const text = (await r.text()).trim();
+    try {
+      const j: { error?: string } = JSON.parse(text);
+      if (j.error) msg = j.error;
+    } catch {
+      if (text) msg = `${what}: ${text}`; // http.Error sends plain text
+    }
   } catch {
-    /* non-JSON error body */
+    /* no body */
   }
   return new ApiError(r.status, msg);
 }
