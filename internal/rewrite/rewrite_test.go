@@ -243,6 +243,7 @@ func TestApplyRewriteURL(t *testing.T) {
 
 func TestApplyTimingAndLocalAnswers(t *testing.T) {
 	req := newReq(t, "POST", "http://a.test/p")
+	req.Body = io.NopCloser(strings.NewReader("up"))
 	p := planFor(t, `{"rules":[
 		{"id":"slow","actions":[{"type":"delay","ms":100},{"type":"bandwidth","kbps":64},{"type":"bandwidth","kbps":8,"phase":"request"}]},
 		{"id":"slower","actions":[{"type":"delay","ms":50},{"type":"bandwidth","kbps":16},{"type":"delay","phase":"response","ms":30}]},
@@ -270,6 +271,12 @@ func TestApplyTimingAndLocalAnswers(t *testing.T) {
 
 	// Upload throttle without a local answer; return-status alone is a 200-less empty answer.
 	req = newReq(t, "PUT", "http://a.test/p")
+	p = planFor(t, `{"rules":[{"actions":[{"type":"bandwidth","kbps":8,"phase":"request"}]}]}`, req)
+	if fx := p.ApplyRequest(req); fx.UploadBPS != 0 || p.Hits() != nil {
+		t.Fatalf("upload throttle without a body: %+v %+v", fx, p.Hits())
+	}
+	req = newReq(t, "PUT", "http://a.test/p")
+	req.Body = io.NopCloser(strings.NewReader("up"))
 	p = planFor(t, `{"rules":[{"actions":[{"type":"bandwidth","kbps":8,"phase":"request"}]}]}`, req)
 	if fx := p.ApplyRequest(req); fx.UploadBPS != 1000 || fx.Local != nil {
 		t.Fatalf("upload: %+v", fx)

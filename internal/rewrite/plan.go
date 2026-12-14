@@ -178,6 +178,9 @@ func (p *Plan) ApplyRequest(req *http.Request) RequestEffects {
 			case ActionDelay:
 				fx.Delay += time.Duration(a.MS) * time.Millisecond
 			case ActionBandwidth:
+				if req.Body == nil || req.Body == http.NoBody {
+					continue // nothing to upload: not a hit
+				}
 				fx.UploadBPS = minRate(fx.UploadBPS, a.Kbps)
 			case ActionReturnStatus:
 				if fx.Local == nil {

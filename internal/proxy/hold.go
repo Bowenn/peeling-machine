@@ -15,6 +15,7 @@ import (
 
 	"github.com/bowen/peeling-machine/internal/breakpoint"
 	"github.com/bowen/peeling-machine/internal/capture"
+	"github.com/bowen/peeling-machine/internal/rewrite"
 )
 
 // Breakpoints pause exchanges at two seams, shared by the plain-HTTP path,
@@ -44,12 +45,13 @@ func target(req *http.Request) breakpoint.Target {
 }
 
 // forward runs the request-phase breakpoint for ex (if one matches), then
-// sends req upstream through roundTrip. On errHoldAborted, or an upstream
-// error, the exchange is finished; only the client still has to be told.
-func (s *Server) forward(ex *capture.Exchange, req *http.Request, upgrade bool) (*http.Response, error) {
+// sends req upstream through send (rewrite delay / throttle / local answer
+// from fx, then roundTrip). On errHoldAborted, or an upstream error, the
+// exchange is finished; only the client still has to be told.
+func (s *Server) forward(ex *capture.Exchange, req *http.Request, upgrade bool, fx rewrite.RequestEffects) (*http.Response, error) {
 	rule, ok := s.Breakpoints.Match(breakpoint.PhaseRequest, target(req))
 	if !ok {
-		return s.roundTrip(ex, req)
+		return s.send(ex, req, fx)
 	}
 
 	body := ex.ReqBody // written by this goroutine in beginExchange
@@ -86,8 +88,8 @@ func (s *Server) forward(ex *capture.Exchange, req *http.Request, upgrade bool) 
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
 		WroteRequest: func(httptrace.WroteRequestInfo) { d.Handoff() },
 	}))
-	resp, err := s.roundTrip(ex, req)
-	d.Handoff()
+	resp, err := s.send(ex, req, fx)
+	d.Handoff() // also covers a local answer, which writes nothing upstream
 	return resp, err
 }
 

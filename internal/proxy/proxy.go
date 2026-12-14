@@ -19,6 +19,7 @@ import (
 	"github.com/bowen/peeling-machine/internal/breakpoint"
 	"github.com/bowen/peeling-machine/internal/ca"
 	"github.com/bowen/peeling-machine/internal/capture"
+	"github.com/bowen/peeling-machine/internal/rewrite"
 	"github.com/bowen/peeling-machine/internal/transport"
 )
 
@@ -31,6 +32,8 @@ type Server struct {
 	Logger   *slog.Logger
 	// Breakpoints pauses matching exchanges (see hold.go); nil disables them.
 	Breakpoints *breakpoint.Manager
+	// Rewrites changes matching exchanges (see rewrite.go); nil disables them.
+	Rewrites *rewrite.Manager
 
 	http *http.Server
 }
@@ -89,7 +92,7 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := s.forward(ex, out, upgrade)
+	resp, plan, err := s.requestPhase(ex, out, upgrade)
 	if errors.Is(err, errHoldAborted) {
 		panic(http.ErrAbortHandler) // drop the client connection
 	}
@@ -101,7 +104,7 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		s.tunnelUpgradeHTTP(w, ex, resp)
 		return
 	}
-	resp, handoff, err := s.holdResponse(ex, out, resp)
+	resp, handoff, err := s.responsePhase(ex, out, resp, plan)
 	if err != nil {
 		panic(http.ErrAbortHandler)
 	}
@@ -229,7 +232,7 @@ func (s *Server) serveDecrypted(ctx context.Context, conn net.Conn, authority st
 		if berr != nil {
 			return
 		}
-		resp, err := s.forward(ex, req, upgrade)
+		resp, plan, err := s.requestPhase(ex, req, upgrade)
 		if errors.Is(err, errHoldAborted) {
 			return // closing the conn is the abort
 		}
@@ -258,7 +261,7 @@ func (s *Server) serveDecrypted(ctx context.Context, conn net.Conn, authority st
 			return
 		}
 
-		resp, handoff, err := s.holdResponse(ex, req, resp)
+		resp, handoff, err := s.responsePhase(ex, req, resp, plan)
 		if err != nil {
 			return
 		}
@@ -326,7 +329,8 @@ func (s *Server) liveCapture(ex *capture.Exchange, status int, hdr http.Header) 
 // it as a new exchange whose ReplayOf is replayOf (0 for none). It is the
 // request-reissuing path behind the API's replay endpoints and goes through
 // the same seams as live traffic: beginExchange (capture, http.NoBody for an
-// empty body, hop-by-hop stripping) and the upstream RoundTripper.
+// empty body, hop-by-hop stripping), rewrites, breakpoints and the upstream
+// RoundTripper.
 //
 // Upgrades are not tunneled: Upgrade/Connection are stripped like any other
 // hop-by-hop header. The response body is read only up to the capture cap —
@@ -340,11 +344,11 @@ func (s *Server) Replay(req *http.Request, replayOf uint64) *capture.Exchange {
 	if err != nil {
 		return ex
 	}
-	resp, err := s.forward(ex, req, false)
+	resp, plan, err := s.requestPhase(ex, req, false)
 	if err != nil {
 		return ex
 	}
-	resp, handoff, err := s.holdResponse(ex, req, resp)
+	resp, handoff, err := s.responsePhase(ex, req, resp, plan)
 	if err != nil {
 		return ex
 	}
