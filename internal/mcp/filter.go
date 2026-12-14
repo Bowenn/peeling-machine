@@ -20,7 +20,7 @@ type SearchRequest struct {
 	BeforeID uint64 // > 0: only ids below it (paging)
 	AfterID  uint64 // > 0: only ids above it
 	Limit    int    // > 0: cap on the result; total still counts every match
-	NoBodies bool   // bodies are not needed (summaries without sizes, stats)
+	NoBodies bool   // bodies are not needed (summaries, stats): sizes come in ReqSize / RespSize
 }
 
 // Searcher finds exchanges, newest first.

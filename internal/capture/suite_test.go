@@ -227,7 +227,11 @@ func searchFixture(t *testing.T, s Store, base time.Time) map[string]uint64 {
 		ex.StartedAt = base.Add(-sp.age)
 		s.SetReqBody(ex, []byte("req-"+sp.name), 1<<20)
 		if sp.status != 0 {
-			s.SetResponse(ex, &http.Response{StatusCode: sp.status, Header: http.Header{"Content-Type": {sp.ctype}}}, []byte("resp-"+sp.name), 1<<20)
+			body := []byte("resp-" + sp.name)
+			if sp.name == "api-post" {
+				body = nil // a 201 without a body, for has_body
+			}
+			s.SetResponse(ex, &http.Response{StatusCode: sp.status, Header: http.Header{"Content-Type": {sp.ctype}}}, body, 1<<20)
 		}
 		if sp.err != "" {
 			s.SetError(ex, errors.New(sp.err))
@@ -263,7 +267,25 @@ func TestSuiteSearch(t *testing.T) {
 			{"host list case", Filter{Host: "OTHER.dev, localhost"}, []string{"sse", "other-404"}},
 			{"method list", Filter{Method: "post,put"}, []string{"put", "api-post"}},
 			{"method lower recorded", Filter{Method: "GET"}, []string{"sse", "err", "other-404", "api-users", "root"}},
-			{"status exact", Filter{Status: 404}, []string{"other-404"}},
+			{"status exact", Filter{Status: "404"}, []string{"other-404"}},
+			{"status class", Filter{Status: "5xx"}, []string{"put", "sse"}},
+			{"status list", Filter{Status: "404, 5XX"}, []string{"put", "sse", "other-404"}},
+			{"status ranges", Filter{Status: "200-200,400-403,404-404"}, []string{"other-404", "api-users", "root"}},
+			{"status list and max", Filter{Status: "2xx,5xx", StatusMax: 501}, []string{"put", "api-post", "api-users", "root"}},
+			{"status zero is unset", Filter{Status: "0"}, []string{"live", "put", "sse", "err", "other-404", "api-post", "api-users", "root"}},
+			{"state done", Filter{State: "done"}, []string{"put", "sse", "err", "other-404", "api-post", "api-users", "root"}},
+			{"state live", Filter{State: "live"}, []string{"live"}},
+			{"state pending", Filter{State: "Pending"}, []string{"live"}},
+			{"state held or receiving", Filter{State: "held,receiving"}, nil},
+			{"state list", Filter{State: "pending,done", Host: "api.example.com"}, []string{"live", "put", "api-post", "api-users"}},
+			{"has body", Filter{HasBody: true}, []string{"put", "sse", "other-404", "api-users", "root"}},
+			{"has body scanned", Filter{HasBody: true, Host: "api.example.com"}, []string{"put", "api-users"}},
+			{"state scanned", Filter{State: "live", PathContains: "users"}, []string{"live"}},
+			{"query", Filter{Query: "users status:5xx"}, []string{"put"}},
+			{"query status and time", Filter{Query: "status:404,2xx last:45m"}, []string{"other-404", "api-post", "api-users"}},
+			{"query state sql only", Filter{Query: "is:live"}, []string{"live"}},
+			{"query has body", Filter{Query: "has:body type:json type:charset"}, []string{"api-users"}},
+			{"query and fields", Filter{Query: "host:api.example.com", Method: "PUT"}, []string{"put"}},
 			{"status range", Filter{StatusMin: 500, StatusMax: 599}, []string{"put", "sse"}},
 			{"status min only", Filter{StatusMin: 201}, []string{"put", "sse", "other-404", "api-post"}},
 			{"path folded", Filter{PathContains: "/users"}, []string{"live", "put", "api-post", "api-users"}},
@@ -314,17 +336,29 @@ func TestSuiteSearch(t *testing.T) {
 		}
 
 		// NoBodies drops bodies but keeps headers.
-		p, _ = s.Search(Query{NoBodies: true, Filter: Filter{Status: 404}})
+		p, _ = s.Search(Query{NoBodies: true, Filter: Filter{Status: "404"}})
 		if len(p.Exchanges) != 1 || p.Exchanges[0].RespBody != nil || p.Exchanges[0].ReqBody != nil ||
 			p.Exchanges[0].RespHeaders.Get("Content-Type") != "text/plain" {
 			t.Fatalf("no bodies: %+v", p.Exchanges)
+		}
+		// ... and says so, with the captured sizes.
+		if e := p.Exchanges[0]; !e.BodiesOmitted || e.ReqSize != len("req-other-404") || e.RespSize != len("resp-other-404") {
+			t.Fatalf("no bodies: omitted=%v sizes %d/%d", e.BodiesOmitted, e.ReqSize, e.RespSize)
+		}
+		p, _ = s.Search(Query{NoBodies: true, Filter: Filter{HasBody: true, Host: "api.example.com"}})
+		if !slices.Equal(ids(p.Exchanges), []uint64{x["put"], x["api-users"]}) {
+			t.Fatalf("no bodies + has_body: %v", ids(p.Exchanges))
+		}
+		if p, _ = s.Search(Query{}); p.Exchanges[0].BodiesOmitted {
+			t.Fatal("bodies_omitted set on a full snapshot")
 		}
 		if got, _ := s.Get(x["other-404"]); string(got.RespBody) != "resp-other-404" {
 			t.Fatalf("NoBodies leaked into the stored exchange: %q", got.RespBody)
 		}
 
 		// Bad filters are errors, not empty results.
-		for _, f := range []Filter{{Host: "["}, {Since: "yesterday"}, {StatusMin: 500, StatusMax: 400}, {LastSeconds: -1}} {
+		for _, f := range []Filter{{Host: "["}, {Since: "yesterday"}, {StatusMin: 500, StatusMax: 400}, {LastSeconds: -1},
+			{Status: "4x"}, {Status: "500-400"}, {Status: "abc"}, {Status: "-1"}, {Status: "0-5"}, {State: "running"}, {Query: "hots:x"}, {Query: "status:4x"}} {
 			if _, err := s.Search(Query{Filter: f}); err == nil {
 				t.Errorf("filter %+v: want error", f)
 			}

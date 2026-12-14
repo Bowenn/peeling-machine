@@ -11,6 +11,7 @@ import {
   type FilterModel,
 } from './filterQuery';
 import type { Exchange } from './types';
+import shared from '../../internal/capture/testdata/query_cases.json';
 
 function ex(over: Partial<Exchange> = {}): Exchange {
   return {
@@ -285,35 +286,73 @@ describe('compileFilter', () => {
 });
 
 describe('toServerFilter', () => {
-  it('maps onto the MCP Filter', () => {
+  it('maps onto the server Filter', () => {
     const { model: m } = parseQuery(
-      'host:*.a.dev,b.dev method:POST,PUT status:5xx path:/x type:json is:error last:10m since:2026-12-12T21:00:00Z',
+      'host:*.a.dev,b.dev method:POST,PUT status:5xx,404 path:/x type:json state:held,live has:body is:error last:10m since:2026-12-12T21:00:00Z',
     );
     expect(toServerFilter(m)).toEqual({
       filter: {
         host: '*.a.dev,b.dev',
         method: 'POST,PUT',
-        status_min: 500,
-        status_max: 599,
+        status: '5xx,404',
         path_contains: '/x',
         content_type: 'json',
+        state: 'held,live',
+        has_body: true,
         errored_only: true,
         last_seconds: 600,
         since: '2026-12-12T21:00:00Z',
       },
       complete: true,
     });
-    expect(toServerFilter(parseQuery('status:404').model).filter).toEqual({ status: 404 });
+    expect(toServerFilter(parseQuery('status:404').model).filter).toEqual({ status: '404' });
+    expect(toServerFilter(emptyFilter()).filter).toEqual({});
   });
 
-  it('flags what the server cannot do yet', () => {
-    expect(toServerFilter(parseQuery('foo').model).complete).toBe(false);
-    expect(toServerFilter(parseQuery('state:held').model).complete).toBe(false);
-    expect(toServerFilter(parseQuery('has:body').model).complete).toBe(false);
-    expect(toServerFilter(parseQuery('path:/a path:/b').model).complete).toBe(false);
-    const multi = toServerFilter(parseQuery('status:404,5xx').model);
-    expect(multi).toEqual({ filter: { status_min: 404, status_max: 599 }, complete: false });
+  it('sends bare words and extra path / type terms as a query', () => {
+    expect(toServerFilter(parseQuery('path:/a path:/b type:json type:utf "a b" login').model)).toEqual({
+      filter: { path_contains: '/a', content_type: 'json', query: 'path:/b type:utf "a b" login' },
+      complete: true,
+    });
+    // Invalid terms are ignored locally, so they are not sent either.
+    expect(toServerFilter(parseQuery('hots:x status:404').model).filter).toEqual({ status: '404' });
   });
+});
+
+// The cases the Go side runs too (internal/capture/query_test.go), so the
+// typed query means the same in the GUI and in Filter.query on the server.
+describe('shared query cases', () => {
+  const now = Date.parse(shared.now);
+  const all: Exchange[] = shared.exchanges.map((e) =>
+    ex({
+      id: e.id,
+      method: e.method,
+      host: e.host,
+      path: e.path,
+      status: e.status,
+      state: e.state as Exchange['state'],
+      error: 'error' in e ? e.error : undefined,
+      resp_headers: 'content_type' in e && e.content_type ? [['Content-Type', e.content_type]] : [],
+      resp_body: e.body ? 'eA==' : undefined,
+      started_at: new Date(now - e.age_s * 1000).toISOString(),
+    }),
+  );
+  for (const c of shared.cases) {
+    it(c.q === '' ? '(empty)' : c.q, () => {
+      const { model, errors } = parseQuery(c.q);
+      if ('error' in c && c.error) {
+        expect(errors.length).toBeGreaterThan(0);
+        return;
+      }
+      expect(errors).toEqual([]);
+      const match = compileFilter(model, now);
+      const got = all.filter(match).map((e) => e.id).sort((a, b) => a - b);
+      expect(got).toEqual([...(c.ids ?? [])].sort((a, b) => a - b));
+      // Body-less snapshots (bodies=0) match the same way.
+      const bare = all.map((e) => ({ ...e, resp_body: undefined, bodies_omitted: true, resp_size: e.resp_body ? 1 : 0 }));
+      expect(bare.filter(match).map((e) => e.id).sort((a, b) => a - b)).toEqual(got);
+    });
+  }
 });
 
 describe('search history', () => {

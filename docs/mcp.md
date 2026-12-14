@@ -138,13 +138,16 @@ filters. Every filter that is set must match.
 | --- | --- | --- |
 | `host` | string | host glob, case-insensitive, against the hostname without port: `api.example.com`, `*.example.com` (subdomains only), `*example.com` (the domain and its subdomains). With a port (`localhost:3000`) it matches `host:port`. Comma-separate several globs to match any of them. Same glob rules as [`proxies.md`](proxies.md) |
 | `method` | string | method, case-insensitive; comma-separated list allowed (`POST,PUT`) |
-| `status` | integer | exact status code |
-| `status_min`, `status_max` | integer | status range, inclusive (`400`–`499` for all 4xx). An exchange with no status (in flight, or failed) never matches a status filter |
+| `status` | string or integer | status codes, comma-separated, any matches: exact codes, classes and inclusive ranges (`"404,5xx,400-403"`). A plain number (`404`) still works |
+| `status_min`, `status_max` | integer | status range, inclusive (`400`–`499` for all 4xx), ANDed with `status`. An exchange with no status (in flight, or failed) never matches a status filter |
 | `path_contains` | string | case-insensitive substring of the path and query string |
 | `content_type` | string | case-insensitive substring of the response `Content-Type` |
+| `state` | string | lifecycle state, comma-separated, any matches: `pending`, `receiving`, `held`, `done`, or `live` (not `done` yet) |
+| `has_body` | boolean | only exchanges with a non-empty captured response body |
 | `errored_only` | boolean | only exchanges whose upstream round trip failed (`error` set, status 0) |
 | `since`, `until` | string | RFC 3339 times; started at or after `since`, before `until` |
 | `last_seconds` | integer | started within the last N seconds |
+| `query` | string | a filter in the GUI's query syntax, ANDed with the rest: `host:*.api.dev method:POST status:4xx,5xx path:/users type:json state:live is:error has:body last:5m` plus bare words (substring of host, path or status). A search typed in the GUI's filter bar can be passed verbatim. A term that doesn't parse is a tool error. A `last:` inside `query` is evaluated on the instance's clock |
 
 These are the API's search parameters ([`api.md`](api.md#get-apiexchanges))
 and the GUI's filter fields: one model (`capture.Filter`) for all three. The
@@ -167,7 +170,7 @@ Newest-first summaries of matching exchanges.
 Returns `total` (all matches), `returned`, and `exchanges`: `id`,
 `started_at`, `method`, `url`, `status`, `state` (`pending` / `receiving` / `held` /
 `done`), `duration_ms`, `content_type`, `req_bytes` / `resp_bytes` (captured
-sizes), `req_truncated` / `resp_truncated`, `error`, `replay_of`.
+sizes; the list is fetched without bodies, `bodies=0`, which reports them), `req_truncated` / `resp_truncated`, `error`, `replay_of`.
 
 ### `get_exchange`
 

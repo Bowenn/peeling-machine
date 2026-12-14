@@ -5,7 +5,7 @@ import { listExchanges, openLiveStream } from './api';
 
 export type Status = 'connecting' | 'live' | 'error';
 
-const MAX_KEPT = 1000;
+export const MAX_KEPT = 1000;
 const BATCH_MS = 50;
 
 // Only for servers without `rev` (they have no 'held' state either).
@@ -16,8 +16,13 @@ const STATE_RANK = { pending: 0, held: 0, receiving: 1, done: 2 } as const;
 // when both have it: a breakpoint hold sends state back (held → pending), so
 // state alone can't. Older servers: snapshots only move forward (pending →
 // receiving → done, bodies only grow).
-function notOlder(a: Exchange, b: Exchange): boolean {
-  if (a.rev !== undefined && b.rev !== undefined) return b.rev >= a.rev;
+// Of two snapshots at the same rev, one with bodies beats one without (a
+// bodies=0 backfill must not blank a frame that carried them).
+export function notOlder(a: Exchange, b: Exchange): boolean {
+  if (a.rev !== undefined && b.rev !== undefined) {
+    if (b.rev !== a.rev) return b.rev > a.rev;
+    return !b.bodies_omitted || !!a.bodies_omitted;
+  }
   const ra = STATE_RANK[a.state ?? 'done'];
   const rb = STATE_RANK[b.state ?? 'done'];
   if (ra !== rb) return rb > ra;
@@ -105,7 +110,8 @@ export function backfillOnOpen(
 }
 
 // Subscribes to /api/stream?live=1 (exchanges appear when they start and
-// update while they stream) and backfills with /api/exchanges. Exchanges are
+// update while they stream) and backfills with /api/exchanges (bodies=0:
+// stream frames carry bodies, backfilled snapshots don't). Exchanges are
 // kept newest-first in state. Frames are batched for BATCH_MS so a burst of
 // updates costs one render. A timer, not requestAnimationFrame: rAF is paused
 // in hidden tabs, which would freeze the list until the tab is shown again.

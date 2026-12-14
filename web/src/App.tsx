@@ -10,6 +10,9 @@ import { HarButtons } from './components/har/HarButtons';
 import { useLiveExchanges } from './useLiveExchanges';
 import { useFilterQuery } from './filterState';
 import { useFilteredExchanges } from './useFilteredExchanges';
+import { mergeForDisplay, useHistoryPages } from './history';
+import { useFullExchange } from './useFullExchange';
+import { LoadOlder } from './views/LoadOlder';
 import { clearExchanges } from './api';
 import type { Exchange } from './types';
 import { ListView } from './views/ListView';
@@ -22,14 +25,18 @@ import { useMedia } from './views/hooks';
 import './views/views.css';
 
 export function App() {
-  const { exchanges, status, clear, refresh } = useLiveExchanges();
+  const { exchanges: live, status, clear, refresh } = useLiveExchanges();
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const filter = useFilterQuery();
+  // Older pages of history (B2b) live apart from the live list; the views
+  // see both, merged by id.
+  const history = useHistoryPages(live, filter.model);
+  const exchanges = useMemo(() => mergeForDisplay(live, history.older), [live, history.older]);
   const [editSource, setEditSource] = useState<Exchange | null>(null);
   // The replay response can beat its SSE event; keep it so selecting the new
   // exchange shows it right away.
   const [lastReplay, setLastReplay] = useState<Exchange | null>(null);
-  const queue = useHoldQueue(exchanges);
+  const queue = useHoldQueue(live);
   const [bpOpen, setBpOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [view, setView] = useViewState();
@@ -48,6 +55,9 @@ export function App() {
   const selected: Exchange | undefined =
     exchanges.find((e) => e.id === selectedId) ??
     (lastReplay?.id === selectedId ? lastReplay : undefined);
+  // Listed exchanges may come without bodies (bodies=0); fetch them for the
+  // detail pane.
+  const full = useFullExchange(selected);
 
   const onReplayed = (ex: Exchange) => {
     setLastReplay(ex);
@@ -62,6 +72,7 @@ export function App() {
     selectedId,
     onSelect: setSelectedId,
     onClearFilter: clearFilter,
+    footer: <LoadOlder history={history} shown={filtered.length} />,
   };
   // A selection the filter hides keeps its detail pane, with a note. (A replay
   // that hasn't arrived on the stream yet is not in `exchanges` at all.)
@@ -89,6 +100,7 @@ export function App() {
         onClear={async () => {
           await clearExchanges();
           clear();
+          history.reset();
           setSelectedId(null);
           await refresh();
         }}
@@ -112,7 +124,9 @@ export function App() {
         }
         detail={
           <ExchangeDetail
-            exchange={selected}
+            exchange={full.exchange}
+            bodiesLoading={full.loading}
+            bodiesError={full.error}
             originalAvailable={
               !!selected?.replay_of && exchanges.some((e) => e.id === selected.replay_of)
             }

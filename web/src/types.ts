@@ -56,6 +56,12 @@ export interface Exchange {
   hold?: HoldInfo; // while state is 'held'
   holds?: HoldRecord[]; // finished holds, oldest first
   rewrites?: RewriteHit[]; // rewrite rules that changed this exchange
+  // Set when the snapshot was fetched without bodies (?bodies=0): req_body,
+  // resp_body and resp_timing are absent and req_size / resp_size give the
+  // captured lengths. The detail pane fetches the full exchange.
+  bodies_omitted?: boolean;
+  req_size?: number;
+  resp_size?: number;
   // Change counter: of two snapshots of one exchange, the higher rev is newer.
   // Absent on servers that predate breakpoints.
   rev?: number;

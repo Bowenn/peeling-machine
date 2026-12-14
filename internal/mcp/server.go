@@ -146,6 +146,10 @@ func mustSchema[T any](edit func(*jsonschema.Schema)) *jsonschema.Schema {
 	if err != nil {
 		panic(err)
 	}
+	// Filter.Status is a StatusList: a string, or a number as before lists.
+	if p := s.Properties["status"]; p != nil {
+		p.Type, p.Types = "", []string{"string", "integer"}
+	}
 	if edit != nil {
 		edit(s)
 	}
@@ -188,7 +192,7 @@ func (h *handlers) list(ctx context.Context, _ *mcp.CallToolRequest, in ListInpu
 		limit = defaultListLimit
 	}
 	limit = min(limit, maxListLimit)
-	exs, total, err := h.search.Search(ctx, SearchRequest{Filter: in.Filter, BeforeID: in.BeforeID, Limit: limit})
+	exs, total, err := h.search.Search(ctx, SearchRequest{Filter: in.Filter, BeforeID: in.BeforeID, Limit: limit, NoBodies: true})
 	if err != nil {
 		return nil, ListOutput{}, err
 	}

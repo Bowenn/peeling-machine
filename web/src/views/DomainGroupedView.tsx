@@ -43,9 +43,11 @@ export interface DomainTreeProps {
   onClearFilter?: () => void;
   /** Override the width rule. */
   mode?: 'wide' | 'mid' | 'compact';
+  /** Shown below the tree (the "load older" control). */
+  footer?: React.ReactNode;
 }
 
-export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onClearFilter, mode: modeProp }: DomainTreeProps) {
+export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onClearFilter, mode: modeProp, footer }: DomainTreeProps) {
   const [st, setSt] = useStoredState<TreeSettings>('pm.tree', DEFAULTS);
   const [rootRef, rootSize] = useSize<HTMLDivElement>();
   const [rowsRef, rowsSize, rowsEl] = useSize<HTMLDivElement>();
@@ -384,6 +386,7 @@ export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onCl
           </div>
         </div>
       )}
+      {footer}
     </div>
   );
 }

@@ -49,7 +49,7 @@ func TestSuiteInsert(t *testing.T) {
 			if !ok || !ex.Imported || ex.Host != "imported.example" || string(ex.RespBody) != "{}" || !ex.StartedAt.Equal(started) {
 				t.Fatalf("%s: Get = %+v %v", stage, ex, ok)
 			}
-			p, err := s.Search(Query{Filter: Filter{Host: "imported.example", Status: 201}})
+			p, err := s.Search(Query{Filter: Filter{Host: "imported.example", Status: "201"}})
 			if err != nil || p.Total != 1 || p.Exchanges[0].ID != got.ID {
 				t.Fatalf("%s: search = %+v %v", stage, p, err)
 			}
