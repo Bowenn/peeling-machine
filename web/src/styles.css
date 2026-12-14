@@ -305,6 +305,15 @@ pre,
   font-size: 11px;
 }
 
+.hidden-note {
+  margin-top: 6px;
+  padding: 3px 8px;
+  border-left: 2px solid var(--yellow);
+  background: rgba(224, 175, 104, 0.08);
+  color: var(--yellow);
+  font-size: 11px;
+}
+
 .meta-line .error {
   color: var(--red);
 }

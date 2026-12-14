@@ -493,6 +493,22 @@ kbd.k {
   font-size: 10px;
 }
 .pmv .axis .gapl:hover { color: var(--text); }
+/* a gap the user opened: a dashed bracket along the axis bottom; click to compress it again */
+.pmv .axis .gapo {
+  position: absolute;
+  bottom: 0;
+  height: 6px;
+  padding: 0;
+  border: 1px dashed var(--text-dim);
+  border-bottom: 0;
+  background: transparent;
+  opacity: 0.6;
+}
+.pmv .axis .gapo:hover {
+  opacity: 1;
+  border-color: var(--accent);
+  background: rgba(122, 162, 247, 0.12);
+}
 
 .lanes {
   position: relative;
@@ -697,6 +713,18 @@ kbd.k {
   background: var(--bg);
   box-shadow: inset 0 0 0 1px var(--bar-wait);
 }
+/* response-phase hold: solid status colour until the headers arrived */
+.b .pre {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--bar-2xx);
+}
+.b .pre.c1 { background: var(--bar-1xx); }
+.b .pre.c3 { background: var(--bar-3xx); }
+.b .pre.c4 { background: var(--yellow); }
+.b .pre.c5 { background: var(--red); }
 .b .hseg {
   position: absolute;
   top: 0;
@@ -733,6 +761,12 @@ kbd.k {
   top: -5px;
   height: 9px;
   border-right: 1px solid var(--hold-req);
+}
+.hx.resp {
+  border-top-color: var(--hold-resp);
+}
+.hx.resp::after {
+  border-right-color: var(--hold-resp);
 }
 .hxl {
   position: absolute;

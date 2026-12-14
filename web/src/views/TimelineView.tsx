@@ -7,7 +7,7 @@ import {
   barColor, barKind, durationMs, endMs, formatClock, formatMinSec, formatMs, isLive, isMocked, isoMs,
   isRewritten, methodTone, startMs, statusText, statusTone,
 } from './exchange';
-import { findGaps, formatWindow, makeScale, tickFrac, ticks, type Scale } from './timeScale';
+import { findGaps, formatWindow, makeScale, tickFrac, ticks, type Gap, type Scale } from './timeScale';
 import {
   TL, groupByHost, layoutLanes, orderLanes, shortPath, type BarGeom, type LaneGeom, type LaneSort,
 } from './laneLayout';
@@ -83,12 +83,16 @@ export function TimelineView(props: TimelineProps) {
   // ---- window + scale
   const w1 = following ? now + (span * TL.FOLLOW_PAD) / W : pinnedEnd!;
   const w0 = w1 - span;
-  const gaps = useMemo(
-    () => (st.gaps ? findGaps(exchanges, now, openGaps) : []),
+  // Every idle gap; the ones the user opened are drawn at true scale with a
+  // marker that compresses them again.
+  const allGaps = useMemo(
+    () => (st.gaps ? findGaps(exchanges, now) : []),
     // gaps only depend on `now` through live exchanges
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [exchanges, st.gaps, openGaps, anyLive ? now : 0],
+    [exchanges, st.gaps, anyLive ? now : 0],
   );
+  const gaps = useMemo(() => allGaps.filter((g) => !openGaps.has(g.from)), [allGaps, openGaps]);
+  const openedGaps = useMemo(() => allGaps.filter((g) => openGaps.has(g.from)), [allGaps, openGaps]);
   const scale = useMemo(() => makeScale(w0, w1, W, gaps), [w0, w1, W, gaps]);
   const grid = useMemo(() => ({ step: ticks(scale).step }), [scale]);
 
@@ -406,7 +410,15 @@ export function TimelineView(props: TimelineProps) {
         cursorX={cursorX}
         relFrom={relFrom}
         selStart={sel ? startMs(sel) : null}
-        onGap={(from) => setOpenGaps((s) => new Set(s).add(from))}
+        opened={openedGaps}
+        onGap={(from, open) =>
+          setOpenGaps((s) => {
+            const n = new Set(s);
+            if (open) n.add(from);
+            else n.delete(from);
+            return n;
+          })
+        }
         onPointerDown={onPanDown}
         onPointerMove={onPanMove}
         onPointerUp={onPanUp}
@@ -478,14 +490,17 @@ export function TimelineView(props: TimelineProps) {
 
 // ============================================================ axis
 function Axis({
-  scale, now, cursorX, relFrom, selStart, onGap, ...pan
+  scale, now, cursorX, relFrom, selStart, opened, onGap, ...pan
 }: {
   scale: Scale;
   now: number;
   cursorX: number | null;
   relFrom: number | null;
   selStart: number | null;
-  onGap: (from: number) => void;
+  /** gaps the user opened (drawn at true scale) */
+  opened: readonly Gap[];
+  /** open (true) or compress again (false) the gap starting at `from` */
+  onGap: (from: number, open: boolean) => void;
   onPointerDown: (e: React.PointerEvent) => void;
   onPointerMove: (e: React.PointerEvent) => void;
   onPointerUp: (e: React.PointerEvent) => void;
@@ -523,11 +538,26 @@ function Axis({
           className="gapl"
           style={{ left: g.x0, width: g.x1 - g.x0 }}
           title={`${formatMinSec(g.to - g.from)} idle, compressed. Click to show at true scale.`}
-          onClick={() => onGap(g.from)}
+          onClick={() => onGap(g.from, true)}
         >
           {formatMinSec(g.to - g.from)}
         </button>
       ))}
+      {opened.map((g) => {
+        const x0 = Math.max(0, scale.x(g.from));
+        const x1 = Math.min(scale.width, scale.x(g.to));
+        if (x1 - x0 < 8) return null;
+        return (
+          <button
+            key={g.from}
+            type="button"
+            className="gapo"
+            style={{ left: x0, width: x1 - x0 }}
+            title={`${formatMinSec(g.to - g.from)} idle, shown at true scale. Click to compress it again.`}
+            onClick={() => onGap(g.from, false)}
+          />
+        );
+      })}
       {nowX >= 0 && nowX <= scale.width && (
         <span className="nowf" style={{ left: nowX }}>
           now
@@ -705,6 +735,13 @@ function Bar({
     })
     .filter((h) => h.width > 0);
 
+  // response-phase hold: the headers arrived at held_at, so the bar is solid
+  // status colour up to there, then the purple hatch
+  const preW =
+    e.state === 'held' && e.hold?.phase === 'response' && e.status
+      ? Math.max(0, Math.min(w, scale.x(isoMs(e.hold.held_at)) - x))
+      : 0;
+
   const aria = `${e.method} ${e.host}${e.path}, ${statusText(e)}, ${formatMs(ms)} ms${e.state !== 'done' ? `, ${e.state}` : ''}`;
   const room = Math.min(150, g.room, width - (x + w + 5) - 4);
   const end = x + w;
@@ -717,7 +754,7 @@ function Bar({
     if (xe > end + 6) {
       holdExt = (
         <>
-          <i className="hx" style={{ left: end, top: y + 8, width: xe - end, borderColor: e.hold.phase === 'response' ? 'var(--hold-resp)' : undefined }} />
+          <i className={e.hold.phase === 'response' ? 'hx resp' : 'hx'} style={{ left: end, top: y + 8, width: xe - end }} />
           {xe - end > 70 && (
             <span className="hxl" style={{ left: end + 8, top: y }}>
               auto-release {formatMinSec(exp - now)}
@@ -735,7 +772,7 @@ function Bar({
         className={cls.join(' ')}
         aria-label={aria}
         aria-pressed={selected}
-        style={{ left: x, top: y, width: w }}
+        style={{ left: x, top: y, width: w, paddingLeft: preW > 1 ? preW + 6 : undefined }}
         onClick={(ev) => {
           ev.stopPropagation();
           onSelect(e.id);
@@ -746,6 +783,7 @@ function Bar({
         onBlur={onLeave}
       >
         {waitW > 1 && <i className="wait" style={{ width: waitW }} />}
+        {preW > 1 && <i className={`pre c${Math.min(5, Math.floor(e.status / 100))}`} style={{ width: preW }} />}
         {oldHolds.map((h, i) => (
           <i key={i} className="hseg" style={h} />
         ))}

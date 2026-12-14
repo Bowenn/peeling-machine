@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Exchange } from './types';
+import { isDone } from './types';
 import { listExchanges, openLiveStream } from './api';
 
 export type Status = 'connecting' | 'live' | 'error';
@@ -22,6 +23,17 @@ function notOlder(a: Exchange, b: Exchange): boolean {
   if (ra !== rb) return rb > ra;
   if (rb === STATE_RANK.done) return true;
   return (b.resp_body?.length ?? 0) >= (a.resp_body?.length ?? 0);
+}
+
+// Keeps the newest MAX_KEPT exchanges, plus any older one still in flight or
+// held at a breakpoint: those are still in the hold queue (or still
+// streaming), so they must stay selectable until they finish. Once one is
+// done it goes with the next trim.
+export function trimKept(list: Exchange[], max = MAX_KEPT): Exchange[] {
+  if (list.length <= max) return list;
+  const out = list.slice(0, max);
+  for (let i = max; i < list.length; i++) if (!isDone(list[i])) out.push(list[i]);
+  return out;
 }
 
 // Merges incoming snapshots into the newest-first list by id, keeping
@@ -56,11 +68,11 @@ export function mergeAll(prev: Exchange[], incoming: Iterable<Exchange>): Exchan
   const out: Exchange[] = [];
   let i = 0;
   let j = 0;
-  while (out.length < MAX_KEPT && (i < added.length || j < base.length)) {
+  while (i < added.length || j < base.length) {
     if (j >= base.length || (i < added.length && added[i].id > base[j].id)) out.push(added[i++]);
     else out.push(base[j++]);
   }
-  return out;
+  return trimKept(out);
 }
 
 // Runs one backfill per 'open' of the stream, including each reconnect.
