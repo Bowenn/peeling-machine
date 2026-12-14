@@ -46,6 +46,15 @@ type HoldRecord struct {
 	Outcome    string    `json:"outcome"` // released | edited | timeout | aborted | client_gone
 }
 
+// RewriteHit records a rewrite rule that changed an exchange: the rule's id
+// and name, and the action types that took effect, in the order they first
+// did (see docs/rewrites.md).
+type RewriteHit struct {
+	RuleID  string   `json:"rule_id"`
+	Name    string   `json:"name,omitempty"`
+	Actions []string `json:"actions"`
+}
+
 // EventKind says what happened to the Exchange carried by an Event.
 type EventKind string
 
@@ -96,6 +105,8 @@ type Exchange struct {
 
 	Hold  *HoldInfo    `json:"hold,omitempty"`  // set while State is StateHeld
 	Holds []HoldRecord `json:"holds,omitempty"` // finished breakpoint holds, oldest first
+	// Rewrites lists the rewrite rules that changed this exchange.
+	Rewrites []RewriteHit `json:"rewrites,omitempty"`
 	// Rev counts changes to the exchange. Of two snapshots of one exchange,
 	// the one with the higher Rev is newer.
 	Rev uint64 `json:"rev"`
@@ -305,6 +316,19 @@ func (s *Store) SetRequest(ex *Exchange, scheme string, r *http.Request, body []
 	ex.ReqHeaders = flattenHeader(r.Header)
 	if bodySet {
 		ex.ReqBody, ex.ReqTruncated = truncate(body, cap)
+	}
+}
+
+// SetRewrites replaces the record of rewrite rules that touched ex (the
+// proxy passes the whole list each time it grows) and emits an
+// EventUpdated.
+func (s *Store) SetRewrites(ex *Exchange, hits []RewriteHit) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ex.Rev++
+	ex.Rewrites = hits // a fresh slice each call: snapshots keep the old one
+	if ex.published {
+		s.emitLocked(EventUpdated, ex)
 	}
 }
 

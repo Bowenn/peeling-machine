@@ -4,7 +4,7 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 
 ## Status
 
-**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers) and A2 (breakpoints) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
+**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling) and C1 (read-only MCP) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
 
 - HTTP and HTTPS traffic routed through the proxy is captured with full headers and bodies (stored copy capped at 1 MiB per body, flagged `truncated`).
 - Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap. WebSocket (`ws://` / `wss://`) upgrades are tunneled; only the handshake is captured.
@@ -17,9 +17,10 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Both ports listen on loopback only by default, and the API requires a token. The GUI on the same machine is signed in automatically; see [API access](#api-access).
 - Any captured request can be replayed, unchanged or edited (method, URL, headers, body), from the GUI or the API. Replays go through the same upstream and capture path as live traffic and show up as new exchanges marked ↻ and linked to their original.
 - Breakpoints pause matching traffic before it goes upstream or before the response reaches the client. Held requests and responses can be inspected, edited, aborted, or released **in an order you choose**, which is how you reproduce race conditions in your own apps. Every hold auto-releases after a timeout.
+- Rewrite rules change matching traffic on the way through: set or remove request and response headers, send a request to another URL, add latency, limit bandwidth (real transfer speed, streams keep flowing), or answer locally with a status and a mock body. Rules live in a hot-reloaded JSON file (`--rewrites`) and are edited in the GUI's **⇄ Rules** panel, which also has one-click throttle profiles. See [Rewrite rules and throttling](#rewrite-rules-and-throttling).
 - AI agents can read the captures through a read-only MCP server (`peeling-machine mcp`): search with filters, read headers and decoded bodies, get stats, wait for the next matching request. Secret headers are redacted by default. See [AI agents (MCP)](#ai-agents-mcp).
 
-Still planned, in three tracks: capture & network control (rewrite/throttling, SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (filters, views, toolbox, phone pairing), and third-party use (MCP write actions, HAR export, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned, in three tracks: capture & network control (SQLite, inbound SOCKS5, custom protocol decoders), UI/UX (filters, views, toolbox, phone pairing), and third-party use (MCP write actions, HAR export, VS Code extension). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -57,6 +58,7 @@ The repo ships a placeholder `web/dist/index.html` (a page that says to build th
 | `--upstream-socks5` | *(none)* | chain through a SOCKS5 proxy (e.g. `host:1080` or `socks5://user:pass@host:1080`) |
 | `--proxies-config` | *(none)* | JSON rules file for per-host upstream dispatch — see [`docs/proxies.md`](docs/proxies.md). Overrides the two flags above. |
 | `--hold-timeout` | `2m` | how long a breakpoint hold waits before it is released unchanged (rules can set their own) |
+| `--rewrites` | *(none)* | JSON rewrite rules file — see [`docs/rewrites.md`](docs/rewrites.md). Hot-reloaded; GUI and API edits are saved to it; created on first save. Without it, rules live in memory only |
 
 ### Subcommands
 
@@ -215,6 +217,34 @@ curl -H "$AUTH" -X POST http://localhost:9090/api/held/release \
 
 Full details (edits, results, events) in [`docs/api.md`](docs/api.md#breakpoints-and-the-hold-queue).
 
+## Rewrite rules and throttling
+
+Click **⇄ Rules** in the toolbar, or start with `--rewrites ~/.peeling-machine/rewrites.json` to keep rules in a file (hot-reloaded, and the GUI saves to it). Each rule is a match (method, host glob, path glob, request headers) plus actions:
+
+| Action | Does |
+| --- | --- |
+| `set-header` / `remove-header` | change a request header (before it goes upstream) or a response header (before the client sees it) |
+| `rewrite-url` | send the request elsewhere: `"url": "http://127.0.0.1:3000"` keeps path and query, or a regexp `from` / `to` |
+| `delay` | add latency before the request goes upstream, or before the response reaches the client |
+| `bandwidth` | limit download (or upload) speed in kbps; streams still deliver their first event at once |
+| `return-status` / `mock-body` | answer locally, without contacting the server |
+
+The panel's **throttle profiles** (Slow 3G, Fast 3G, DSL, +1 s latency) are one click each. Every enabled matching rule applies, in order. Rewrites run before breakpoints at each pause point, so a breakpoint shows the rewritten exchange and your edit there has the last word. Exchanges changed by a rule show **⇄ rule: actions** in the detail pane (`rewrites` in the API).
+
+```bash
+cat > ~/.peeling-machine/rewrites.json <<'JSON'
+{"rules": [
+  {"name": "API down", "match": {"host": "api.example.com", "path": "/v1/*"},
+   "actions": [{"type": "return-status", "status": 503},
+               {"type": "mock-body", "body": "{\"error\":\"maintenance\"}", "content_type": "application/json"}]},
+  {"name": "Slow downloads", "match": {"path": "*.zip"}, "actions": [{"type": "bandwidth", "kbps": 800}]}
+]}
+JSON
+peeling-machine --rewrites ~/.peeling-machine/rewrites.json
+```
+
+The schema, how rules combine and the full order of rewrites and breakpoints are in [`docs/rewrites.md`](docs/rewrites.md); the API is `GET` / `PUT /api/rewrites` ([`docs/api.md`](docs/api.md#rewrite-rules)).
+
 ## AI agents (MCP)
 
 `peeling-machine mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server on stdio that gives an agent read-only access to what a running Peeling Machine has captured. It reads the API token from `~/.peeling-machine/api-token` and talks to the API, so start `peeling-machine` first. With the binary on your `PATH`, register it in Claude Code:
@@ -279,6 +309,7 @@ The contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 | `POST` | `/api/exchanges/{id}/replay` | yes | re-send a captured request; returns the new exchange (`replay_of` set) |
 | `POST` | `/api/replay` | yes | send an ad-hoc / edited request (method, url, headers, base64 body) |
 | `GET` `POST` `DELETE` | `/api/breakpoints` | yes | list / add / clear breakpoint rules; `PUT` / `DELETE /api/breakpoints/{id}` edit or remove one |
+| `GET` `PUT` | `/api/rewrites` | yes | read / replace every rewrite rule (`version` guards against overwriting a concurrent change) |
 | `GET` | `/api/held` | yes | the hold queue; `GET /api/held/{id}` adds the body |
 | `POST` | `/api/held/{id}/release` · `/api/held/{id}/abort` | yes | release one hold (optionally with edits) or drop its connection |
 | `POST` | `/api/held/release` | yes | release holds in an explicit order: `{"order": [ids…]}` |
@@ -308,8 +339,10 @@ Layout:
 ```
 cmd/peeling-machine   CLI entrypoint, wires everything together
 internal/ca           root CA generate-or-load + on-demand leaf certs
-internal/proxy        HTTP + HTTPS MITM proxy, CONNECT handler, breakpoint pause points
+internal/proxy        HTTP + HTTPS MITM proxy, CONNECT handler, breakpoint + rewrite pause points
 internal/breakpoint   breakpoint rules and the hold queue (release / edit / abort / ordered release)
+internal/rewrite      rewrite rules (match + actions), the bandwidth throttle, the rules file
+internal/filewatch    poll-based hot reload shared by the proxies and rewrites files
 internal/transport    pluggable upstream RoundTripper (direct today, chained proxies later)
 internal/capture      bounded ring buffer + fanout of Exchange records
 internal/api          REST + SSE server for the GUI; also serves the embedded SPA
@@ -318,6 +351,7 @@ internal/config       flag defaults
 web/                  Vite + React + TypeScript GUI; web/dist is //go:embed-ed
 docs/api.md           frozen GUI contract
 docs/mcp.md           MCP server setup and tool reference
+docs/rewrites.md      rewrite rules schema and semantics
 docs/plan.md          build plan / roadmap
 CLAUDE.md             architecture notes & invariants for future work
 ```

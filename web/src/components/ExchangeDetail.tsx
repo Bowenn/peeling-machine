@@ -108,6 +108,11 @@ export function ExchangeDetail({
               {h.outcome.replace('_', ' ')}
             </span>
           ))}
+          {exchange.rewrites?.map((r) => (
+            <span key={r.rule_id} className="rewritten" title={`rewrite rule ${r.rule_id}: ${r.actions.join(', ')}`}>
+              ⇄ {r.name || r.rule_id}: {r.actions.join(', ')}
+            </span>
+          ))}
           {exchange.replay_of ? (
             originalAvailable ? (
               <button

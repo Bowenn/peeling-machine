@@ -152,6 +152,7 @@ same-origin and doesn't use CORS at all.
   "resp_timing": [[13, 4], [27, 1009]], // stream bodies only, see below
   "hold": { /* HoldInfo */ },       // only while state is "held" — see Breakpoints
   "holds": [ /* HoldRecord */ ],    // finished breakpoint holds, oldest first; omitted when none
+  "rewrites": [ /* RewriteHit */ ], // rewrite rules that changed the exchange; omitted when none
   "rev": 7                          // change counter: of two snapshots, the higher rev is newer
 }
 ```
@@ -209,6 +210,20 @@ same-origin and doesn't use CORS at all.
   `req_headers` and (if replaced) `req_body` show the edited request that was
   forwarded; after an edited response-phase hold, `status`, `resp_headers`
   and `resp_body` show what the client received.
+
+- `rewrites` lists the rewrite rules that changed the exchange (see
+  [Rewrite rules](#rewrite-rules)), each with the action types that took
+  effect, in the order they first did:
+
+  ```jsonc
+  { "rule_id": "api-down", "name": "Maintenance mode", "actions": ["return-status", "mock-body"] }
+  ```
+
+  After a request rewrite, `method`, `host`, `path` and `req_headers` show
+  what was forwarded; `status`, `resp_headers` and `resp_body` show what the
+  client received (for `return-status` / `mock-body`, the local answer —
+  upstream was never contacted). The list can grow while the exchange is in
+  flight (response-phase actions are added when the response head arrives).
 
 ### Live exchanges
 
@@ -510,6 +525,45 @@ Releases several holds in an explicit order:
 - `200 {"released": [ /* result objects, in release order */ ]}`. The call
   returns when the last one has been handed on.
 
+### Rewrite rules
+
+Rewrite rules change matching exchanges: set or remove headers, rewrite the
+URL, add delay, limit bandwidth, or answer locally without upstream. The rule
+schema, matching, how several rules combine, and the order of rewrites and
+breakpoints are in [`rewrites.md`](rewrites.md). The whole rule list is read
+and replaced at once.
+
+#### `GET /api/rewrites`
+
+```jsonc
+{
+  "rules": [ /* Rule, as in rewrites.md, normalized: ids assigned, phases defaulted, "enabled" explicit */ ],
+  "version": 4,                       // changes on every change (PUT or file reload)
+  "path": "/Users/me/rewrites.json"   // the --rewrites file; omitted when rules live in memory only
+}
+```
+
+#### `PUT /api/rewrites`
+
+Replaces every rule. Body: `{"rules": [...], "version": 4}`. `version` is
+optional: when sent, the PUT fails with `409` if the rules changed since that
+version (another client, or an edit of the rules file), so changes are not
+silently overwritten. Send `"rules": []` to remove every rule.
+
+- `200` with the same shape as `GET` (the saved rules and their new
+  `version`). The new rules apply to exchanges that start after the call.
+- `400 {"error": "..."}` for invalid JSON, an unknown field, a missing
+  `rules`, or a rule that fails validation (the message names the rule and the
+  action). Nothing changes.
+- `409 {"error": "..."}` for a stale `version`. Nothing changes.
+- `500 {"error": "..."}` if the rules file could not be written. Nothing changes.
+
+With `--rewrites`, a successful PUT writes the rules to the file first
+(atomically), so the file always holds the active rules.
+
+`503` from both when the server runs without a rewrite manager (the binary
+always has one).
+
 ### `GET /api/stream`
 
 Server-Sent Events stream of newly finalized exchanges.
@@ -567,7 +621,6 @@ Liveness probe. Returns `200 OK` with body `ok`. No token required.
 
 These are planned in `docs/plan.md` and will be added here when they ship:
 
-- Rewrite rules and throttling (A3).
 - Persistence past the in-memory ring buffer (A4, SQLite).
 
 The API itself stays on SSE for server-to-client events; there is no

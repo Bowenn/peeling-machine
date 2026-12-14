@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Status } from '../useLiveExchanges';
 import { CaDownloadModal } from './CaDownloadModal';
 
@@ -15,6 +15,7 @@ interface Props {
   breakpointsOpen: boolean;
   onToggleBreakpoints: () => void;
   onClear: () => void;
+  children?: ReactNode; // extra buttons (e.g. Rules), before Download CA
 }
 
 export function Toolbar({
@@ -30,6 +31,7 @@ export function Toolbar({
   breakpointsOpen,
   onToggleBreakpoints,
   onClear,
+  children,
 }: Props) {
   const [caModalOpen, setCaModalOpen] = useState(false);
   return (
@@ -81,6 +83,8 @@ export function Toolbar({
         ⏸ Breakpoints
         {heldCount > 0 && <span className="bp-count">{heldCount}</span>}
       </button>
+
+      {children}
 
       <button className="btn" onClick={() => setCaModalOpen(true)}>
         Download CA

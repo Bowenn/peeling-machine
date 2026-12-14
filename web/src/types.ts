@@ -23,6 +23,14 @@ export interface HoldRecord extends HoldInfo {
   outcome: HoldOutcome;
 }
 
+// A rewrite rule that changed an exchange, and the action types that took
+// effect (see docs/rewrites.md).
+export interface RewriteHit {
+  rule_id: string;
+  name?: string;
+  actions: string[];
+}
+
 export interface Exchange {
   id: number;
   started_at: string;
@@ -46,6 +54,7 @@ export interface Exchange {
   replay_of?: number; // set on replays: id of the exchange this one resends
   hold?: HoldInfo; // while state is 'held'
   holds?: HoldRecord[]; // finished holds, oldest first
+  rewrites?: RewriteHit[]; // rewrite rules that changed this exchange
   // Change counter: of two snapshots of one exchange, the higher rev is newer.
   // Absent on servers that predate breakpoints.
   rev?: number;

@@ -31,6 +31,7 @@ import (
 	"github.com/bowen/peeling-machine/internal/config"
 	"github.com/bowen/peeling-machine/internal/mcp"
 	"github.com/bowen/peeling-machine/internal/proxy"
+	"github.com/bowen/peeling-machine/internal/rewrite"
 	"github.com/bowen/peeling-machine/internal/transport"
 )
 
@@ -69,6 +70,7 @@ func run(args []string) error {
 	fs.StringVar(&cfg.UpstreamHTTP, "upstream-http", cfg.UpstreamHTTP, "chain through an HTTP upstream proxy, e.g. http://user:pass@host:8080")
 	fs.StringVar(&cfg.UpstreamSOCKS5, "upstream-socks5", cfg.UpstreamSOCKS5, "chain through a SOCKS5 proxy, e.g. host:1080 or socks5://user:pass@host:1080")
 	fs.StringVar(&cfg.ProxiesConfig, "proxies-config", cfg.ProxiesConfig, "JSON rules file for per-host upstream dispatch (see docs/proxies.md); overrides --upstream-http/--upstream-socks5")
+	fs.StringVar(&cfg.Rewrites, "rewrites", cfg.Rewrites, "JSON rewrite rules file, hot-reloaded and saved by the GUI / PUT /api/rewrites (see docs/rewrites.md); created on first save. Empty keeps rules in memory only")
 	fs.DurationVar(&cfg.HoldTimeout, "hold-timeout", cfg.HoldTimeout, "default time a breakpoint hold waits before it is released as-is (rules can set their own)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -108,11 +110,21 @@ func run(args []string) error {
 	holds := breakpoint.NewManager(cfg.HoldTimeout)
 	proxySrv.Breakpoints = holds
 	apiSrv.Breakpoints = holds
+	rewrites := rewrite.NewManager()
+	if p := strings.TrimSpace(cfg.Rewrites); p != "" {
+		if rewrites, err = rewrite.FromFile(p, 0, logger); err != nil {
+			return fmt.Errorf("rewrites: %w", err)
+		}
+		defer rewrites.Stop()
+	}
+	proxySrv.Rewrites = rewrites
+	apiSrv.Rewrites = rewrites
 
 	warnNonLoopback(cfg, token)
 	logger.Info("peeling-machine starting",
 		"proxy", cfg.ProxyAddr, "api", cfg.APIAddr, "gui", "http://"+displayAddr(cfg.APIAddr)+"/",
-		"ca", rootCA.CertPath(), "token", api.TokenPath(cfg.CADir), "upstream", upstreamKind)
+		"ca", rootCA.CertPath(), "token", api.TokenPath(cfg.CADir), "upstream", upstreamKind,
+		"rewrites", rewritesDesc(rewrites))
 
 	errCh := make(chan error, 2)
 	go func() {
@@ -141,6 +153,16 @@ func run(args []string) error {
 	_ = proxySrv.Shutdown(ctx)
 	_ = apiSrv.Shutdown(ctx)
 	return nil
+}
+
+// rewritesDesc says where rewrite rules come from, for the startup line.
+func rewritesDesc(m *rewrite.Manager) string {
+	rules, _ := m.Rules()
+	where := "memory"
+	if m.Path() != "" {
+		where = m.Path()
+	}
+	return fmt.Sprintf("%s (%d rules)", where, len(rules))
 }
 
 // warnNonLoopback prints a WARN: banner for every listener bound beyond

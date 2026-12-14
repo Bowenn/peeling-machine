@@ -132,3 +132,13 @@ func TestRenderBody(t *testing.T) {
 		}
 	})
 }
+
+func TestRenderDetailShowsRewrites(t *testing.T) {
+	d := &Detail{}
+	d.ID, d.Method, d.Scheme, d.Host, d.Path, d.Status = 1, "GET", "https", "api.example.com", "/x", 503
+	d.Rewrites = []capture.RewriteHit{{RuleID: "down", Name: "maintenance", Actions: []string{"return-status", "mock-body"}}}
+	out := renderDetail(d, renderOptions{part: "none", redactor: NewRedactor(nil)})
+	if !strings.Contains(out, `Changed by rewrite rules: down "maintenance" (return-status, mock-body)`) {
+		t.Fatalf("no rewrite line:\n%s", out)
+	}
+}
