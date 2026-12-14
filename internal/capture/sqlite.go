@@ -354,14 +354,17 @@ func (s *SQLiteStore) insert(batch []*Exchange) (*sql.Tx, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := insertRows(tx, batch); err != nil {
+	if err := insertRows(tx, batch, s.nextID.Load()); err != nil {
 		tx.Rollback()
 		return nil, err
 	}
 	return tx, nil
 }
 
-func insertRows(tx *sql.Tx, batch []*Exchange) error {
+// insertRows writes batch and raises meta.last_id to issued, the highest id
+// handed out so far (not just written): exchanges in flight or dropped never
+// get a row, and their ids must not come back after a restart.
+func insertRows(tx *sql.Tx, batch []*Exchange, issued uint64) error {
 	stmt, err := tx.Prepare(`INSERT OR REPLACE INTO exchanges
 		(id, started_ns, method, host, path, status, error, resp_ctype, doc, req_body, resp_body)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -369,7 +372,7 @@ func insertRows(tx *sql.Tx, batch []*Exchange) error {
 		return err
 	}
 	defer stmt.Close()
-	var maxID uint64
+	maxID := issued
 	for _, ex := range batch {
 		doc := *ex
 		doc.ReqBody, doc.RespBody = nil, nil // own columns; RespTiming stays in the doc
@@ -383,8 +386,14 @@ func insertRows(tx *sql.Tx, batch []*Exchange) error {
 		}
 		maxID = max(maxID, ex.ID)
 	}
-	_, err = tx.Exec(`INSERT INTO meta (key, value) VALUES ('last_id', ?)
-		ON CONFLICT (key) DO UPDATE SET value = max(value, excluded.value)`, int64(maxID))
+	return saveLastID(tx, maxID)
+}
+
+func saveLastID(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, id uint64) error {
+	_, err := db.Exec(`INSERT INTO meta (key, value) VALUES ('last_id', ?)
+		ON CONFLICT (key) DO UPDATE SET value = max(value, excluded.value)`, int64(id))
 	return err
 }
 
@@ -658,15 +667,27 @@ func (s *SQLiteStore) Clear() error {
 	defer s.writeMu.Unlock()
 	s.dbMu.Lock()
 	defer s.dbMu.Unlock()
+	// The database first: if it fails, nothing is forgotten.
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("clear %s: %w", s.path, err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM exchanges`); err != nil {
+		return fmt.Errorf("clear %s: %w", s.path, err)
+	}
+	if err := saveLastID(tx, s.nextID.Load()); err != nil {
+		return fmt.Errorf("clear %s: %w", s.path, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("clear %s: %w", s.path, err)
+	}
 	s.mu.Lock()
 	s.mem = map[uint64]*Exchange{}
 	clear(s.pending)
 	s.pending = nil
 	s.pendingBytes = 0
 	s.mu.Unlock()
-	if _, err := s.db.Exec(`DELETE FROM exchanges`); err != nil {
-		return fmt.Errorf("clear %s: %w", s.path, err)
-	}
 	s.rows = 0
 	return nil
 }
@@ -679,6 +700,13 @@ func (s *SQLiteStore) Close() error {
 		s.mu.Lock()
 		s.closed = true
 		s.mu.Unlock()
+		// Ids handed out to exchanges that are not saved (still in flight,
+		// dropped) must not be reused by the next run.
+		s.writeMu.Lock()
+		if err := saveLastID(s.db, s.nextID.Load()); err != nil {
+			s.log.Error("capture store: saving the last id failed", "path", s.path, "err", err)
+		}
+		s.writeMu.Unlock()
 		s.closeErr = s.db.Close()
 	})
 	return s.closeErr

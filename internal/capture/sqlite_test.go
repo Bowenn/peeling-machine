@@ -46,6 +46,16 @@ func TestSQLiteSurvivesRestart(t *testing.T) {
 		t.Fatalf("id %d after restart reuses an old one (max %d)", next.ID, want[0])
 	}
 
+	// An id handed to an exchange that was never saved (in flight at
+	// shutdown) is not handed out again by the next run.
+	inFlight := s2.Begin("http", fakeReq("GET", "http://in-flight/"))
+	s2.SetReqBody(inFlight, nil, 0)
+	s2.Close()
+	s2 = openTestSQLite(t, path, SQLiteOptions{})
+	if next := finish(s2, "GET", "http://after-in-flight/"); next.ID <= inFlight.ID {
+		t.Fatalf("id %d reuses the unsaved in-flight id %d", next.ID, inFlight.ID)
+	}
+
 	// Ids keep counting after Clear, even across a restart.
 	last := finish(s2, "GET", "http://last/")
 	s2.Flush()
