@@ -383,6 +383,9 @@ related work; bigger ones become items.
   is per exchange, not a shared link; no per-rule hit counters; an ordered
   release of throttled responses can hit A2's 10 s hand-off timeout and fall
   back to unordered.
+- **C2, MCP rewrite rules can redirect traffic:** with `--mcp-allow-write`, an
+  agent can add a `rewrite-url` rule that sends live traffic, cookies included,
+  to a host it picks. Documented in `docs/mcp.md`; not yet limited on the server.
 - **B3:** the 120 ms smooth-zoom animation; `domainTree`'s first-seen map
   grows for the session.
 - **Web tooling:** no ESLint (only `tsc -b`).
