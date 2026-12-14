@@ -25,7 +25,7 @@ func TestHostGlobMatch(t *testing.T) {
 		{"example.com", "foo.example.com", false},
 		{"*.example.com", "api.example.com", true},
 		{"*.example.com", "a.b.example.com", true},
-		{"*.example.com", "example.com", false}, // "*." requires at least one label
+		{"*.example.com", "example.com", false},      // "*." requires at least one label
 		{"Api.Example.COM", "api.example.com", true}, // case-insensitive
 		{"", "api.example.com", false},
 		{"*.internal", "corp.internal", true},
@@ -64,11 +64,11 @@ func TestParseRulesetValid(t *testing.T) {
 
 func TestParseRulesetErrors(t *testing.T) {
 	cases := map[string]string{
-		"missing host":     `{"rules":[{"match":{},"via":"direct"}]}`,
-		"unknown scheme":   `{"rules":[{"match":{"host":"*"},"via":"ftp://x"}]}`,
-		"empty via":        `{"rules":[{"match":{"host":"*"},"via":""}]}`,
-		"malformed json":   `{"rules": [`,
-		"unknown top key":  `{"rules":[],"extra":1}`,
+		"missing host":    `{"rules":[{"match":{},"via":"direct"}]}`,
+		"unknown scheme":  `{"rules":[{"match":{"host":"*"},"via":"ftp://x"}]}`,
+		"empty via":       `{"rules":[{"match":{"host":"*"},"via":""}]}`,
+		"malformed json":  `{"rules": [`,
+		"unknown top key": `{"rules":[],"extra":1}`,
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -10,3 +10,5 @@ yarn.lock
 # before committing.
 dist/*
 !dist/index.html
+# TypeScript incremental build cache; rewritten by every build.
+*.tsbuildinfo
