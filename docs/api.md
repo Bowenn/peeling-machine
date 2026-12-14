@@ -148,6 +148,7 @@ same-origin and doesn't use CORS at all.
   "resp_truncated": false,
   "error": "",                      // non-empty on upstream failure
   "replay_of": 17,                  // only on replays: id of the exchange this one resends
+  "imported": true,                 // only on exchanges added by POST /api/import.har
   "state": "done",                  // "pending" | "receiving" | "held" | "done" — see Live exchanges
   "resp_timing": [[13, 4], [27, 1009]], // stream bodies only, see below
   "hold": { /* HoldInfo */ },       // only while state is "held" — see Breakpoints
@@ -185,6 +186,9 @@ same-origin and doesn't use CORS at all.
 - `replay_of` is present only on exchanges created by the replay endpoints
   below. It points at the source exchange, which may since have been evicted
   from the ring or removed by retention. Omitted (not `0`) on ordinary captures.
+- `imported` is present (and `true`) only on exchanges added from a HAR file
+  by [`POST /api/import.har`](#post-apiimporthar): they were not captured by
+  this proxy. Omitted on captures.
 - `state: "held"` means a breakpoint has paused the exchange; `hold` says at
   which phase and until when (see [Breakpoints](#breakpoints-and-the-hold-queue)).
   A request-phase hold goes back to `pending` when released, a response-phase
@@ -615,6 +619,81 @@ With `--rewrites`, a successful PUT writes the rules to the file first
 `503` from both when the server runs without a rewrite manager (the binary
 always has one).
 
+### HAR
+
+[HAR 1.2](http://www.softwareishard.com/blog/har-12-spec/) is the format
+browser devtools and most HTTP tools read and write. Both endpoints need the
+token.
+
+#### `GET /api/export.har`
+
+Downloads the matching exchanges as one HAR file
+(`Content-Disposition: attachment; filename="peeling-machine-<time>.har"`,
+`X-Total-Count`: the number of entries). It takes **the same search
+parameters as [`GET /api/exchanges`](#get-apiexchanges)**: every filter
+field, `before_id` / `after_id`, and `limit`, which here defaults to *all*
+(with a limit, the newest that many). A bad value is `400`.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -o api.har \
+  'http://127.0.0.1:9090/api/export.har?host=*.example.com&status_min=500'
+```
+
+- Entries are oldest first. The file is streamed: the server reads the
+  matching ids first, then the exchanges a hundred at a time, so a large
+  SQLite history never sits in memory at once.
+- Response content is the **decoded** body, as the spec asks: `gzip`, `br`,
+  `zstd` and `deflate` are undone (`content.compression` says how much was
+  saved). UTF-8 text goes in `text`; anything else is base64 with
+  `"encoding": "base64"`.
+- Request bodies go in `postData.text`; binary ones as base64 with
+  `"_encoding": "base64"` (HAR 1.2 has no encoding field there).
+- Peeling Machine's own fields start with `_`, as the spec allows:
+
+  | Field | Meaning |
+  | --- | --- |
+  | `postData._truncated`, `content._truncated` | only the first bytes of a longer body were captured (`--body-cap`); a `comment` says how many. `bodySize` is then the `Content-Length` if known, else `-1` |
+  | `content._contentEncoded` | the body could not be decoded, so `text` is the body as sent, still encoded |
+  | `response._error` | the upstream round trip failed (`status` 0), as in Chrome's HAR files |
+  | `entry._peelingMachine` | `{id, state, replay_of, imported, rewrites, holds}` of the capture |
+
+- Not recorded by the proxy, so fixed: `httpVersion` is `HTTP/1.1`,
+  `headersSize` is `-1`, and all of `time` is in `timings.wait`
+  (`blocked` / `dns` / `connect` / `ssl` are `-1`). An exchange still in
+  flight is exported as it is so far, with a `comment` saying so.
+- If the store fails part-way, the connection is dropped rather than ending a
+  file that looks complete.
+
+#### `POST /api/import.har`
+
+Body: a HAR file (any content type; at most **256 MiB** and **100 000
+entries**, else `413`). Each entry becomes a new, finished exchange through
+the store's insert path: it gets a **fresh id**, `imported: true`, reaches
+live clients as an `exchange` event, and with `--store=sqlite` is saved like
+a capture (so retention applies: entries older than `--store-max-age` go at
+the next pass).
+
+```json
+{"imported": 12, "first_id": 431, "last_id": 442, "skipped": 1,
+ "errors": [{"index": 3, "error": "skipped: url \"wss://…\" is not http or https"}]}
+```
+
+- Entries are inserted oldest first, so ids follow `startedDateTime`.
+- Skipped, and listed in `errors` (the first 20): URLs that are not
+  `http(s)` (`data:`, `blob:`, `ws:`), entries without a host, bad dates or
+  undecodable bodies. Not JSON, or no `log.entries` array: `400`, nothing
+  imported.
+- Kept: method, URL, headers (HTTP/2 pseudo-headers such as `:authority` and
+  invalid header lines are left out), bodies (`postData.params` become a
+  form body when there is no `text`), status, timing (`time` →
+  `duration_ms`), `response._error` and the `_peelingMachine` fields. Bodies
+  larger than `--body-cap` are cut to it and marked truncated.
+- Content is decoded in a HAR, so a `Content-Encoding` response header is
+  dropped when there is a body (unless `_contentEncoded` says it is still
+  encoded).
+- `replay_of` survives only when the original is in the same file; it is
+  mapped to the original's new id.
+
 ### `GET /api/stream`
 
 Server-Sent Events stream of newly finalized exchanges.
@@ -670,9 +749,9 @@ Liveness probe. Returns `200 OK` with body `ok`. No token required.
 
 ## Not in this contract yet
 
-These are planned in `docs/plan.md` and will be added here when they ship:
-
-- HAR import / export and MCP write actions (C2).
+Planned items in `docs/plan.md` are added here when they ship. HAR import /
+export shipped in C2 (above); the MCP write tools (C2) use the endpoints
+above and add none of their own.
 
 The API itself stays on SSE for server-to-client events; there is no
 WebSocket endpoint. (The proxy does tunnel WebSocket traffic it forwards;

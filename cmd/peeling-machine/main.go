@@ -118,6 +118,7 @@ func run(args []string) error {
 	proxySrv := proxy.New(cfg.ProxyAddr, rootCA, store, upstream, cfg.BodyCap, logger)
 	apiSrv := api.New(cfg.APIAddr, store, rootCA)
 	apiSrv.Token = token
+	apiSrv.BodyCap = cfg.BodyCap
 	apiSrv.Replayer = proxySrv
 	holds := breakpoint.NewManager(cfg.HoldTimeout)
 	proxySrv.Breakpoints = holds

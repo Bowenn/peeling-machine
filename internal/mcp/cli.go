@@ -28,11 +28,12 @@ func Main(args []string, defaultCADir, tokenFile string, stderr io.Writer) error
 	fs.SetOutput(stderr)
 	apiURL := fs.String("api-url", envOr(EnvAPIURL, "http://127.0.0.1:9090"), "URL of the running Peeling Machine API (env "+EnvAPIURL+")")
 	caDir := fs.String("ca-dir", envOr(EnvCADir, defaultCADir), "directory holding the API token file, as given to the running instance (env "+EnvCADir+"; env "+EnvAPIToken+" overrides the file)")
+	allowWrite := fs.Bool("mcp-allow-write", false, "also serve the tools that act on traffic: replay and resend requests, add / change / delete breakpoints, release or abort held exchanges, replace rewrite rules (an agent can then send requests and change the user's traffic)")
 	showSecrets := fs.Bool("mcp-show-secrets", false, "show sensitive header values (Authorization, Cookie, Set-Cookie, …) to the agent instead of redacting them")
 	var extra listFlag
 	fs.Var(&extra, "mcp-redact-header", "extra header name to redact; repeat or comma-separate (defaults: "+strings.Join(DefaultRedactHeaders, ", ")+")")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: peeling-machine mcp [flags]\n\nServes read-only MCP tools on stdio for the Peeling Machine instance at --api-url.\nRegister it with an MCP client, e.g.: claude mcp add peeling-machine -- peeling-machine mcp\n\nFlags:")
+		fmt.Fprintln(stderr, "usage: peeling-machine mcp [flags]\n\nServes MCP tools on stdio (read-only unless --mcp-allow-write) for the Peeling Machine instance at --api-url.\nRegister it with an MCP client, e.g.: claude mcp add peeling-machine -- peeling-machine mcp\n\nFlags:")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -58,9 +59,13 @@ func Main(args []string, defaultCADir, tokenFile string, stderr io.Writer) error
 		red = NewRedactor(extra)
 	}
 
+	if *allowWrite {
+		logger.Warn("--mcp-allow-write: the agent can send requests through the proxy and change breakpoints, held exchanges and rewrite rules")
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	err = Run(ctx, Options{Client: client, Redactor: red, Logger: logger})
+	err = Run(ctx, Options{Client: client, Redactor: red, Logger: logger, AllowWrite: *allowWrite})
 	if ctx.Err() != nil {
 		return nil
 	}

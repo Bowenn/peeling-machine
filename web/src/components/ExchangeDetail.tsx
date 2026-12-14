@@ -5,6 +5,7 @@ import { ApiError, replayExchange } from '../api';
 import { useDecodedBodies } from '../useDecodedBodies';
 import { useNow } from '../useNow';
 import { BodyViewer } from './viewers/BodyViewer';
+import { CopyCurlButton } from './CopyCurlButton';
 
 interface Props {
   exchange: Exchange | undefined;
@@ -84,6 +85,7 @@ export function ExchangeDetail({
           >
             Edit &amp; Replay
           </button>
+          <CopyCurlButton exchange={exchange} />
         </div>
         <div className="url-line">
           <span className={`pill method-${exchange.method}`}>{exchange.method}</span>

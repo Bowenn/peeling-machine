@@ -6,6 +6,7 @@ import { ReplayModal } from './components/ReplayModal';
 import { BreakpointsDrawer } from './components/breakpoints/BreakpointsDrawer';
 import { useHoldQueue } from './components/breakpoints/useHoldQueue';
 import { RulesPanel } from './components/rules/RulesPanel';
+import { HarButtons } from './components/har/HarButtons';
 import { useLiveExchanges } from './useLiveExchanges';
 import { useFilterQuery } from './filterState';
 import { useFilteredExchanges } from './useFilteredExchanges';
@@ -95,6 +96,7 @@ export function App() {
         <button className="btn" onClick={() => setRulesOpen(true)} title="Rewrite rules and throttling">
           ⇄ Rules
         </button>
+        <HarButtons model={filter.model} />
       </Toolbar>
       <FilterBar filter={filter} methods={methods} />
       <MainSplit

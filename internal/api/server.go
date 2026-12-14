@@ -37,6 +37,9 @@ type Server struct {
 	Replayer Replayer
 	// Rewrites backs /api/rewrites; nil makes it 503.
 	Rewrites *rewrite.Manager
+	// BodyCap caps each body of an imported HAR entry, like the proxy's
+	// --body-cap caps captures; 0 keeps imported bodies whole.
+	BodyCap int64
 
 	http *http.Server
 
@@ -54,6 +57,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/exchanges", s.listExchanges)
 	mux.HandleFunc("DELETE /api/exchanges", s.clearExchanges)
 	mux.HandleFunc("GET /api/exchanges/{id}", s.getExchange)
+	mux.HandleFunc("GET /api/export.har", s.exportHAR)
+	mux.HandleFunc("POST /api/import.har", s.importHAR)
 	mux.HandleFunc("POST /api/exchanges/{id}/replay", s.replayExchange)
 	mux.HandleFunc("POST /api/replay", s.replayAdHoc)
 	mux.HandleFunc("GET /api/breakpoints", s.listBreakpoints)
@@ -94,41 +99,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 // fields are capture.Filter's (the MCP tools' and the GUI's filter model),
 // before_id / after_id page by id, and total counts every match.
 func (s *Server) listExchanges(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	query := capture.Query{Limit: 100}
-	if v := q.Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			query.Limit = n
-		}
-	}
-	for _, c := range []struct {
-		name string
-		dst  *uint64
-	}{{"before_id", &query.BeforeID}, {"after_id", &query.AfterID}} {
-		if v := q.Get(c.name); v != "" {
-			n, err := strconv.ParseUint(v, 10, 64)
-			if err != nil {
-				http.Error(w, c.name+": want a non-negative integer", http.StatusBadRequest)
-				return
-			}
-			*c.dst = n
-		}
-	}
-	if v := q.Get("bodies"); v != "" {
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			http.Error(w, "bodies: want true or false", http.StatusBadRequest)
-			return
-		}
-		query.NoBodies = !b
-	}
-	f, err := capture.ParseFilter(q)
+	query, err := searchQuery(r.URL.Query(), 100)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	query.Filter = f
-	if _, err := f.Compile(time.Now()); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -144,6 +116,47 @@ func (s *Server) listExchanges(w http.ResponseWriter, r *http.Request) {
 		"exchanges": page.Exchanges,
 		"total":     page.Total,
 	})
+}
+
+// searchQuery reads the search parameters shared by GET /api/exchanges and
+// GET /api/export.har: capture.Filter's fields, before_id / after_id,
+// limit (defaultLimit when absent) and bodies. The error is a bad value.
+func searchQuery(q url.Values, defaultLimit int) (capture.Query, error) {
+	query := capture.Query{Limit: defaultLimit}
+	if v := q.Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			query.Limit = n
+		}
+	}
+	for _, c := range []struct {
+		name string
+		dst  *uint64
+	}{{"before_id", &query.BeforeID}, {"after_id", &query.AfterID}} {
+		if v := q.Get(c.name); v != "" {
+			n, err := strconv.ParseUint(v, 10, 64)
+			if err != nil {
+				return capture.Query{}, fmt.Errorf("%s: want a non-negative integer", c.name)
+			}
+			*c.dst = n
+		}
+	}
+	if v := q.Get("bodies"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return capture.Query{}, fmt.Errorf("bodies: want true or false")
+		}
+		query.NoBodies = !b
+	}
+	f, err := capture.ParseFilter(q)
+	if err != nil {
+		return capture.Query{}, err
+	}
+	query.Filter = f
+	query.Now = time.Now()
+	if _, err := f.Compile(query.Now); err != nil {
+		return capture.Query{}, err
+	}
+	return query, nil
 }
 
 func (s *Server) clearExchanges(w http.ResponseWriter, r *http.Request) {
