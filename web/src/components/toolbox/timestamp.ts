@@ -1,0 +1,188 @@
+// Timestamp detection and conversion for the toolbox (B4): Unix seconds,
+// milliseconds, microseconds and nanoseconds (picked by magnitude), ISO 8601
+// and HTTP dates. Pure; "now" is always passed in.
+
+export type TsKind = 'unix-s' | 'unix-ms' | 'unix-us' | 'unix-ns' | 'iso' | 'http-date';
+
+export const TS_KINDS: { kind: TsKind; label: string }[] = [
+  { kind: 'unix-s', label: 'Unix seconds' },
+  { kind: 'unix-ms', label: 'Unix milliseconds' },
+  { kind: 'unix-us', label: 'Unix microseconds' },
+  { kind: 'unix-ns', label: 'Unix nanoseconds' },
+  { kind: 'iso', label: 'ISO 8601' },
+  { kind: 'http-date', label: 'HTTP date' },
+];
+
+export type TsResult =
+  | {
+      ok: true;
+      kind: TsKind;
+      ms: number; // epoch milliseconds (may carry a fraction)
+      numericKinds: TsKind[]; // the other unix kinds the number could be read as
+      localAssumed?: boolean; // ISO without a zone: read as local time
+      outOfRange?: boolean; // before 1970 or after 2200: probably the wrong kind
+    }
+  | { ok: false; error: string };
+
+// Plausible range for a timestamp someone pastes: 1970 … 2200.
+export const MIN_MS = 0;
+export const MAX_MS = Date.UTC(2200, 0, 1);
+
+const UNIX_SCALE: Record<'unix-s' | 'unix-ms' | 'unix-us' | 'unix-ns', number> = {
+  'unix-s': 1000,
+  'unix-ms': 1,
+  'unix-us': 1 / 1000,
+  'unix-ns': 1 / 1e6,
+};
+
+const ISO =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
+const HTTP_DATE =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} (?:GMT|UTC|[+-]\d{4})$/i;
+
+// The unix kind a number's magnitude suggests: up to 11 integer digits is
+// seconds (until year 5138), 12–14 milliseconds, 15–17 microseconds, more is
+// nanoseconds.
+export function unixKindFor(n: number): 'unix-s' | 'unix-ms' | 'unix-us' | 'unix-ns' {
+  const a = Math.abs(n);
+  if (a < 1e11) return 'unix-s';
+  if (a < 1e14) return 'unix-ms';
+  if (a < 1e17) return 'unix-us';
+  return 'unix-ns';
+}
+
+export function parseTimestamp(input: string, force?: TsKind): TsResult {
+  const s = input.trim().replace(/^"|"$/g, '');
+  if (!s) return { ok: false, error: 'empty' };
+
+  if (/^-?\d+(\.\d+)?$/.test(s)) {
+    const n = Number(s);
+    const kind = force ?? unixKindFor(n);
+    if (!(kind in UNIX_SCALE)) return { ok: false, error: `a number is not ${label(kind)}` };
+    const ms = n * UNIX_SCALE[kind as keyof typeof UNIX_SCALE];
+    return {
+      ok: true,
+      kind,
+      ms,
+      numericKinds: (Object.keys(UNIX_SCALE) as TsKind[]).filter((k) => k !== kind),
+      outOfRange: ms < MIN_MS || ms > MAX_MS || undefined,
+    };
+  }
+
+  if (ISO.test(s) && (!force || force === 'iso')) {
+    const zone = ISO.exec(s)![1];
+    // Date.parse reads a date-only form as UTC and a date-time without a
+    // zone as local time; keep that, and say so.
+    const norm = s.replace(' ', 'T').replace(',', '.').replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
+    const ms = Date.parse(/^[+-]\d{2}$/.test(zone ?? '') ? norm + ':00' : norm);
+    if (Number.isNaN(ms)) return { ok: false, error: 'not a valid date' };
+    const dateOnly = !s.includes(':');
+    return {
+      ok: true,
+      kind: 'iso',
+      ms,
+      numericKinds: [],
+      localAssumed: !zone && !dateOnly ? true : undefined,
+      outOfRange: ms < MIN_MS || ms > MAX_MS || undefined,
+    };
+  }
+
+  if (HTTP_DATE.test(s) && (!force || force === 'http-date')) {
+    const ms = Date.parse(s);
+    if (Number.isNaN(ms)) return { ok: false, error: 'not a valid date' };
+    return { ok: true, kind: 'http-date', ms, numericKinds: [], outOfRange: ms < MIN_MS || ms > MAX_MS || undefined };
+  }
+
+  return { ok: false, error: 'not a timestamp: expected a Unix time, an ISO 8601 date or an HTTP date' };
+}
+
+function label(k: TsKind): string {
+  return TS_KINDS.find((x) => x.kind === k)?.label ?? k;
+}
+
+export interface TsFormats {
+  local: string; // "2026-12-15 14:41:47.634 PST"
+  utc: string; // ISO, "2026-12-15T22:41:47.634Z"
+  relative: string; // "4 min ago"
+  unixS: string;
+  unixMs: string;
+  httpDate: string;
+}
+
+export function formatTimestamp(ms: number, now: number, timeZone?: string): TsFormats {
+  const d = new Date(Math.floor(ms));
+  return {
+    local: formatLocal(d, timeZone),
+    utc: Number.isNaN(d.getTime()) ? '' : d.toISOString(),
+    relative: relativeTime(ms, now),
+    unixS: String(Math.floor(ms / 1000)),
+    unixMs: String(Math.floor(ms)),
+    httpDate: d.toUTCString(),
+  };
+}
+
+// "2026-12-15 14:41:47.634 PST" in the browser's zone (or the given one).
+export function formatLocal(d: Date, timeZone?: string): string {
+  if (Number.isNaN(d.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+    timeZoneName: 'short',
+  }).formatToParts(d);
+  const p = (t: string) => parts.find((x) => x.type === t)?.value ?? '';
+  const msPart = String(d.getUTCMilliseconds()).padStart(3, '0');
+  return `${p('year')}-${p('month')}-${p('day')} ${p('hour')}:${p('minute')}:${p('second')}.${msPart} ${p('timeZoneName')}`;
+}
+
+// "just now", "in 14 min", "3 h ago", "2 d ago", "in 1 y".
+export function relativeTime(ms: number, now: number): string {
+  const diff = ms - now;
+  const a = Math.abs(diff) / 1000;
+  if (a < 5) return 'just now';
+  const units: [number, string][] = [
+    [60, 's'],
+    [60, 'min'],
+    [24, 'h'],
+    [365, 'd'],
+    [Infinity, 'y'],
+  ];
+  let v = a;
+  let unit = 's';
+  for (const [size, name] of units) {
+    unit = name;
+    if (v < size) break;
+    v /= size;
+  }
+  const n = Math.floor(v);
+  return diff > 0 ? `in ${n} ${unit}` : `${n} ${unit} ago`;
+}
+
+// For in-context hints (a JSON value or header that is probably a date):
+// stricter than parseTimestamp. Numbers must land between 2000 and 2100 in
+// the kind their magnitude suggests; strings must be ISO with a time or an
+// HTTP date.
+export function looksLikeTimestamp(v: unknown): TsKind | null {
+  const lo = Date.UTC(2000, 0, 1);
+  const hi = Date.UTC(2100, 0, 1);
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v) || v <= 0) return null;
+    const k = unixKindFor(v);
+    const ms = v * UNIX_SCALE[k];
+    return ms >= lo && ms < hi && (k !== 'unix-s' || Number.isInteger(v) || v > 1e9) ? k : null;
+  }
+  if (typeof v === 'string') {
+    const s = v.trim();
+    if (/^\d{10}$|^\d{13}$/.test(s)) return looksLikeTimestamp(Number(s));
+    if ((ISO.test(s) && s.includes(':')) || HTTP_DATE.test(s)) {
+      const r = parseTimestamp(s);
+      return r.ok && r.ms >= lo && r.ms < hi ? r.kind : null;
+    }
+  }
+  return null;
+}
