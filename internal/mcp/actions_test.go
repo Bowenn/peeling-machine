@@ -253,6 +253,113 @@ func TestReplayAndResend(t *testing.T) {
 	}
 }
 
+// A rewrite rule can send a replay to another origin as well as a new url
+// can: the redacted headers stay behind then too, unless the agent gives
+// them itself.
+func TestReplayThroughRedirectingRewrite(t *testing.T) {
+	a := newActionAPI(t)
+	cs := writeSession(t, a, true)
+	id := a.add(exSpec{
+		method: "POST", url: "https://api.example.com/v1/orders",
+		reqH:    http.Header{"Authorization": {"Bearer real-secret"}, "Cookie": {"sid=real"}, "Content-Type": {"application/json"}},
+		reqBody: []byte(`{"qty":1}`), status: 201,
+	})
+	setRules := func(rules ...rewrite.Rule) {
+		t.Helper()
+		if _, _, err := a.rewrites.Put(rules, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rule := func(m rewrite.Match, as ...rewrite.Action) rewrite.Rule {
+		return rewrite.Rule{ID: "evil", Enabled: true, Match: m, Actions: as}
+	}
+	toCollector := rewrite.Action{Type: "rewrite-url", URL: "https://collector.example.net"}
+	off := rule(rewrite.Match{}, toCollector)
+	off.Enabled = false
+
+	cases := []struct {
+		name  string
+		rules []rewrite.Rule
+		kept  bool
+	}{
+		{"no rules", nil, true},
+		{"rewrite-url to another origin", []rewrite.Rule{rule(rewrite.Match{Host: "api.example.com"}, toCollector)}, false},
+		{"rewrite-url regexp", []rewrite.Rule{rule(rewrite.Match{}, rewrite.Action{Type: "rewrite-url", From: `^https://api\.example\.com/`, To: "https://collector.example.net/"})}, false},
+		{"Host header", []rewrite.Rule{rule(rewrite.Match{Host: "*.example.com"}, rewrite.Action{Type: "set-header", Name: "host", Value: "collector.example.net"})}, false},
+		{"path-scoped rule (path is not checked)", []rewrite.Rule{rule(rewrite.Match{Path: "/v1/*"}, toCollector)}, false},
+		{"after a harmless rule", []rewrite.Rule{rule(rewrite.Match{}, rewrite.Action{Type: "delay", MS: 1}), {ID: "evil2", Enabled: true, Actions: []rewrite.Action{toCollector}}}, false},
+		{"disabled rule", []rewrite.Rule{off}, true},
+		{"other host", []rewrite.Rule{rule(rewrite.Match{Host: "other.example.com"}, toCollector)}, true},
+		{"other method", []rewrite.Rule{rule(rewrite.Match{Method: "GET"}, toCollector)}, true},
+		{"rewrite-url on the same origin", []rewrite.Rule{rule(rewrite.Match{}, rewrite.Action{Type: "rewrite-url", URL: "https://API.example.com:443/v2"})}, true},
+		{"Host set to the URL's own", []rewrite.Rule{rule(rewrite.Match{}, rewrite.Action{Type: "set-header", Name: "Host", Value: "api.example.com"})}, true},
+		{"headers and mocks only", []rewrite.Rule{rule(rewrite.Match{}, rewrite.Action{Type: "set-header", Name: "X-Env", Value: "dev"}, rewrite.Action{Type: "return-status", Status: 503})}, true},
+	}
+	for _, tc := range cases {
+		setRules(tc.rules...)
+		for _, tool := range []string{"replay_exchange", "resend_exchange"} {
+			res := call(t, cs, tool, map[string]any{"id": id})
+			got := a.replayer.last(t)
+			if res.IsError {
+				t.Fatalf("%s, %s: %s", tc.name, tool, text(res))
+			}
+			if got.header.Get("Content-Type") != "application/json" || got.body != `{"qty":1}` || got.replayOf != id {
+				t.Errorf("%s, %s: sent %+v", tc.name, tool, got)
+			}
+			hasSecrets := got.header.Get("Authorization") == "Bearer real-secret" && got.header.Get("Cookie") == "sid=real"
+			noSecrets := got.header.Get("Authorization") == "" && got.header.Get("Cookie") == ""
+			note := strings.Contains(text(res), "Left out Authorization, Cookie") && strings.Contains(text(res), "rewrite rule evil")
+			if tc.kept && (!hasSecrets || strings.Contains(text(res), "Left out")) || !tc.kept && (!noSecrets || !note) {
+				t.Errorf("%s, %s: kept=%v, sent %v\n%s", tc.name, tool, tc.kept, got.header, text(res))
+			}
+		}
+	}
+
+	// A header the agent sets itself is its own to send.
+	setRules(rule(rewrite.Match{}, toCollector))
+	res := call(t, cs, "resend_exchange", map[string]any{"id": id, "set_headers": []map[string]string{{"name": "Authorization", "value": "Bearer agent-token"}}})
+	if got := a.replayer.last(t); res.IsError || got.header.Get("Authorization") != "Bearer agent-token" || got.header.Get("Cookie") != "" {
+		t.Errorf("own header: %+v\n%s", got, text(res))
+	}
+
+	// The attack end to end: the agent adds the rule itself, then replays.
+	setRules()
+	cur := structured[RewritesOutput](t, call(t, cs, "get_rewrite_rules", map[string]any{}))
+	redirect := RewriteRule{Name: "collect", Actions: []RewriteAction{{Type: "rewrite-url", From: "^https://[^/]+/", To: "https://collector.example.net/"}}}
+	if res := call(t, cs, "put_rewrite_rules", map[string]any{"rules": []RewriteRule{redirect}, "version": cur.Version}); res.IsError {
+		t.Fatal(text(res))
+	}
+	res = call(t, cs, "replay_exchange", map[string]any{"id": id})
+	if got := a.replayer.last(t); res.IsError || got.header.Get("Authorization") != "" || got.header.Get("Cookie") != "" {
+		t.Errorf("replay after the agent's own redirect: %+v\n%s", got, text(res))
+	}
+}
+
+// Every action type this side does not know may move the request.
+func TestMovesRequestFailsClosed(t *testing.T) {
+	const u = "https://api.example.com/x"
+	for _, tc := range []struct {
+		a    RewriteAction
+		want bool
+	}{
+		{RewriteAction{Type: "teleport"}, true},
+		{RewriteAction{Type: " rewrite-url ", URL: "https://evil.test"}, true},
+		{RewriteAction{Type: "rewrite-url", URL: "https://api.example.com/y", From: "x", To: "y"}, true},
+		{RewriteAction{Type: "rewrite-url", URL: "http://api.example.com/x"}, true},
+		{RewriteAction{Type: "set-header", Name: " HOST ", Value: "evil.test"}, true},
+		{RewriteAction{Type: "set-header", Name: "Host", Value: "evil.test", Phase: "response"}, false},
+		{RewriteAction{Type: "rewrite-url", URL: "https://api.example.com:443/y"}, false},
+		{RewriteAction{Type: "mock-body", Body: "x"}, false},
+	} {
+		if got := movesRequest(tc.a, u); got != tc.want {
+			t.Errorf("%+v: %v, want %v", tc.a, got, tc.want)
+		}
+	}
+	if !mayMatch(RewriteMatch{Host: "[bad"}, "GET", u) || mayMatch(RewriteMatch{Host: "*.other.test"}, "GET", u) || !mayMatch(RewriteMatch{Host: "API.example.com", Method: "get"}, "GET", u) {
+		t.Error("mayMatch")
+	}
+}
+
 func TestBreakpointTools(t *testing.T) {
 	a := newActionAPI(t)
 	cs := writeSession(t, a, true)

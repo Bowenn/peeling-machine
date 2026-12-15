@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -37,6 +38,9 @@ type handlers struct {
 	search   Searcher
 	redactor *Redactor
 	now      func() time.Time
+	// sendMu keeps put_rewrite_rules (writer) from landing between a
+	// replay's rewrite check and its send (readers): see redirectingRules.
+	sendMu sync.RWMutex
 }
 
 const instructions = `Peeling Machine is a local HTTP/HTTPS debugging proxy. These tools read the traffic it has captured (decrypted: the most recent exchanges in memory, or a longer history kept in SQLite when the instance runs with --store=sqlite), and the breakpoints, held exchanges and rewrite rules that shape it.
