@@ -385,7 +385,8 @@ related work; bigger ones become items.
   back to unordered.
 - **C2, MCP rewrite rules can redirect traffic:** with `--mcp-allow-write`, an
   agent can add a `rewrite-url` rule that sends live traffic, cookies included,
-  to a host it picks. Documented in `docs/mcp.md`; not yet limited on the server.
+  to a host it picks. Decided 2026-12-15: accepted risk, documented in
+  `docs/mcp.md`, no server-side limit.
 - **B3:** the 120 ms smooth-zoom animation; `domainTree`'s first-seen map
   grows for the session.
 - **Web tooling:** no ESLint (only `tsc -b`).
