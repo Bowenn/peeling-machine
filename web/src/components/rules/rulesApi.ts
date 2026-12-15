@@ -205,3 +205,43 @@ export const PROFILES: Profile[] = [
     actions: [{ type: 'delay', phase: 'request', ms: 1000 }],
   },
 ];
+
+export interface ProfileState {
+  id: string;
+  name: string;
+  hint: string;
+  on: boolean;
+  preset: boolean;
+}
+
+// Throttle profiles as the Rules panel and shortcut buttons show them: the
+// built-in presets (on when their rule exists and is enabled), then any
+// other rule that only delays / throttles.
+export function throttleProfiles(rules: RewriteRule[]): ProfileState[] {
+  const out: ProfileState[] = PROFILES.map((p) => {
+    const r = rules.find((x) => x.id === p.id);
+    return { id: p.id, name: p.name, hint: p.hint, on: !!r?.enabled, preset: true };
+  });
+  for (const r of rules) {
+    if (r.id && isThrottle(r) && !PROFILES.some((p) => p.id === r.id)) {
+      out.push({ id: r.id, name: r.name || r.id, hint: r.actions.map(describeAction).join(', '), on: r.enabled, preset: false });
+    }
+  }
+  return out;
+}
+
+// The rule list with one profile turned on or off. Turning a preset on turns
+// the other presets off; a preset turned on for the first time is added as a
+// rule.
+export function setProfile(rules: RewriteRule[], id: string, on: boolean): RewriteRule[] {
+  const preset = PROFILES.find((p) => p.id === id);
+  let next = rules.map((r) => {
+    if (r.id === id) return { ...r, enabled: on };
+    if (on && preset && PROFILES.some((p) => p.id === r.id)) return { ...r, enabled: false };
+    return r;
+  });
+  if (preset && !next.some((r) => r.id === id)) {
+    next = [...next, { id, name: `Throttle: ${preset.name}`, enabled: on, match: {}, actions: preset.actions }];
+  }
+  return next;
+}
