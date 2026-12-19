@@ -37,6 +37,9 @@ type Server struct {
 	Breakpoints *breakpoint.Manager
 	// Rewrites changes matching exchanges (see rewrite.go); nil disables them.
 	Rewrites *rewrite.Manager
+	// Passthrough lists the hosts whose TLS is tunneled undecrypted
+	// (passthrough.go); nil: every TLS tunnel is intercepted.
+	Passthrough *Passthrough
 	// SniffTimeout is how long a tunnel waits for the client to speak
 	// before treating it as a raw stream; 0 means DefaultSniffTimeout.
 	SniffTimeout time.Duration

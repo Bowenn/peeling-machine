@@ -135,11 +135,24 @@ func looksLikeHTTP(b []byte) httpVerdict {
 }
 
 // interceptTLS terminates the client's TLS with a leaf forged for its SNI
-// and serves the decrypted HTTP.
+// and serves the decrypted HTTP; a host on the passthrough list is
+// tunneled undecrypted instead.
 func (s *Server) interceptTLS(ctx context.Context, conn net.Conn, authority string) {
 	host, _, err := net.SplitHostPort(authority)
 	if err != nil {
 		host = authority
+	}
+	if s.Passthrough.Active() {
+		var hello *tls.ClientHelloInfo
+		hello, conn = readClientHello(conn)
+		sni := ""
+		if hello != nil {
+			sni = hello.ServerName
+		}
+		if s.Passthrough.Match(authority, sni) {
+			s.rawTunnel(ctx, conn, authority, capture.StreamInfo{SNI: sni, Passthrough: true})
+			return
+		}
 	}
 	tlsConf := &tls.Config{
 		MinVersion: tls.VersionTLS12,

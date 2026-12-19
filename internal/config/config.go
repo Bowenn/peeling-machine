@@ -21,6 +21,11 @@ type Config struct {
 	UpstreamSOCKS5 string
 	ProxiesConfig  string
 	HoldTimeout    time.Duration
+	// TLSPassthrough is a comma-separated list of host globs whose TLS is
+	// tunneled undecrypted; TLSPassthroughFile adds the globs in a file
+	// (one per line), reloaded when it changes.
+	TLSPassthrough     string
+	TLSPassthroughFile string
 	// Rewrites is the rewrite rules file (docs/rewrites.md); empty keeps
 	// rules in memory only.
 	Rewrites string

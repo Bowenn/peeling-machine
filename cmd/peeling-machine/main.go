@@ -76,6 +76,8 @@ func run(args []string) error {
 	fs.StringVar(&cfg.UpstreamSOCKS5, "upstream-socks5", cfg.UpstreamSOCKS5, "chain through a SOCKS5 proxy, e.g. host:1080 or socks5://user:pass@host:1080")
 	fs.StringVar(&cfg.ProxiesConfig, "proxies-config", cfg.ProxiesConfig, "JSON rules file for per-host upstream dispatch (see docs/proxies.md); overrides --upstream-http/--upstream-socks5")
 	fs.StringVar(&cfg.Rewrites, "rewrites", cfg.Rewrites, "JSON rewrite rules file, hot-reloaded and saved by the GUI / PUT /api/rewrites (see docs/rewrites.md); created on first save. Empty keeps rules in memory only")
+	fs.StringVar(&cfg.TLSPassthrough, "tls-passthrough", cfg.TLSPassthrough, "comma-separated host globs whose TLS is tunneled without decryption (apps that pin certificates), e.g. '*.apple.com,pinned.example.com'")
+	fs.StringVar(&cfg.TLSPassthroughFile, "tls-passthrough-file", cfg.TLSPassthroughFile, "file of host globs to tunnel without decryption, one per line ('#' comments), reloaded when it changes; adds to --tls-passthrough")
 	fs.DurationVar(&cfg.HoldTimeout, "hold-timeout", cfg.HoldTimeout, "default time a breakpoint hold waits before it is released as-is (rules can set their own)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -134,12 +136,18 @@ func run(args []string) error {
 	}
 	proxySrv.Rewrites = rewrites
 	apiSrv.Rewrites = rewrites
+	passthrough, err := openPassthrough(cfg, logger)
+	if err != nil {
+		return fmt.Errorf("tls passthrough: %w", err)
+	}
+	defer passthrough.Stop()
+	proxySrv.Passthrough = passthrough
 
 	warnNonLoopback(cfg, token)
 	logger.Info("peeling-machine starting",
 		"proxy", cfg.ProxyAddr+" (http, socks5)", "api", cfg.APIAddr, "gui", "http://"+displayAddr(cfg.APIAddr)+"/",
 		"ca", rootCA.CertPath(), "token", api.TokenPath(cfg.CADir), "upstream", upstreamKind,
-		"rewrites", rewritesDesc(rewrites), "store", storeDesc)
+		"rewrites", rewritesDesc(rewrites), "store", storeDesc, "tls_passthrough", passthroughDesc(cfg, passthrough))
 
 	errCh := make(chan error, 2)
 	go func() {
@@ -201,6 +209,27 @@ func openStore(cfg config.Config, logger *slog.Logger) (capture.Store, string, e
 		return s, fmt.Sprintf("sqlite %s (%s)", s.Path(), strings.Join(limits, ", ")), nil
 	}
 	return nil, "", fmt.Errorf("--store must be ring or sqlite, not %q", cfg.Store)
+}
+
+// openPassthrough builds the TLS passthrough list from its flags.
+func openPassthrough(cfg config.Config, logger *slog.Logger) (*proxy.Passthrough, error) {
+	globs := strings.Split(cfg.TLSPassthrough, ",")
+	if p := strings.TrimSpace(cfg.TLSPassthroughFile); p != "" {
+		return proxy.PassthroughFromFile(p, globs, 0, logger)
+	}
+	return proxy.NewPassthrough(globs)
+}
+
+// passthroughDesc summarizes the passthrough list for the startup line.
+func passthroughDesc(cfg config.Config, p *proxy.Passthrough) string {
+	n := len(p.Globs())
+	if f := strings.TrimSpace(cfg.TLSPassthroughFile); f != "" {
+		return fmt.Sprintf("%d hosts (+ %s)", n, f)
+	}
+	if n == 0 {
+		return "none"
+	}
+	return strings.Join(p.Globs(), ",")
 }
 
 // rewritesDesc says where rewrite rules come from, for the startup line.
