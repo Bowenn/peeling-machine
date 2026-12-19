@@ -230,3 +230,55 @@ func BenchmarkRecord(b *testing.B) {
 		run(b, s)
 	})
 }
+
+// A database from before A5 (schema v1: no kind, no messages) is migrated
+// in place: its rows read as http and new streams are stored next to them.
+func TestSQLiteMigratesV1(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1 := `CREATE TABLE exchanges (id INTEGER PRIMARY KEY, started_ns INTEGER NOT NULL, method TEXT NOT NULL,
+		host TEXT NOT NULL, path TEXT NOT NULL, status INTEGER NOT NULL, error TEXT NOT NULL, resp_ctype TEXT NOT NULL,
+		doc BLOB NOT NULL, req_body BLOB, resp_body BLOB);
+	CREATE INDEX exchanges_started ON exchanges(started_ns);
+	CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+	PRAGMA user_version = 1;`
+	if _, err := db.Exec(v1); err != nil {
+		t.Fatal(err)
+	}
+	doc := `{"id":7,"started_at":"2026-12-01T10:00:00Z","scheme":"http","method":"GET","host":"old.example","path":"/","req_headers":[],"status":200,"state":"done","rev":3}`
+	if _, err := db.Exec(`INSERT INTO exchanges VALUES (7, ?, 'GET', 'old.example', '/', 200, '', 'text/plain', ?, NULL, 'hi')`,
+		time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC).UnixNano(), doc); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	s := openTestSQLite(t, path, SQLiteOptions{})
+	old, ok := s.Get(7)
+	if !ok || old.Kind != KindHTTP || string(old.RespBody) != "hi" {
+		t.Fatalf("v1 row after migration: %+v %v", old, ok)
+	}
+	ex := s.BeginStream(KindTCP, "tcp", "a:1", StreamInfo{})
+	s.OpenStream(ex, KindTCP)
+	s.AddStreamData(ex, FromClient, 2, []Message{{Size: 2, Data: []byte("hi")}}, MessageLimit{})
+	s.Finish(ex)
+	s.Flush()
+	if ex.ID <= 7 {
+		t.Fatalf("id %d after a v1 database with id 7", ex.ID)
+	}
+	for _, c := range []struct {
+		kind string
+		want []uint64
+	}{{"http", []uint64{7}}, {"tcp", []uint64{ex.ID}}} {
+		p, err := s.Search(Query{Filter: Filter{Kind: c.kind}})
+		if err != nil || !slices.Equal(ids(p.Exchanges), c.want) {
+			t.Fatalf("kind %s after migration: %v %v", c.kind, ids(p.Exchanges), err)
+		}
+	}
+	var v int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != schemaVersion {
+		t.Fatalf("user_version %d (%v), want %d", v, err, schemaVersion)
+	}
+}

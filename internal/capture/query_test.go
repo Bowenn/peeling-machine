@@ -14,6 +14,7 @@ type queryFixture struct {
 	Now       time.Time `json:"now"`
 	Exchanges []struct {
 		ID          uint64 `json:"id"`
+		Kind        string `json:"kind"`
 		Method      string `json:"method"`
 		Host        string `json:"host"`
 		Path        string `json:"path"`
@@ -42,7 +43,7 @@ func TestQuerySharedCases(t *testing.T) {
 	}
 	var exs []*Exchange
 	for _, e := range fx.Exchanges {
-		ex := &Exchange{ID: e.ID, Method: e.Method, Host: e.Host, Path: e.Path, Status: e.Status, State: e.State,
+		ex := &Exchange{ID: e.ID, Kind: e.Kind, Method: e.Method, Host: e.Host, Path: e.Path, Status: e.Status, State: e.State,
 			Error: e.Error, StartedAt: fx.Now.Add(-time.Duration(e.AgeS) * time.Second)}
 		if e.ContentType != "" {
 			ex.RespHeaders = Header{{"Content-Type", e.ContentType}}
@@ -116,7 +117,7 @@ func TestStatusListJSON(t *testing.T) {
 }
 
 func TestFilterValuesRoundTrip(t *testing.T) {
-	f := Filter{Host: "*.x.dev", Method: "GET", Status: "404,5xx", StatusMin: 100, StatusMax: 599, PathContains: "/a",
+	f := Filter{Kind: "ws,tcp", Host: "*.x.dev", Method: "GET", Status: "404,5xx", StatusMin: 100, StatusMax: 599, PathContains: "/a",
 		ContentType: "json", State: "live,done", HasBody: true, ErroredOnly: true, Since: "2026-12-12T21:00:00Z",
 		Until: "2026-12-13T21:00:00Z", LastSeconds: 30, Query: "users is:error"}
 	got, err := ParseFilter(f.Values())

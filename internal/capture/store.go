@@ -34,6 +34,74 @@ const (
 	StateHeld = "held"
 )
 
+// Exchange kinds. An exchange is an HTTP request / response unless it says
+// otherwise; the other kinds carry their traffic as Messages.
+const (
+	KindHTTP = "http" // one HTTP request and its response
+	KindWS   = "ws"   // a WebSocket: the 101 handshake, then its frames as Messages
+	KindTCP  = "tcp"  // a raw TCP stream: chunks as Messages (none for a TLS passthrough)
+	KindUDP  = "udp"  // datagrams between a SOCKS5 client and one destination
+)
+
+// Kinds lists the exchange kinds, as Filter.Kind names them.
+var Kinds = []string{KindHTTP, KindWS, KindTCP, KindUDP}
+
+// Message senders.
+const (
+	FromClient = "client"
+	FromServer = "server"
+)
+
+// Message is one unit of a stream exchange (ws, tcp, udp), in arrival
+// order: a WebSocket message (its frames reassembled) or control frame, a
+// chunk of a TCP stream as it was read, or one UDP datagram. Data is the
+// captured copy, never what was forwarded: it is cut by the exchange's
+// message caps (see MessageLimit), and Size is always the real length.
+type Message struct {
+	From string `json:"from"` // FromClient | FromServer: who sent it
+	TUS  int64  `json:"t_us"` // microseconds since the exchange's StartedAt
+	// Type is the WebSocket opcode name: text, binary, close, ping, pong
+	// (empty for tcp / udp).
+	Type      string `json:"type,omitempty"`
+	Size      int    `json:"size"`                // real length of the payload, captured or not
+	Data      []byte `json:"data,omitempty"`      // the captured payload (base64 in JSON)
+	Truncated bool   `json:"truncated,omitempty"` // len(Data) < Size: the caps cut it
+	// Compressed: the message was sent permessage-deflate compressed; Data
+	// and Size are the inflated payload.
+	Compressed bool `json:"compressed,omitempty"`
+	// Error says why Data is not what was meant to be shown (it could not
+	// be inflated, say); Data is then as sent.
+	Error string `json:"error,omitempty"`
+}
+
+// StreamInfo counts the traffic of a stream exchange (ws, tcp, udp). The
+// counts cover everything forwarded, captured or not.
+type StreamInfo struct {
+	ClientBytes    int64 `json:"client_bytes"`    // bytes from the client (raw, on the wire)
+	ServerBytes    int64 `json:"server_bytes"`    // bytes from the server
+	ClientMessages int   `json:"client_messages"` // messages from the client
+	ServerMessages int   `json:"server_messages"` // messages from the server
+	// SNI is the server name a TLS client asked for, when the proxy read
+	// one (TLS passthrough).
+	SNI string `json:"sni,omitempty"`
+	// Passthrough: TLS tunneled without decryption (the passthrough list),
+	// so there are byte counts but no messages.
+	Passthrough bool `json:"passthrough,omitempty"`
+}
+
+// MessageLimit caps what an exchange keeps of its messages: at most Count
+// messages (0: DefaultMaxMessages), and at most Bytes of Data over all of
+// them (0: no byte cap). Past the byte cap messages are still listed (size
+// and time) with no data, until the count cap; past that they are only
+// counted. Either way MessagesTruncated is set.
+type MessageLimit struct {
+	Bytes int64
+	Count int
+}
+
+// DefaultMaxMessages is MessageLimit.Count when it is 0.
+const DefaultMaxMessages = 10000
+
 // HoldInfo describes a breakpoint hold: the current one on Exchange.Hold,
 // and (with its outcome) every finished one in Exchange.Holds.
 type HoldInfo struct {
@@ -90,6 +158,7 @@ type Header [][2]string
 // Body fields are truncated to the store's byte cap; Truncated flags say so.
 type Exchange struct {
 	ID            uint64     `json:"id"`
+	Kind          string     `json:"kind"` // KindHTTP | KindWS | KindTCP | KindUDP; empty (old captures) means http
 	StartedAt     time.Time  `json:"started_at"`
 	DurationMS    int64      `json:"duration_ms"`
 	Scheme        string     `json:"scheme"`
@@ -121,6 +190,15 @@ type Exchange struct {
 	Holds []HoldRecord `json:"holds,omitempty"` // finished breakpoint holds, oldest first
 	// Rewrites lists the rewrite rules that changed this exchange.
 	Rewrites []RewriteHit `json:"rewrites,omitempty"`
+	// Messages are the frames, chunks or datagrams of a stream exchange
+	// (ws, tcp, udp), oldest first, cut by its MessageLimit (then
+	// MessagesTruncated is set). Like bodies, they are left out of a
+	// snapshot taken without bodies.
+	Messages          []Message `json:"messages,omitempty"`
+	MessagesTruncated bool      `json:"messages_truncated,omitempty"`
+	// Stream counts a stream exchange's traffic; zero (and omitted) for http.
+	Stream StreamInfo `json:"stream,omitzero"`
+
 	// Rev counts changes to the exchange. Of two snapshots of one exchange,
 	// the one with the higher Rev is newer.
 	Rev uint64 `json:"rev"`
@@ -131,6 +209,7 @@ type Exchange struct {
 	dirty       bool        // changed since the last EventUpdated
 	lastEmit    time.Time   // when the last EventUpdated went out
 	timer       *time.Timer // pending trailing EventUpdated
+	msgBytes    int64       // len(Data) summed over Messages
 }
 
 // Store is where captures live. The recording methods (Begin … Finish) are
@@ -150,6 +229,14 @@ type Store interface {
 	SetRewrites(ex *Exchange, hits []RewriteHit)
 	SetError(ex *Exchange, err error)
 	Finish(ex *Exchange)
+
+	// Streams (ws, tcp, udp): BeginStream starts and publishes a stream
+	// exchange of its own (tcp, udp), OpenStream turns an exchange into an
+	// open stream of kind (a WebSocket after its 101, a TCP stream once
+	// connected) and AddStreamData records its traffic. Finish ends it.
+	BeginStream(kind, scheme, host string, info StreamInfo) *Exchange
+	OpenStream(ex *Exchange, kind string)
+	AddStreamData(ex *Exchange, from string, wire int, msgs []Message, lim MessageLimit)
 
 	// Insert adds a finished exchange from elsewhere (a HAR import): it
 	// gets a fresh id, is published to subscribers and kept like a captured
@@ -221,6 +308,7 @@ func (s *core) init(keep keeper, log *slog.Logger) {
 func (s *core) Begin(scheme string, r *http.Request) *Exchange {
 	ex := &Exchange{
 		ID:          s.nextID.Add(1),
+		Kind:        KindHTTP,
 		StartedAt:   time.Now().UTC(),
 		startedMono: time.Now(),
 		Scheme:      scheme,
@@ -283,6 +371,13 @@ func (s *core) UpdateRespBody(ex *Exchange, body []byte, cap int64) {
 			ex.RespTiming = append(ex.RespTiming, mark)
 		}
 	}
+	s.touchLocked(ex)
+}
+
+// touchLocked emits a throttled EventUpdated for a change to ex: at most
+// one per UpdateInterval, plus a trailing one so the last change before a
+// pause shows up.
+func (s *core) touchLocked(ex *Exchange) {
 	if !ex.published {
 		return
 	}
@@ -299,7 +394,7 @@ func (s *core) UpdateRespBody(ex *Exchange, body []byte, cap int64) {
 	}
 }
 
-// flushUpdate is the trailing edge of the UpdateRespBody throttle.
+// flushUpdate is the trailing edge of the touchLocked throttle.
 func (s *core) flushUpdate(ex *Exchange) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -405,6 +500,107 @@ func (s *core) SetError(ex *Exchange, err error) {
 	}
 }
 
+// BeginStream creates a stream exchange (tcp, udp) for traffic to host
+// ("host:port") and publishes it as started: there is no request to wait
+// for. It is pending until OpenStream (connected).
+func (s *core) BeginStream(kind, scheme, host string, info StreamInfo) *Exchange {
+	ex := &Exchange{
+		ID:          s.nextID.Add(1),
+		Kind:        kind,
+		StartedAt:   time.Now().UTC(),
+		startedMono: time.Now(),
+		Scheme:      scheme,
+		Host:        host,
+		State:       StatePending,
+		Stream:      info,
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ex.Rev++
+	s.publishLocked(ex)
+	s.emitLocked(EventStarted, ex)
+	return ex
+}
+
+// OpenStream marks ex as an open stream of kind: state receiving, from now
+// on until Finish its traffic arrives through AddStreamData. It emits an
+// EventUpdated right away.
+func (s *core) OpenStream(ex *Exchange, kind string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ex.State == StateDone {
+		return
+	}
+	ex.Rev++
+	ex.Kind = kind
+	ex.State = StateReceiving
+	if ex.published {
+		s.emitLocked(EventUpdated, ex)
+		ex.lastEmit = time.Now()
+		ex.dirty = false
+	}
+}
+
+// AddStreamData records traffic of a stream exchange sent by from: wire
+// raw bytes (counted in Stream), and msgs, the messages those bytes
+// completed (often one, none while a WebSocket frame is still arriving,
+// several for a read holding more than one frame). Each message's Data is
+// copied, up to lim; the caller may reuse its buffers. Messages are stamped
+// with the time they are recorded. Updates are throttled like body updates.
+func (s *core) AddStreamData(ex *Exchange, from string, wire int, msgs []Message, lim MessageLimit) {
+	if wire == 0 && len(msgs) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ex.State == StateDone {
+		return
+	}
+	ex.Rev++
+	client := from == FromClient
+	if client {
+		ex.Stream.ClientBytes += int64(wire)
+		ex.Stream.ClientMessages += len(msgs)
+	} else {
+		ex.Stream.ServerBytes += int64(wire)
+		ex.Stream.ServerMessages += len(msgs)
+	}
+	count := lim.Count
+	if count <= 0 {
+		count = DefaultMaxMessages
+	}
+	now := time.Since(ex.startedMono).Microseconds()
+	for _, m := range msgs {
+		if len(ex.Messages) >= count {
+			ex.MessagesTruncated = true
+			break
+		}
+		m.From, m.TUS = from, now
+		data := m.Data
+		if lim.Bytes > 0 {
+			room := max(lim.Bytes-ex.msgBytes, 0)
+			if int64(len(data)) > room {
+				data = data[:room]
+				m.Truncated = true
+			}
+		}
+		if len(data) < m.Size {
+			m.Truncated = true
+		}
+		if m.Truncated {
+			ex.MessagesTruncated = true
+		}
+		m.Data = nil
+		if len(data) > 0 {
+			m.Data = append([]byte(nil), data...)
+		}
+		ex.msgBytes += int64(len(m.Data))
+		// Appending past the length is safe: snapshots only read up to theirs.
+		ex.Messages = append(ex.Messages, m)
+	}
+	s.touchLocked(ex)
+}
+
 // Finish finalizes the exchange, publishes it if it was never started (e.g.
 // the request body could not be read), hands it to the keeper and fans out
 // to subscribers.
@@ -434,6 +630,9 @@ func (s *core) Insert(ex *Exchange) *Exchange {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ex.ID = s.nextID.Add(1)
+	if ex.Kind == "" {
+		ex.Kind = KindHTTP
+	}
 	ex.State = StateDone
 	ex.Hold = nil
 	ex.Imported = true

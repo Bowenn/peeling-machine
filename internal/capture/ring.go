@@ -107,9 +107,10 @@ func snapshotFor(ex *Exchange, q Query) *Exchange {
 }
 
 // stripBodies turns a snapshot into a body-less one (see BodiesOmitted).
+// Messages go with the bodies; Stream keeps their counts.
 func stripBodies(ex *Exchange) {
 	ex.ReqSize, ex.RespSize, ex.BodiesOmitted = len(ex.ReqBody), len(ex.RespBody), true
-	ex.ReqBody, ex.RespBody, ex.RespTiming = nil, nil, nil
+	ex.ReqBody, ex.RespBody, ex.RespTiming, ex.Messages = nil, nil, nil, nil
 }
 
 func (s *RingStore) Get(id uint64) (*Exchange, bool) {

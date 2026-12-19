@@ -288,10 +288,11 @@ describe('compileFilter', () => {
 describe('toServerFilter', () => {
   it('maps onto the server Filter', () => {
     const { model: m } = parseQuery(
-      'host:*.a.dev,b.dev method:POST,PUT status:5xx,404 path:/x type:json state:held,live has:body is:error last:10m since:2026-12-12T21:00:00Z',
+      'kind:ws,TCP host:*.a.dev,b.dev method:POST,PUT status:5xx,404 path:/x type:json state:held,live has:body is:error last:10m since:2026-12-12T21:00:00Z',
     );
     expect(toServerFilter(m)).toEqual({
       filter: {
+        kind: 'ws,tcp',
         host: '*.a.dev,b.dev',
         method: 'POST,PUT',
         status: '5xx,404',
@@ -307,6 +308,17 @@ describe('toServerFilter', () => {
     });
     expect(toServerFilter(parseQuery('status:404').model).filter).toEqual({ status: '404' });
     expect(toServerFilter(emptyFilter()).filter).toEqual({});
+  });
+
+  it('round-trips kind and reads a missing kind as http', () => {
+    const { model: m, errors } = parseQuery('host:a kind:udp kind:ws');
+    expect(errors).toEqual([]);
+    expect(m.kind).toEqual(['udp', 'ws']);
+    expect(serializeQuery(m)).toBe('kind:udp,ws host:a');
+    expect(parseQuery('kind:smtp').errors).toHaveLength(1);
+    expect(compileFilter(parseQuery('kind:http').model)(ex())).toBe(true);
+    expect(compileFilter(parseQuery('kind:tcp').model)(ex({ kind: 'tcp' }))).toBe(true);
+    expect(compileFilter(parseQuery('kind:tcp').model)(ex())).toBe(false);
   });
 
   it('sends bare words and extra path / type terms as a query', () => {
@@ -326,6 +338,7 @@ describe('shared query cases', () => {
   const all: Exchange[] = shared.exchanges.map((e) =>
     ex({
       id: e.id,
+      kind: 'kind' in e ? (e.kind as Exchange['kind']) : undefined,
       method: e.method,
       host: e.host,
       path: e.path,

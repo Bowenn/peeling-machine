@@ -358,7 +358,8 @@ func TestSuiteSearch(t *testing.T) {
 
 		// Bad filters are errors, not empty results.
 		for _, f := range []Filter{{Host: "["}, {Since: "yesterday"}, {StatusMin: 500, StatusMax: 400}, {LastSeconds: -1},
-			{Status: "4x"}, {Status: "500-400"}, {Status: "abc"}, {Status: "-1"}, {Status: "0-5"}, {State: "running"}, {Query: "hots:x"}, {Query: "status:4x"}} {
+			{Status: "4x"}, {Status: "500-400"}, {Status: "abc"}, {Status: "-1"}, {Status: "0-5"}, {State: "running"}, {Query: "hots:x"}, {Query: "status:4x"},
+			{Kind: "smtp"}, {Query: "kind:smtp"}} {
 			if _, err := s.Search(Query{Filter: f}); err == nil {
 				t.Errorf("filter %+v: want error", f)
 			}
