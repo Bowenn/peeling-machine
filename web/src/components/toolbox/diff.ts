@@ -145,7 +145,7 @@ function tokens(s: string): string[] {
   return s.match(/\w+|\s+|[^\w\s]/gu) ?? [];
 }
 
-function wordSegments(a: string, b: string): { a: Segment[]; b: Segment[] } {
+export function wordSegments(a: string, b: string): { a: Segment[]; b: Segment[] } {
   const edits = diffSeq(tokens(a), tokens(b), Object.is, 500);
   const sa: Segment[] = [];
   const sb: Segment[] = [];
@@ -310,18 +310,17 @@ export function bodySide(ex: Exchange | DecodedExchange, which: 'req' | 'resp', 
 
 // Headers that differ on every response and say nothing about behaviour.
 // They are still listed, marked ignored, so nothing is hidden for good.
+// ETag is deliberately not here: it changes when the representation does,
+// which is usually the point of a diff.
 export const VOLATILE_HEADERS = [
   'date',
   'age',
   'expires',
-  'etag',
-  'last-modified',
   'x-request-id',
   'x-correlation-id',
-  'x-amzn-trace-id',
-  'x-amzn-requestid',
   'traceparent',
   'tracestate',
+  'x-amzn-trace-id',
   'cf-ray',
   'server-timing',
   'x-runtime',

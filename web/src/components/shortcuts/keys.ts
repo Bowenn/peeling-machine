@@ -92,6 +92,14 @@ export function formatCombo(c: Combo, mac: boolean): string {
   return [...MOD_ORDER.filter((m) => p.mods.has(m)).map((m) => (m === 'Meta' ? 'Meta' : m)), k].join('+');
 }
 
+// The caps a combo is drawn with: ["⌥", "R"] on macOS, ["Alt", "R"] elsewhere.
+export function comboParts(c: Combo, mac: boolean): string[] {
+  const p = parseCombo(c);
+  if (!p) return [c];
+  const sym: Record<Mod, string> = mac ? { Ctrl: '⌃', Alt: '⌥', Shift: '⇧', Meta: '⌘' } : { Ctrl: 'Ctrl', Alt: 'Alt', Shift: 'Shift', Meta: 'Meta' };
+  return [...MOD_ORDER.filter((m) => p.mods.has(m)).map((m) => sym[m]), keyLabel(p.code)];
+}
+
 export function isMac(platform = typeof navigator === 'undefined' ? '' : navigator.platform): boolean {
   return /Mac|iPhone|iPad/i.test(platform);
 }
@@ -107,9 +115,12 @@ export const APP_KEYS: { combo: Combo; what: string }[] = [
   { combo: 'Digit1', what: 'switches to the List view' },
   { combo: 'Digit2', what: 'switches to the Timeline view' },
   { combo: 'Digit3', what: 'switches to the Domains view' },
+  { combo: 'KeyT', what: 'toggles the Tools drawer' },
+  { combo: 'KeyD', what: 'starts a diff of the selected exchange' },
+  { combo: 'Shift+Slash', what: 'opens the keyboard shortcuts sheet' },
   { combo: 'Ctrl+Enter', what: 'sends in the replay and edit dialogs' },
   { combo: 'Meta+Enter', what: 'sends in the replay and edit dialogs' },
-  ...['Equal', 'Shift+Equal', 'Minus', 'Shift+Minus', 'Digit0', 'KeyF', 'Shift+KeyF', 'KeyR', 'Shift+KeyR', 'KeyZ', 'Shift+KeyZ', 'BracketLeft', 'BracketRight', 'Alt+ArrowLeft', 'Alt+ArrowRight'].map(
+  ...['Equal', 'Shift+Equal', 'Minus', 'Shift+Minus', 'Digit0', 'KeyF', 'Shift+KeyF', 'KeyR', 'Shift+KeyR', 'KeyZ', 'Shift+KeyZ', 'BracketLeft', 'BracketRight', 'Alt+ArrowLeft', 'Alt+ArrowRight', 'Alt+Home'].map(
     (combo) => ({ combo, what: 'is used by the Timeline view' }),
   ),
 ];
@@ -119,29 +130,18 @@ export const APP_KEYS: { combo: Combo; what: string }[] = [
 const BROWSER_KEYS = new Set<Combo>([
   // Ctrl+Shift: reopen tab, new incognito / private window, close window,
   // quit, dev tools, clear data, bookmarks bar / manager, hard reload, tab
-  // search, bookmark all tabs, Firefox console / network / responsive view.
-  ...'A B C D E I J K M N O P Q R T W Y'.split(' ').map((k) => `Ctrl+Shift+Key${k}`),
+  // search, history, save as, bookmark all tabs, Firefox console / network /
+  // responsive view.
+  ...'T N W Q B I J C R O M P A E K H S Y D'.split(' ').map((k) => `Ctrl+Shift+Key${k}`),
   'Ctrl+Shift+Delete',
   'Ctrl+Shift+Tab',
-  // Alt on Windows / Linux: menus, address bar.
-  'Alt+KeyD',
-  'Alt+KeyE',
-  'Alt+KeyF',
-  'Alt+F4',
-  // F-keys: help, find next, reload, focus address bar, caret browsing,
-  // menu bar, full screen, dev tools.
-  'F1',
-  'F3',
-  'F5',
-  'F6',
-  'F7',
-  'F10',
-  'F11',
-  'F12',
-  'Shift+F3',
-  'Shift+F5',
-  'Shift+F10',
 ]);
+
+// Alt on Windows / Linux opens browser menus and the address bar.
+const BROWSER_KEYS_NOT_MAC = new Set<Combo>(['Alt+KeyD', 'Alt+KeyE', 'Alt+KeyF', 'Alt+Shift+KeyD', 'Alt+Shift+KeyE', 'Alt+Shift+KeyF']);
+
+// The only F-keys browsers leave alone.
+const FREE_FKEYS = new Set(['F2', 'F4', 'F8', 'F9']);
 
 export type ComboProblem =
   | { kind: 'malformed' }
@@ -157,9 +157,10 @@ export interface Bound {
   key?: Combo;
 }
 
-// Allowed: Alt+key, Alt+Shift+key, Ctrl+Shift+key, Ctrl+Alt+key and F-keys
-// (alone or with Shift / Alt), minus what the GUI and the browser use, and
-// not already taken by another shortcut (selfId: the one being edited).
+// Allowed: Alt+key, Alt+Shift+key (letters and digits), Ctrl+Shift+key
+// (letters and digits, never Cmd) and F2 / F4 / F8 / F9 alone, minus what the
+// GUI and the browser use, and not already taken by another shortcut (selfId:
+// the one being edited). Matched on KeyboardEvent.code.
 export function checkCombo(combo: Combo, shortcuts: Bound[], selfId?: string, mac = isMac()): ComboProblem | null {
   const norm = normalizeCombo(combo);
   const p = norm ? parseCombo(norm) : null;
@@ -167,24 +168,42 @@ export function checkCombo(combo: Combo, shortcuts: Bound[], selfId?: string, ma
 
   const app = APP_KEYS.find((k) => k.combo === norm);
   if (app) return { kind: 'app', message: `${formatCombo(norm, mac)} ${app.what}` };
-  if (BROWSER_KEYS.has(norm)) return { kind: 'browser', message: `${formatCombo(norm, mac)} is reserved by the browser` };
+  if (BROWSER_KEYS.has(norm) || (!mac && BROWSER_KEYS_NOT_MAC.has(norm))) {
+    return { kind: 'browser', message: `${formatCombo(norm, mac)} is reserved by the browser` };
+  }
   if (!BINDABLE.test(p.code)) {
     return { kind: 'unbindable', message: 'use a letter, a digit, punctuation or F1–F12' };
   }
 
   const m = p.mods;
   const fkey = /^F\d+$/.test(p.code);
+  const alt = mac ? '⌥' : 'Alt';
+  const allowedText = `Allowed: ${alt} key, ${mac ? '⇧⌥' : 'Shift+Alt+'} key, ${mac ? '⌃⇧' : 'Ctrl+Shift+'} key, F2 F4 F8 F9.`;
   if (m.has('Meta')) return { kind: 'browser', message: `${mac ? '⌘' : 'Meta'} shortcuts belong to the browser and the OS` };
-  if (m.has('Ctrl') && !m.has('Shift') && !m.has('Alt')) {
-    return { kind: 'browser', message: 'Ctrl shortcuts belong to the browser: add Shift or Alt' };
+  if (fkey) {
+    if (!FREE_FKEYS.has(p.code)) return { kind: 'browser', message: `${p.code} is reserved by the browser` };
+    if (m.size) return { kind: 'unbindable', message: `use ${p.code} alone` };
+    return checkDuplicate(norm, shortcuts, selfId);
   }
-  if (!m.size && !fkey) {
-    return { kind: 'needs-modifier', message: `add ${mac ? '⌥ Option' : 'Alt'} (single keys fire too easily while you read)` };
+  if (m.has('Ctrl') && m.has('Alt')) {
+    return { kind: 'unbindable', message: `${mac ? '⌃⌥' : 'Ctrl+Alt'} types characters on many keyboards. ${allowedText}` };
   }
-  if (m.size === 1 && m.has('Shift') && !fkey) {
-    return { kind: 'needs-modifier', message: `Shift alone types a character: add ${mac ? '⌥ Option' : 'Alt'}` };
+  if (m.has('Ctrl') && !m.has('Shift')) {
+    return { kind: 'browser', message: 'Ctrl shortcuts belong to the browser: add Shift' };
   }
+  if (!m.size || (m.size === 1 && m.has('Shift'))) {
+    return {
+      kind: 'needs-modifier',
+      message: `Add a modifier. Single keys fire too easily while reading, and the Timeline uses many. ${allowedText}`,
+    };
+  }
+  if (m.has('Shift') && !/^(Key[A-Z]|Digit\d)$/.test(p.code)) {
+    return { kind: 'unbindable', message: 'with Shift, use a letter or a digit' };
+  }
+  return checkDuplicate(norm, shortcuts, selfId);
+}
 
+function checkDuplicate(norm: Combo, shortcuts: Bound[], selfId?: string): ComboProblem | null {
   const dup = shortcuts.find((s) => s.id !== selfId && s.key && normalizeCombo(s.key) === norm);
   if (dup) return { kind: 'duplicate', message: `already used by “${dup.label}”`, shortcutId: dup.id };
   return null;

@@ -19,7 +19,14 @@ export type TsResult =
       kind: TsKind;
       ms: number; // epoch milliseconds (may carry a fraction)
       numericKinds: TsKind[]; // the other unix kinds the number could be read as
+      digits?: number; // integer digits of a unix number
+      // Not a standard length (10 / 13 / 16 / 19 digits): the kind was picked
+      // because it lands in range, and the magnitude reading did not.
+      guessed?: { asMagnitude: TsKind; year: number };
+      suggest?: TsKind; // forced kind out of range: the kind the magnitude suggests
       localAssumed?: boolean; // ISO without a zone: read as local time
+      dateOnly?: boolean; // ISO date without a time: read as 00:00 UTC
+      offset?: string; // ISO zone as written ("Z", "-08:00")
       outOfRange?: boolean; // before 1970 or after 2200: probably the wrong kind
     }
   | { ok: false; error: string };
@@ -57,15 +64,33 @@ export function parseTimestamp(input: string, force?: TsKind): TsResult {
 
   if (/^-?\d+(\.\d+)?$/.test(s)) {
     const n = Number(s);
-    const kind = force ?? unixKindFor(n);
+    const digits = s.replace(/^-/, '').split('.')[0].length;
+    const magnitude = unixKindFor(n);
+    let kind: TsKind = force ?? magnitude;
     if (!(kind in UNIX_SCALE)) return { ok: false, error: `a number is not ${label(kind)}` };
+    const inRange = (k: TsKind) => {
+      const v = n * UNIX_SCALE[k as keyof typeof UNIX_SCALE];
+      return v >= MIN_MS && v <= MAX_MS;
+    };
+    let guessed: { asMagnitude: TsKind; year: number } | undefined;
+    if (!force && ![10, 13, 16, 19].includes(digits) && !inRange(kind)) {
+      const alt = (Object.keys(UNIX_SCALE) as TsKind[]).find(inRange);
+      if (alt) {
+        guessed = { asMagnitude: kind, year: yearOf(n * UNIX_SCALE[kind as keyof typeof UNIX_SCALE]) };
+        kind = alt;
+      }
+    }
     const ms = n * UNIX_SCALE[kind as keyof typeof UNIX_SCALE];
+    const outOfRange = ms < MIN_MS || ms > MAX_MS || undefined;
     return {
       ok: true,
       kind,
       ms,
+      digits,
       numericKinds: (Object.keys(UNIX_SCALE) as TsKind[]).filter((k) => k !== kind),
-      outOfRange: ms < MIN_MS || ms > MAX_MS || undefined,
+      guessed,
+      suggest: force && outOfRange && magnitude !== kind && inRange(magnitude) ? magnitude : undefined,
+      outOfRange,
     };
   }
 
@@ -83,6 +108,8 @@ export function parseTimestamp(input: string, force?: TsKind): TsResult {
       ms,
       numericKinds: [],
       localAssumed: !zone && !dateOnly ? true : undefined,
+      dateOnly: dateOnly || undefined,
+      offset: zone || undefined,
       outOfRange: ms < MIN_MS || ms > MAX_MS || undefined,
     };
   }
@@ -94,6 +121,12 @@ export function parseTimestamp(input: string, force?: TsKind): TsResult {
   }
 
   return { ok: false, error: 'not a timestamp: expected a Unix time, an ISO 8601 date or an HTTP date' };
+}
+
+// The calendar year of an epoch-ms value, also far outside Date's range.
+export function yearOf(ms: number): number {
+  const d = new Date(ms);
+  return Number.isNaN(d.getTime()) ? Math.floor(1970 + ms / (365.2425 * 86400_000)) : d.getUTCFullYear();
 }
 
 function label(k: TsKind): string {

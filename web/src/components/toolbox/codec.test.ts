@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decode, detect, encode, looksLikeBase64, type Codec, type DecodeResult } from './codec';
+import { decode, detect, encode, looksLikeBase64, parseQueryString, type Codec, type DecodeResult } from './codec';
 
 function text(r: DecodeResult): string | null {
   if (!r.ok) throw new Error(r.error);
@@ -143,5 +143,22 @@ describe('detect', () => {
   it('looksLikeBase64 needs readable output', () => {
     expect(looksLikeBase64('aGVsbG8gd29ybGQ=')).toBe(true);
     expect(looksLikeBase64('test')).toBe(false);
+  });
+});
+
+describe('parseQueryString', () => {
+  it('splits a query string and decodes each parameter', () => {
+    expect(parseQueryString('q=caf%C3%A9%20au%20lait&tag=a%26b')).toEqual([
+      ['q', 'café au lait'],
+      ['tag', 'a&b'],
+    ]);
+    expect(parseQueryString('?a=1&b=')).toEqual([
+      ['a', '1'],
+      ['b', ''],
+    ]);
+  });
+
+  it('ignores text that is not one', () => {
+    for (const s of ['hello world', 'a=b', '{"a":1}', 'a=1&&b', '']) expect(parseQueryString(s)).toBeNull();
   });
 });

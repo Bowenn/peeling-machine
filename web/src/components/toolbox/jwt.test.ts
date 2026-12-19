@@ -23,7 +23,7 @@ describe('decodeJwt', () => {
     expect(j.status).toBe('active');
     expect(j.warnings).toEqual([]);
     // Registered claims first, in a fixed order; the rest as they came.
-    expect(j.claims.map((c) => c.name)).toEqual(['iss', 'sub', 'aud', 'exp', 'nbf', 'iat', 'name', 'email', 'roles']);
+    expect(j.claims.map((c) => c.name)).toEqual(['iss', 'sub', 'aud', 'iat', 'nbf', 'exp', 'name', 'email', 'roles']);
     const exp = j.claims.find((c) => c.name === 'exp')!;
     expect(exp.note).toBe('expires at');
     expect(exp.date).toEqual({ ms: EXP, local: '2026-12-15 22:55:26.000 UTC', relative: 'in 14 min' });
@@ -34,6 +34,10 @@ describe('decodeJwt', () => {
     expect(decodeJwt(SAMPLE, EXP + 1).ok && (decodeJwt(SAMPLE, EXP + 1) as { jwt: { status: string } }).jwt.status).toBe('expired');
     const early = decodeJwt(SAMPLE, IAT - 10_000);
     expect(early.ok && early.jwt.status).toBe('not-yet-valid');
+    const future = decodeJwt(make({ alg: 'HS256' }, { iat: IAT / 1000 + 120 }), IAT);
+    expect(future.ok && future.jwt.status).toBe('not-yet-valid');
+    const skew = decodeJwt(make({ alg: 'HS256' }, { iat: IAT / 1000 + 30 }), IAT);
+    expect(skew.ok && skew.jwt.status).toBe('no-expiry');
     const noExp = decodeJwt(make({ alg: 'HS256' }, { sub: 'x' }), IAT);
     expect(noExp.ok && noExp.jwt.status).toBe('no-expiry');
   });
@@ -67,10 +71,13 @@ describe('decodeJwt', () => {
     expect(decodeJwt(`${b64u({ alg: 'x' })}.%%%.x`, IAT)).toMatchObject({ ok: false, part: 'payload' });
     expect(decodeJwt(`${b64u({ alg: 'x' })}.${b64u({})}.a+b`, IAT)).toMatchObject({ ok: false, part: 'signature' });
     expect(decodeJwt('', IAT)).toMatchObject({ ok: false, error: 'empty' });
+    // a payload cut off mid-way
+    expect(decodeJwt('eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1Xzh.abc', IAT)).toMatchObject({ ok: false, part: 'payload', error: expect.stringContaining('not valid JSON') });
   });
 
   it('recognises an encrypted token', () => {
-    expect(decodeJwt('eyJhbGciOiJSU0EtT0FFUCJ9.a.b.c.d', IAT)).toMatchObject({ ok: false, jwe: true });
+    expect(decodeJwt('eyJhbGciOiJSU0EtT0FFUCJ9.a.b.c.d', IAT)).toMatchObject({ ok: false, jwe: { header: { alg: 'RSA-OAEP' } } });
+    expect(decodeJwt('!!.a.b.c.d', IAT)).toMatchObject({ ok: false, jwe: { header: undefined } });
   });
 });
 

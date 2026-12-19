@@ -30,7 +30,7 @@ export type JwtPart = 'header' | 'payload' | 'signature';
 
 export type JwtResult =
   | { ok: true; jwt: DecodedJwt }
-  | { ok: false; error: string; part?: JwtPart; jwe?: boolean };
+  | { ok: false; error: string; part?: JwtPart; jwe?: { header?: Record<string, unknown> } };
 
 const TIME_CLAIMS = new Set(['exp', 'iat', 'nbf', 'auth_time']);
 
@@ -48,7 +48,10 @@ const CLAIM_NOTES: Record<string, string> = {
   nonce: 'nonce',
 };
 
-const ORDER = ['iss', 'sub', 'aud', 'exp', 'nbf', 'iat', 'auth_time', 'jti'];
+const ORDER = ['iss', 'sub', 'aud', 'iat', 'nbf', 'exp', 'auth_time', 'jti'];
+
+// Registered claims: shown in the claims table (the rest stay in the payload).
+export const REGISTERED = new Set(ORDER);
 
 // Strips what usually comes with a pasted token: an "Authorization:" header
 // name, a "Bearer" scheme, quotes, a "name=" cookie prefix, whitespace.
@@ -92,7 +95,10 @@ export function decodeJwt(input: string, now: number, timeZone?: string): JwtRes
   if (!token) return { ok: false, error: 'empty' };
   const parts = token.split('.');
   if (parts.length === 5) {
-    return { ok: false, jwe: true, error: "encrypted token (JWE): the payload can't be read without the key" };
+    // Only the protected header (part 1) is readable.
+    const h = decodeJson(parts[0]);
+    const header = h.ok && h.value && typeof h.value === 'object' && !Array.isArray(h.value) ? (h.value as Record<string, unknown>) : undefined;
+    return { ok: false, jwe: { header }, error: "encrypted token (JWE): the payload can't be read without the key" };
   }
   if (parts.length !== 3) {
     return { ok: false, error: `a JWT has three parts separated by dots; this has ${parts.length}` };
@@ -117,6 +123,17 @@ export function decodeJwt(input: string, now: number, timeZone?: string): JwtRes
   } else {
     const raw = B64URL_PART.test(p) ? decodeBase64(p) : null;
     if (!raw?.ok || raw.text === null) return { ok: false, part: 'payload', error: `payload: ${pj.error}` };
+    // Text that starts like JSON but doesn't parse is a broken token, not a
+    // text payload (usually cut off while copying).
+    if (/^\s*[[{]/.test(raw.text)) {
+      let why = 'not JSON';
+      try {
+        JSON.parse(raw.text);
+      } catch (e) {
+        why = `not valid JSON: ${(e as Error).message}`;
+      }
+      return { ok: false, part: 'payload', error: `payload: ${why}` };
+    }
     payload = raw.text;
     payloadText = raw.text;
     warnings.push('payload is not JSON');
@@ -152,7 +169,9 @@ export function decodeJwt(input: string, now: number, timeZone?: string): JwtRes
     }
     const exp = typeof obj.exp === 'number' ? obj.exp * 1000 : undefined;
     const nbf = typeof obj.nbf === 'number' ? obj.nbf * 1000 : undefined;
-    if (nbf !== undefined && nbf > now) status = 'not-yet-valid';
+    const iat = typeof obj.iat === 'number' ? obj.iat * 1000 : undefined;
+    // Without nbf, an iat more than 60 s ahead counts too (clock skew).
+    if ((nbf !== undefined && nbf > now) || (nbf === undefined && iat !== undefined && iat > now + 60_000)) status = 'not-yet-valid';
     else if (exp !== undefined) status = exp <= now ? 'expired' : 'active';
   }
 

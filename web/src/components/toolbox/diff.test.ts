@@ -238,9 +238,9 @@ describe('diffExchanges', () => {
     });
     const d = diffExchanges(a, b);
     expect(d.identical).toBe(false);
-    expect(d.summary).toEqual({ headers: 1, reqBody: false, respBody: true, requestLine: false });
+    expect(d.summary).toEqual({ headers: 2, reqBody: false, respBody: true, requestLine: false });
     expect(d.respHeaders.filter((h) => h.kind === 'changed').map((h) => [h.name, !!h.ignored])).toEqual([
-      ['ETag', true],
+      ['ETag', false], // not volatile: it changes with the representation
       ['Cache-Control', false],
       ['X-Request-Id', true],
     ]);

@@ -21,6 +21,17 @@ describe('parseTimestamp', () => {
     expect(parseTimestamp('1797374507', 'iso').ok).toBe(false);
   });
 
+  it('guesses a kind for a non-standard length', () => {
+    // 11 digits: as seconds it would be the year 2539, so milliseconds.
+    expect(parseTimestamp('17973744260')).toMatchObject({ ok: true, kind: 'unix-ms', digits: 11, guessed: { asMagnitude: 'unix-s', year: 2539 } });
+    expect(parseTimestamp('1797374507')).toMatchObject({ digits: 10, guessed: undefined });
+  });
+
+  it('suggests the magnitude kind when a forced kind is out of range', () => {
+    expect(parseTimestamp('1797374426000000', 'unix-ms')).toMatchObject({ outOfRange: true, suggest: 'unix-us' });
+    expect(parseTimestamp('1797374426000000')).toMatchObject({ kind: 'unix-us', suggest: undefined });
+  });
+
   it('flags implausible values', () => {
     expect(parseTimestamp('99999999999999999999')).toMatchObject({ ok: true, outOfRange: true });
     expect(parseTimestamp('-5')).toMatchObject({ ok: true, outOfRange: true });
@@ -34,7 +45,8 @@ describe('parseTimestamp', () => {
     expect(parseTimestamp('2026-12-15T14:41:47.634-0800')).toMatchObject({ ms: T });
     expect(parseTimestamp('2026-12-15T23:41:47.634+01')).toMatchObject({ ms: T });
     expect(parseTimestamp('2026-12-15T22:41:47.953061Z')).toMatchObject({ ok: true });
-    expect(parseTimestamp('2026-12-15')).toMatchObject({ ms: Date.UTC(2026, 11, 15), localAssumed: undefined });
+    expect(parseTimestamp('2026-12-15')).toMatchObject({ ms: Date.UTC(2026, 11, 15), localAssumed: undefined, dateOnly: true });
+    expect(parseTimestamp('2026-12-15T14:41:47-08:00')).toMatchObject({ offset: '-08:00' });
     expect(parseTimestamp('2026-12-15 22:41:47')).toMatchObject({ ok: true, localAssumed: true });
   });
 

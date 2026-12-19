@@ -265,3 +265,17 @@ export function detect(input: string): Guess[] {
 export function looksLikeBase64(s: string): boolean {
   return detect(s).some((g) => (g.codec === 'base64' || g.codec === 'base64url') && g.score >= 7);
 }
+
+// A decoded text that is a query string ("q=caf%C3%A9&tag=a%26b" or
+// "a=1&b=2"): its parameters, each decoded on its own (so an encoded "&"
+// stays inside its value). null when the text isn't one.
+export function parseQueryString(text: string): [string, string][] | null {
+  const t = text.trim().replace(/^\?/, '');
+  if (!t || /\s/.test(t) || !/^[^=&]+=[^&]*(&[^=&]+=[^&]*)*$/.test(t)) return null;
+  if (!t.includes('&') && !/%[0-9a-fA-F]{2}|\+/.test(t)) return null; // a lone "a=b" is not worth a table
+  try {
+    return [...new URLSearchParams(t)];
+  } catch {
+    return null;
+  }
+}
