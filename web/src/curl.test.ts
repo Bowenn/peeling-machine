@@ -1,5 +1,7 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { MAX_INLINE_BINARY, printfFormat, shellQuote, toCurl } from './curl';
 import type { HeaderPair } from './types';
@@ -132,9 +134,55 @@ describe('toCurl', () => {
       toCurl(ex({ method: 'POST', req_body: b64(body), req_headers: [['Content-Type', 'application/json']] })).command,
     );
     expect(args[0]).toBe('https://api.example.com/v1/items?a=1&b=two');
-    expect(args[args.indexOf('--data-binary') + 1]).toBe(body);
+    expect(args[args.indexOf('--data-raw') + 1]).toBe(body);
+    expect(args).not.toContain('--data-binary');
     expect(stdin.length).toBe(0);
   });
+
+  it.runIf(shells.length > 0)('never lets a text body starting with @ name a local file', () => {
+    for (const body of ['@/etc/passwd', '@-', "@it's a file"]) {
+      const { args, stdin } = argsOf(toCurl(ex({ method: 'POST', req_body: b64(body) })).command);
+      expect(args).not.toContain('--data-binary');
+      expect(args).not.toContain('-d');
+      expect(args[args.indexOf('--data-raw') + 1]).toBe(body);
+      expect(stdin.length).toBe(0);
+    }
+  });
+
+  it.runIf(shells.length > 0 && existsSync('/usr/bin/curl'))(
+    'sends a @/etc/passwd body verbatim with the real curl',
+    async () => {
+      let got = '';
+      const server = createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          got = Buffer.concat(chunks).toString('utf8');
+          res.end('ok');
+        });
+      });
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+      try {
+        const { port } = server.address() as AddressInfo;
+        const { command } = toCurl(
+          ex({ method: 'POST', scheme: 'http', host: `127.0.0.1:${port}`, path: '/', req_body: b64('@/etc/passwd') }),
+        );
+        for (const shell of shells) {
+          got = '';
+          await new Promise<void>((resolve, reject) =>
+            execFile(
+              shell,
+              ['-c', `PATH=/usr/bin:/bin; ${command} --silent --show-error --noproxy '*' --max-time 10`],
+              (err) => (err ? reject(err) : resolve()),
+            ),
+          );
+          expect(got).toBe('@/etc/passwd');
+        }
+      } finally {
+        server.close();
+      }
+    },
+  );
 
   it.runIf(shells.length > 0)('pipes binary bodies byte for byte', () => {
     const bytes = new Uint8Array([0, 1, 2, 0x25, 0x27, 0x5c, 0x0a, 0x7f, 0x80, 0xff, 0x41, 0x30, 0x31, 0x32]);

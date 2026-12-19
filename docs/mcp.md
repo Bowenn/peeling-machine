@@ -239,7 +239,7 @@ agent. They call the same API endpoints as the GUI
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
-| `replay_exchange` | `id`, `allow_truncated` | send a captured request again, unchanged; shows the new exchange's response |
+| `replay_exchange` | `id`, `allow_truncated` | send a captured request again, unchanged (except redacted headers a redirecting rewrite rule would carry elsewhere, see below); shows the new exchange's response |
 | `resend_exchange` | `id`, `method`, `url`, `set_headers`, `remove_headers`, `body` / `body_base64`, `allow_truncated` | edit and resend: only what you give changes |
 | `create_breakpoint` | `phase`, `host`, `path`, `method`, `timeout_ms`, `name`, `enabled` | add a breakpoint rule |
 | `update_breakpoint` | `id` + any rule field | change only the given fields |
@@ -262,6 +262,17 @@ sent literally. Two limits keep this from becoming a way to read secrets:
 - When `url` moves a resend or a held request to **another origin** (scheme,
   host or port), the redacted headers are left out unless the agent sets
   them itself; the result says which (`dropped_headers` for `release_held`).
+- A **rewrite rule** can move a request just as well, so before
+  `replay_exchange` and `resend_exchange` send anything the MCP server reads
+  the rules (`GET /api/rewrites`). If an enabled rule may match the request
+  and may send it to another origin or Host (`rewrite-url` other than a fixed
+  `url` on the same origin, a request-phase `Host` set to another value, or a
+  type this side does not know), the redacted headers are left out the same
+  way and the result names the rule. The check leans to leaving them out:
+  only a rule's method and host are compared, not its path or header match.
+  Neither tool sends while `put_rewrite_rules` is running, so a rule cannot
+  change between the check and the send. (`replay_exchange` therefore sends
+  through `POST /api/replay` when redaction is on.)
 - `put_rewrite_rules` puts a masked value back only for an existing rule
   (same id, header name and mask) whose match is unchanged, and only when no
   rule's `rewrite-url` or `Host` actions changed. Otherwise the agent must

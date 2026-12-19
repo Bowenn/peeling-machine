@@ -8,8 +8,10 @@
 // - Hop-by-hop headers (RFC 9110 §7.6.1, plus any named in Connection) are
 //   left out, and so are Content-Length (curl computes it) and Host (it is
 //   in the URL).
-// - A text body goes in --data-binary '…' (not -d, which strips newlines).
-//   A binary body is piped in: printf '<octal escapes>' | curl … --data-binary @-.
+// - A text body goes in --data-raw '…': like --data-binary it keeps the
+//   bytes as they are, but curl never reads it as a file name, so a body
+//   that starts with @ (say "@/etc/passwd") is sent as text instead of the
+//   contents of a local file. A binary body is piped in: printf '<octal escapes>' | curl … --data-binary @-.
 //   Past MAX_INLINE_BINARY bytes the command reads body.bin instead, and
 //   says so in a note.
 import type { Exchange, HeaderPair } from './types';
@@ -142,7 +144,7 @@ export function toCurl(
   if (hasBody) {
     const text = bodyText(body);
     if (text !== null) {
-      opts.push(`--data-binary ${shellQuote(text)}`);
+      opts.push(`--data-raw ${shellQuote(text)}`); // never --data-binary: '@…' would read a file
     } else if (body.length <= MAX_INLINE_BINARY) {
       prefix = `printf ${printfFormat(body)} | `;
       opts.push('--data-binary @-');
