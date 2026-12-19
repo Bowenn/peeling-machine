@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { copyText } from './copy';
+import { TimestampValue } from '../toolbox/InContext';
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
@@ -54,7 +55,8 @@ function valueClass(v: Json): string {
   return `jv-${typeof v}`;
 }
 
-export function JsonViewer({ text }: { text: string }) {
+// bare: no search / expand toolbar (the toolbox's output boxes).
+export function JsonViewer({ text, bare = false }: { text: string; bare?: boolean }) {
   const parsed = useMemo(() => {
     try {
       return { ok: true as const, nodes: flatten(JSON.parse(text) as Json) };
@@ -71,10 +73,10 @@ export function JsonViewer({ text }: { text: string }) {
       </div>
     );
   }
-  return <JsonTree nodes={parsed.nodes} />;
+  return <JsonTree nodes={parsed.nodes} bare={bare} />;
 }
 
-function JsonTree({ nodes }: { nodes: Node[] }) {
+function JsonTree({ nodes, bare }: { nodes: Node[]; bare: boolean }) {
   // Paths toggled away from the default (expanded when depth < DEFAULT_DEPTH).
   const [toggled, setToggled] = useState<Set<string>>(() => new Set());
   const [allMode, setAllMode] = useState<'default' | 'expanded' | 'collapsed'>('default');
@@ -147,8 +149,8 @@ function JsonTree({ nodes }: { nodes: Node[] }) {
   };
 
   return (
-    <div className="json-viewer">
-      <div className="viewer-toolbar">
+    <div className={bare ? 'json-viewer bare' : 'json-viewer'}>
+      {!bare && <div className="viewer-toolbar">
         <input
           className="viewer-search"
           placeholder="Search keys and values…"
@@ -168,7 +170,7 @@ function JsonTree({ nodes }: { nodes: Node[] }) {
           Collapse all
         </button>
         {copied && <span className="copied">Copied {copied}</span>}
-      </div>
+      </div>}
       <div className="json-tree mono">
         {visible.map((n) => {
           const expanded = n.container ? isExpanded(n) : false;
@@ -192,7 +194,9 @@ function JsonTree({ nodes }: { nodes: Node[] }) {
                   </span>
                 </span>
               ) : (
-                <span className={valueClass(n.value)}>{primitiveText(n.value)}</span>
+                <span className={valueClass(n.value)}>
+                  <TimestampValue value={n.value}>{primitiveText(n.value)}</TimestampValue>
+                </span>
               )}
               <span className="jactions">
                 <button className="link-btn" onClick={() => copy('path', n.path)} title={n.path}>

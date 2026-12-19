@@ -6,6 +6,7 @@ import { isDone } from '../types';
 import { useNow } from '../useNow';
 import { EmptyState } from './EmptyState';
 import { HeldChip, Icon } from './icons';
+import { DiffTag } from './diffTags';
 
 interface Props {
   /** The filtered exchanges, newest first. */
@@ -70,7 +71,10 @@ export function ListView({ exchanges, total, selectedId, onSelect, onClearFilter
                 className={`row ${selectedId === ex.id ? 'selected' : ''} ${ex.error ? 'errored' : ''} ${live ? 'live' : ''} ${ex.state === 'held' ? 'held' : ''}`}
                 onClick={() => onSelect(ex.id)}
               >
-                <span className={`col-method method-${ex.method}`}>{ex.method}</span>
+                <span className={`col-method method-${ex.method}`}>
+                  <DiffTag id={ex.id} />
+                  {ex.method}
+                </span>
                 <span className={`col-status ${live && !ex.status ? 'status-pending' : statusClass(ex.status)}`}>
                   {ex.error ? 'ERR' : ex.status || (live ? '…' : '—')}
                   {ex.state === 'held' ? (

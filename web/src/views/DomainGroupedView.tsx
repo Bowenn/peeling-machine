@@ -1,6 +1,7 @@
 // Domain-grouped view: host → path → exchanges, with counts, badges and stable
 // ordering. Grouping and ordering live in domainTree.ts.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { DiffTag } from './diffTags';
 import type * as React from 'react';
 import type { Exchange } from '../types';
 import { formatClock, formatMs, hasTrouble, methodTone, startMs, statusText, statusTone, type NodeStats } from './exchange';
@@ -458,6 +459,7 @@ const TreeRow = memo(function TreeRow({
         <span className="chev sp0" />
         <span className={`lm ${methodTone(e.method)}`}>{e.method}</span>
         <span className={`ls ${statusTone(e)}`}>{statusText(e)}</span>
+        <DiffTag id={e.id} />
         <span className="lp" title={e.path}>
           {n.single ? <PathName name={n.name} query={q >= 0 ? e.path.slice(q) : undefined} /> : e.path}
         </span>

@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { Icon } from '../../views/icons';
 import { exportHarUrl, importHar } from '../../api';
 import { toServerFilter, type FilterModel } from '../../filterQuery';
 
@@ -38,7 +39,8 @@ export function HarButtons({ model }: { model: FilterModel }) {
   return (
     <>
       <a className="btn" href={href} download title={title}>
-        ⤓ HAR{complete ? '' : '*'}
+        <Icon name="download" size={12} />
+        <span className="tb-lbl">HAR{complete ? '' : '*'}</span>
       </a>
       <button
         className="btn"
@@ -46,7 +48,8 @@ export function HarButtons({ model }: { model: FilterModel }) {
         onClick={() => fileRef.current?.click()}
         title="Import a HAR file (from browser devtools or another export); its entries are added as imported exchanges"
       >
-        {busy ? 'Importing…' : '⤒ Import'}
+        <Icon name="upload" size={12} />
+        <span className="tb-lbl">{busy ? 'Importing…' : 'Import'}</span>
       </button>
       <input
         ref={fileRef}

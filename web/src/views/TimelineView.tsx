@@ -1,6 +1,7 @@
 // Timeline / waterfall view: one lane per host, bars at started_at with length
 // duration_ms on a shared axis. Layout math lives in laneLayout.ts / timeScale.ts.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { DiffTag } from './diffTags';
 import type * as React from 'react';
 import type { Exchange } from '../types';
 import {
@@ -792,6 +793,7 @@ function Bar({
         ))}
         {showInside && (
           <>
+            <DiffTag id={e.id} size={12} />
             {e.state === 'held' && <HeldChip phase={e.hold?.phase} />}
             {e.replay_of != null && <Icon name="replay" size={10} sw={2} />}
             {mocked && <Icon name="swap" size={10} sw={2} />}
@@ -804,6 +806,7 @@ function Bar({
       </button>
       {!showInside && room >= 28 && (
         <span className="bl" style={{ left: end + 5, top: y, maxWidth: room }}>
+          <DiffTag id={e.id} size={12} />
           {e.state === 'held' && <HeldChip phase={e.hold?.phase} />} <span className={`m ${e.method}`}>{e.method}</span> {shortPath(e.path)}{' '}
           {e.error ? <span className="r">ERR</span> : !isLive(e) && <span className={statusTone(e)}>{e.status}</span>}
         </span>

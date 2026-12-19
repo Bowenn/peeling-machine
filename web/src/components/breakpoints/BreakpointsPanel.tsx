@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { PinButton } from '../shortcuts/PinButton';
 import type { BreakpointRule, Exchange, HoldPhase } from '../../types';
 import { addBreakpoint, deleteBreakpoint, listBreakpoints, updateBreakpoint } from '../../api';
 
@@ -150,7 +151,7 @@ export function BreakpointsPanel({ selected }: Props) {
       ) : (
         <ul className="bp-list">
           {rules.map((r) => (
-            <li key={r.id} className={`bp-rule ${r.enabled ? '' : 'disabled'}`}>
+            <li key={r.id} className={`bp-rule pin-host ${r.enabled ? '' : 'disabled'}`}>
               <input
                 type="checkbox"
                 checked={r.enabled}
@@ -164,6 +165,7 @@ export function BreakpointsPanel({ selected }: Props) {
               <span className="dim bp-to">
                 {r.timeout_ms ? `${r.timeout_ms / 1000}s` : `${Math.round(defaultTimeout / 1000)}s`}
               </span>
+              <PinButton action={{ type: 'toggle-breakpoint', ruleId: r.id }} />
               <button className="icon-btn" title="Delete" onClick={() => void act(() => deleteBreakpoint(r.id))}>
                 ×
               </button>

@@ -6,14 +6,16 @@ import {
   actionFields,
   describeAction,
   getRewrites,
-  isThrottle,
   putRewrites,
+  setProfile,
+  throttleProfiles,
   type ActionType,
   type RewriteRule,
   type RewriteSet,
   type RuleAction,
   type RulePhase,
 } from './rulesApi';
+import { PinButton } from '../shortcuts/PinButton';
 import './rules.css';
 
 interface Props {
@@ -134,42 +136,11 @@ export function RulesPanel({ open, onClose, selected }: Props) {
 
   // Throttle profiles: the built-in presets plus any rule that only
   // delays / throttles. Turning a preset on turns the other presets off.
-  const profiles = useMemo(() => {
-    const rules = saved?.rules ?? [];
-    const out: { id: string; name: string; hint: string; on: boolean; preset: boolean }[] = PROFILES.map(
-      (p) => {
-        const r = rules.find((x) => x.id === p.id);
-        return { id: p.id, name: p.name, hint: p.hint, on: !!r?.enabled, preset: true };
-      },
-    );
-    for (const r of rules) {
-      if (r.id && isThrottle(r) && !PROFILES.some((p) => p.id === r.id)) {
-        out.push({
-          id: r.id,
-          name: r.name || r.id,
-          hint: r.actions.map(describeAction).join(', '),
-          on: r.enabled,
-          preset: false,
-        });
-      }
-    }
-    return out;
-  }, [saved]);
+  const profiles = useMemo(() => throttleProfiles(saved?.rules ?? []), [saved]);
 
   function toggleProfile(id: string, on: boolean) {
     if (!saved) return;
-    const preset = PROFILES.find((p) => p.id === id);
-    let rules = saved.rules.map((r) => {
-      if (r.id === id) return { ...r, enabled: on };
-      if (on && preset && PROFILES.some((p) => p.id === r.id)) return { ...r, enabled: false };
-      return r;
-    });
-    if (preset && !rules.some((r) => r.id === id)) {
-      rules = [
-        ...rules,
-        { id, name: `Throttle: ${preset.name}`, enabled: on, match: {}, actions: preset.actions },
-      ];
-    }
+    const rules = setProfile(saved.rules, id, on);
     const wasDirty = dirty;
     // Carry the same change into unsaved edits.
     void put(rules, (s) => {
@@ -226,7 +197,7 @@ export function RulesPanel({ open, onClose, selected }: Props) {
           <h3>Throttle profiles</h3>
           <div className="rules-profiles">
             {profiles.map((p) => (
-              <label key={p.id} className={`rules-profile ${p.on ? 'on' : ''}`} title={p.hint}>
+              <label key={p.id} className={`rules-profile pin-host ${p.on ? 'on' : ''}`} title={p.hint}>
                 <input
                   type="checkbox"
                   checked={p.on}
@@ -235,6 +206,7 @@ export function RulesPanel({ open, onClose, selected }: Props) {
                 />
                 <span className="rules-profile-name">{p.name}</span>
                 <span className="dim rules-profile-hint">{p.hint}</span>
+                <PinButton action={{ type: 'toggle-throttle', profile: p.id }} />
               </label>
             ))}
           </div>

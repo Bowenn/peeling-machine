@@ -15,23 +15,14 @@ interface Props {
   };
   selected?: Exchange;
   onSelectExchange: (id: number) => void;
-  onClose: () => void;
 }
 
-// Side panel for A2: the hold queue on top (what is paused now) and the
-// breakpoint rules below. Self-contained so it can be restyled on its own.
-export function BreakpointsDrawer({ queue, selected, onSelectExchange, onClose }: Props) {
+// The Breakpoints tab of the side drawer (A2): the hold queue on top (what
+// is paused now) and the breakpoint rules below. The tab head is SideDrawer's.
+export function BreakpointsDrawer({ queue, selected, onSelectExchange }: Props) {
   const [editId, setEditId] = useState<number | null>(null);
   return (
     <aside className="bp-drawer" aria-label="Breakpoints">
-      <div className="bp-drawer-head">
-        <span className="bp-title">Breakpoints</span>
-        <span className="spacer" />
-        <button className="icon-btn" onClick={onClose} title="Close">
-          ×
-        </button>
-      </div>
-
       <section className="bp-section">
         <h3>
           Held <span className="dim">{queue.items.length}</span>
