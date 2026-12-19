@@ -133,9 +133,10 @@ same-origin and doesn't use CORS at all.
 ```jsonc
 {
   "id": 42,                         // monotonically increasing, unique per process
+  "kind": "http",                   // "http" | "ws" | "tcp" | "udp" — see Stream exchanges; absent (old captures) = "http"
   "started_at": "2026-04-22T18:03:12Z",
   "duration_ms": 184,                // see below
-  "scheme": "https",                // "http" | "https"
+  "scheme": "https",                // "http" | "https"; "tcp" / "udp" for those kinds
   "method": "GET",
   "host": "example.com:443",
   "path": "/api/users?page=2",
@@ -154,6 +155,9 @@ same-origin and doesn't use CORS at all.
   "hold": { /* HoldInfo */ },       // only while state is "held" — see Breakpoints
   "holds": [ /* HoldRecord */ ],    // finished breakpoint holds, oldest first; omitted when none
   "rewrites": [ /* RewriteHit */ ], // rewrite rules that changed the exchange; omitted when none
+  "messages": [ /* Message */ ],    // ws / tcp / udp only: frames, chunks or datagrams, oldest first
+  "messages_truncated": false,      // the message caps cut the list or some data
+  "stream": { /* StreamInfo */ },   // ws / tcp / udp only: traffic counts
   "rev": 7                          // change counter: of two snapshots, the higher rev is newer
 }
 ```
@@ -164,9 +168,10 @@ same-origin and doesn't use CORS at all.
   client if you need a stable order.
 - `duration_ms` runs from the start of the request (`Begin`) to the end of
   forwarding the response body, so for a streamed response (SSE, long poll,
-  large download) it includes the whole transfer. For a protocol upgrade
-  (`101`, e.g. WebSocket) it covers only the handshake; the tunneled bytes
-  afterwards are not captured.
+  large download) it includes the whole transfer. For a WebSocket (`kind:
+  "ws"`) and the other stream kinds it covers the whole connection. For any
+  other protocol upgrade (`101` to something that is not `websocket`) it
+  covers only the handshake; the tunneled bytes afterwards are not captured.
 - Bodies are byte-capped (default 1 MiB). `*_truncated=true` when the cap was hit.
 - `error` is present when the upstream round trip failed; `status` will be 0 in that case.
 - `state` is the exchange's lifecycle: `pending` (request captured and
@@ -229,6 +234,62 @@ same-origin and doesn't use CORS at all.
   upstream was never contacted). The list can grow while the exchange is in
   flight (response-phase actions are added when the response head arrives).
 
+### Stream exchanges
+
+Besides HTTP request / response pairs (`kind: "http"`), the proxy records
+three kinds of stream (A5), all with the same message model:
+
+| `kind` | What | `host` | Messages |
+| --- | --- | --- | --- |
+| `ws` | A WebSocket. The exchange is its HTTP handshake (`status: 101`, headers as usual) and stays `receiving` until the socket closes | the handshake's `Host` | one per WebSocket message (fragments reassembled) or control frame |
+| `tcp` | A raw TCP stream: a SOCKS5 or HTTP `CONNECT` tunnel that carries neither TLS nor HTTP, or one where the server speaks first; also a TLS tunnel on the passthrough list | `host:port` the client asked for | one per read, as it arrived (none for a passthrough) |
+| `udp` | The datagrams between one SOCKS5 `UDP ASSOCIATE` client and one destination | `host:port` | one per datagram |
+
+`tcp` and `udp` exchanges have no `method`, `path`, headers or bodies, and
+`status` is `0`; `error` is set when the destination could not be reached or
+failed mid-stream (the client's connection is then reset). They are
+`pending` until connected, `receiving` while open, `done` when closed (a UDP
+flow closes after 60 s without a datagram, or with its association).
+
+`Message`:
+
+```jsonc
+{
+  "from": "client",       // "client" | "server": who sent it
+  "t_us": 1234567,        // microseconds after started_at
+  "type": "text",         // ws only: "text" | "binary" | "close" | "ping" | "pong"
+  "size": 18,             // real payload length
+  "data": "eyJvcCI6ImhpIn0=", // captured payload, base64 like bodies; absent when nothing was kept
+  "truncated": false,     // data is shorter than size (the caps)
+  "compressed": true,     // ws: sent permessage-deflate compressed; data and size are the inflated payload
+  "error": ""             // why data is not what it should show (could not be inflated, not WebSocket framing)
+}
+```
+
+`StreamInfo`, counts of everything forwarded, captured or not:
+
+```jsonc
+{ "client_bytes": 518, "server_bytes": 4096, // raw bytes each way
+  "client_messages": 3, "server_messages": 5,
+  "sni": "bank.example",   // the TLS server name, for a passthrough
+  "passthrough": true }    // TLS tunneled without decryption: counts, no messages
+```
+
+- **Caps.** Messages are capped per exchange like bodies: at most
+  `--message-cap` messages (default 10 000) and `--body-cap` bytes of `data`
+  over all of them (default 1 MiB). Past the byte cap messages are still
+  listed (time, size) with no data; past the count cap they are only
+  counted. Either way `messages_truncated` is `true`. What is forwarded is
+  never cut or changed.
+- **WebSocket payloads** are unmasked and, with `permessage-deflate`,
+  inflated (only up to the cap: a message that inflates further is cut and
+  marked with an `error`, and with context takeover the later ones are shown
+  as sent).
+- `messages` are left out with `bodies=0`, like bodies; `stream` stays.
+- On the live stream a stream exchange gets `exchange_updated` frames as its
+  messages arrive, throttled like body updates (one every 250 ms per
+  exchange, with a trailing one).
+
 ### Live exchanges
 
 An exchange is listed (and sent to live subscribers) from the moment its
@@ -269,7 +330,8 @@ Since B2b the GUI's whole query fits: status lists, `state`, `has_body`, and
 | `limit` | page size, default `100`; `0` or negative returns every match |
 | `before_id` | only ids below this: pass the smallest id of the previous page to get the next, older, one |
 | `after_id` | only ids above this: what arrived since a known id |
-| `bodies` | `0` / `false` leaves `req_body`, `resp_body` and `resp_timing` out (summaries, stats); each exchange then has `bodies_omitted: true` and the captured lengths in `req_size` / `resp_size` (absent when 0). Fetch `GET /api/exchanges/{id}` for the bodies |
+| `bodies` | `0` / `false` leaves `req_body`, `resp_body`, `resp_timing` and `messages` out (summaries, stats); each exchange then has `bodies_omitted: true` and the captured lengths in `req_size` / `resp_size` (absent when 0). Fetch `GET /api/exchanges/{id}` for the bodies |
+| `kind` | exchange kind, comma-separated, any matches: `http`, `ws`, `tcp`, `udp` (see [Stream exchanges](#stream-exchanges)). Captures from before A5 count as `http` |
 | `host` | host glob, case-insensitive, Go `path.Match` rules (`*` spans dots): `api.example.com`, `*.example.com` (subdomains only), `*example.com` (both). Matched against the hostname without port, unless the pattern has a port (`localhost:3000`). Comma-separated globs: any matches |
 | `method` | method, case-insensitive; comma-separated list: any matches |
 | `status` | status codes, comma-separated, any matches: exact codes (`404`), classes (`5xx`) and inclusive ranges (`400-403`), e.g. `404,5xx,400-403`. A single code works as before |
@@ -281,11 +343,11 @@ Since B2b the GUI's whole query fits: status lists, `state`, `has_body`, and
 | `errored_only` | `1` / `true`: only exchanges whose upstream round trip failed (non-empty `error`) |
 | `since`, `until` | RFC 3339 start time bounds; `since` inclusive, `until` exclusive |
 | `last_seconds` | only exchanges started in the last N seconds (combines with `since` / `until`) |
-| `query` | a filter in the GUI's typed query syntax, ANDed with the other parameters: `host:*.api.dev method:POST status:4xx,5xx path:/users type:json state:live is:error has:body last:5m since:… until:…` and bare words (each must be a substring of the host, the path or the status). Repeated `path:` / `type:` terms and bare words all must match. Parsed by `internal/capture/query.go`, the same grammar as `web/src/filterQuery.ts`; `internal/capture/testdata/query_cases.json` holds the cases both run. A term that doesn't parse is a `400` (the GUI ignores it instead) |
+| `query` | a filter in the GUI's typed query syntax, ANDed with the other parameters: `kind:ws,tcp host:*.api.dev method:POST status:4xx,5xx path:/users type:json state:live is:error has:body last:5m since:… until:…` and bare words (each must be a substring of the host, the path or the status). Repeated `path:` / `type:` terms and bare words all must match. Parsed by `internal/capture/query.go`, the same grammar as `web/src/filterQuery.ts`; `internal/capture/testdata/query_cases.json` holds the cases both run. A term that doesn't parse is a `400` (the GUI ignores it instead) |
 
 A malformed value (a bad glob, a non-integer, a time that isn't RFC 3339,
 `status_min` above `status_max`, a status like `4x` or `500-400`, an
-unknown `state`, a `query` term that doesn't parse) is `400` with a
+unknown `state` or `kind`, a `query` term that doesn't parse) is `400` with a
 message, never an empty result. Unknown parameters are ignored.
 
 ```bash
@@ -365,8 +427,11 @@ Responses:
 - `200` — the new `Exchange` (already finished and also pushed on
   `/api/stream`). An upstream failure is still `200`: the exchange carries
   `error` and `status: 0`, the same as a failed live request.
-- `400` invalid id · `404` id not captured (any more) · `409` truncated request body
+- `400` invalid id, or a `tcp` / `udp` exchange (there is no request to
+  resend) · `404` id not captured (any more) · `409` truncated request body
   · `503` replay not configured on this server.
+- A `ws` exchange replays its handshake as a plain `GET` (`Upgrade` is a
+  hop-by-hop header and is not resent), so no socket is opened.
 
 ### `POST /api/replay`
 
@@ -667,6 +732,14 @@ curl -H "Authorization: Bearer $TOKEN" -o api.har \
   | `response._error` | the upstream round trip failed (`status` 0), as in Chrome's HAR files |
   | `entry._peelingMachine` | `{id, state, replay_of, imported, rewrites, holds}` of the capture |
 
+- A WebSocket is written the way Chrome's devtools write one: its request
+  URL is `ws://` / `wss://`, `_resourceType` is `"websocket"`, and its
+  messages are in `_webSocketMessages`: `{type: "send" | "receive", time:
+  <Unix seconds>, opcode: 1 | 2 | 8 | 9 | 10, data}`, `data` being the text
+  of a text frame and base64 otherwise, plus `_truncated` / `_size` when the
+  capture cut it.
+- `tcp` and `udp` exchanges have no HTTP to describe and are left out:
+  `X-Skipped-Count` and the file's `log.comment` say how many matched.
 - Not recorded by the proxy, so fixed: `httpVersion` is `HTTP/1.1`,
   `headersSize` is `-1`, and all of `time` is in `timings.wait`
   (`blocked` / `dns` / `connect` / `ssl` are `-1`). An exchange still in
@@ -689,8 +762,11 @@ the next pass).
 ```
 
 - Entries are inserted oldest first, so ids follow `startedDateTime`.
+- An entry with `_webSocketMessages` and a `ws://` / `wss://` URL (as Chrome
+  writes them, and the export above) becomes a `ws` exchange with those
+  messages, capped by `--message-cap` / `--body-cap`.
 - Skipped, and listed in `errors` (the first 20): URLs that are not
-  `http(s)` (`data:`, `blob:`, `ws:`), entries without a host, bad dates or
+  `http(s)` (`data:`, `blob:`, a `ws:` entry without messages), entries without a host, bad dates or
   undecodable bodies. Not JSON, or no `log.entries` array: `400`, nothing
   imported.
 - Kept: method, URL, headers (HTTP/2 pseudo-headers such as `:authority` and
@@ -764,6 +840,6 @@ export shipped in C2 (above); the MCP write tools (C2) use the endpoints
 above and add none of their own.
 
 The API itself stays on SSE for server-to-client events; there is no
-WebSocket endpoint. (The proxy does tunnel WebSocket traffic it forwards;
-that's unrelated to this API.) Upstream proxy chaining shipped in Phases 3b–3c
+WebSocket endpoint. (The proxy records the WebSocket traffic it forwards as
+`ws` exchanges; that's unrelated to this API.) Upstream proxy chaining shipped in Phases 3b–3c
 and is configured by CLI flags and `docs/proxies.md`, not through this API.

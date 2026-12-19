@@ -123,6 +123,7 @@ func run(args []string) error {
 	apiSrv := api.New(cfg.APIAddr, store, rootCA)
 	apiSrv.Token = token
 	apiSrv.BodyCap = cfg.BodyCap
+	apiSrv.MessageCap = cfg.MessageCap
 	apiSrv.Replayer = proxySrv
 	holds := breakpoint.NewManager(cfg.HoldTimeout)
 	proxySrv.Breakpoints = holds

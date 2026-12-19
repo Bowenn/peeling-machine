@@ -54,18 +54,25 @@ func (s *Server) exportHAR(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	ids, err := s.matchingIDs(q)
+	ids, streams, err := s.matchingIDs(q)
 	if err != nil {
 		http.Error(w, "search: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	slices.Reverse(ids) // oldest first
+	comment := ""
+	if streams > 0 {
+		comment = fmt.Sprintf("%d raw TCP / UDP exchanges matched and are not in this file: HAR describes HTTP", streams)
+	}
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition",
 		fmt.Sprintf(`attachment; filename="peeling-machine-%s.har"`, time.Now().Format("20060102-150405")))
 	w.Header().Set("X-Total-Count", fmt.Sprint(len(ids)))
-	hw, err := har.NewWriter(w, Creator, "")
+	if streams > 0 {
+		w.Header().Set("X-Skipped-Count", fmt.Sprint(streams))
+	}
+	hw, err := har.NewWriter(w, Creator, comment)
 	if err != nil {
 		return
 	}
@@ -102,9 +109,11 @@ func (s *Server) exportHAR(w http.ResponseWriter, r *http.Request) {
 }
 
 // matchingIDs is export's first pass: every id q matches (q.Limit caps
-// it to the newest), newest first.
-func (s *Server) matchingIDs(q capture.Query) ([]uint64, error) {
+// it to the newest), newest first, leaving out the exchanges HAR cannot
+// hold (tcp, udp), which it counts.
+func (s *Server) matchingIDs(q capture.Query) ([]uint64, int, error) {
 	var ids []uint64
+	streams := 0
 	before := q.BeforeID
 	for {
 		n := harIDPage
@@ -115,13 +124,17 @@ func (s *Server) matchingIDs(q capture.Query) ([]uint64, error) {
 			Filter: q.Filter, Now: q.Now, BeforeID: before, AfterID: q.AfterID, Limit: n, NoBodies: true,
 		})
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		for _, ex := range page.Exchanges {
-			ids = append(ids, ex.ID)
+			if har.Exportable(ex) {
+				ids = append(ids, ex.ID)
+			} else {
+				streams++
+			}
 		}
 		if len(page.Exchanges) < n || (q.Limit > 0 && len(ids) >= q.Limit) {
-			return ids, nil
+			return ids, streams, nil
 		}
 		before = page.Exchanges[len(page.Exchanges)-1].ID
 	}
@@ -211,6 +224,7 @@ func (s *Server) importHAR(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) capBodies(ex *capture.Exchange) {
+	s.capMessages(ex)
 	if s.BodyCap <= 0 {
 		return
 	}
@@ -219,5 +233,31 @@ func (s *Server) capBodies(ex *capture.Exchange) {
 	}
 	if int64(len(ex.RespBody)) > s.BodyCap {
 		ex.RespBody, ex.RespTruncated = ex.RespBody[:s.BodyCap], true
+	}
+}
+
+// capMessages applies the proxy's message caps to an imported WebSocket:
+// at most MessageCap messages, BodyCap bytes of data over all of them.
+func (s *Server) capMessages(ex *capture.Exchange) {
+	count := s.MessageCap
+	if count <= 0 {
+		count = capture.DefaultMaxMessages
+	}
+	if len(ex.Messages) > count {
+		ex.Messages, ex.MessagesTruncated = ex.Messages[:count], true
+	}
+	if s.BodyCap <= 0 {
+		return
+	}
+	room := s.BodyCap
+	for i := range ex.Messages {
+		m := &ex.Messages[i]
+		if int64(len(m.Data)) > room {
+			m.Data, m.Truncated, ex.MessagesTruncated = m.Data[:room], true, true
+			if len(m.Data) == 0 {
+				m.Data = nil
+			}
+		}
+		room -= int64(len(m.Data))
 	}
 }

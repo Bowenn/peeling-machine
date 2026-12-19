@@ -16,6 +16,11 @@
 //   - response._error: the upstream round trip failed (as in Chrome's HARs).
 //   - entry._peelingMachine: the capture's id, state, replay link, rewrite
 //     hits and breakpoint holds.
+//   - entry._resourceType "websocket" and entry._webSocketMessages: a
+//     WebSocket's frames, in the form Chrome's devtools write (and read)
+//     them, with a ws:// or wss:// request URL. Import reads them back.
+//
+// HAR describes HTTP: raw TCP streams and UDP flows have no entry.
 package har
 
 import (
@@ -74,6 +79,24 @@ type Entry struct {
 	Connection      string   `json:"connection,omitempty"`
 	Comment         string   `json:"comment,omitempty"`
 	PM              *PMInfo  `json:"_peelingMachine,omitempty"`
+	// ResourceType and WebSocketMessages are Chrome's fields for a
+	// WebSocket ("websocket" and its frames). WebSocketMessages is a
+	// pointer so an empty list (a socket with no frames) is told apart
+	// from none.
+	ResourceType      string       `json:"_resourceType,omitempty"`
+	WebSocketMessages *[]WSMessage `json:"_webSocketMessages,omitempty"`
+}
+
+// WSMessage is a WebSocket frame as Chrome's HAR writes it. Data is the
+// text of a text frame and base64 for any other opcode.
+type WSMessage struct {
+	Type   string  `json:"type"`   // "send" (client) | "receive" (server)
+	Time   float64 `json:"time"`   // Unix time, seconds
+	Opcode int     `json:"opcode"` // 1 text, 2 binary, 8 close, 9 ping, 10 pong
+	Data   string  `json:"data"`
+	// Peeling Machine's: the captured data is shorter than the frame.
+	Truncated bool `json:"_truncated,omitempty"`
+	Size      int  `json:"_size,omitempty"`
 }
 
 // PMInfo is what a HAR entry cannot say about a capture.
@@ -238,7 +261,54 @@ func FromExchange(ex *capture.Exchange) Entry {
 	if ex.State != capture.StateDone && ex.State != "" {
 		e.Comment = "still " + ex.State + " when exported"
 	}
+	if capture.KindOf(ex) == capture.KindWS {
+		addWebSocket(&e, ex)
+	}
 	return e
+}
+
+// Exportable reports whether ex has a HAR entry: tcp and udp do not.
+func Exportable(ex *capture.Exchange) bool {
+	k := capture.KindOf(ex)
+	return k == capture.KindHTTP || k == capture.KindWS
+}
+
+var wsOpcodes = map[string]int{"text": 1, "binary": 2, "close": 8, "ping": 9, "pong": 10}
+
+// addWebSocket writes a ws exchange the way Chrome does: a ws(s):// URL,
+// _resourceType and its frames in _webSocketMessages.
+func addWebSocket(e *Entry, ex *capture.Exchange) {
+	if strings.HasPrefix(e.Request.URL, "https://") {
+		e.Request.URL = "wss://" + strings.TrimPrefix(e.Request.URL, "https://")
+	} else if strings.HasPrefix(e.Request.URL, "http://") {
+		e.Request.URL = "ws://" + strings.TrimPrefix(e.Request.URL, "http://")
+	}
+	e.ResourceType = "websocket"
+	msgs := make([]WSMessage, 0, len(ex.Messages))
+	start := float64(ex.StartedAt.UnixNano()) / 1e9
+	for _, m := range ex.Messages {
+		op, ok := wsOpcodes[m.Type]
+		if !ok {
+			op = 2
+		}
+		wm := WSMessage{Type: "receive", Time: start + float64(m.TUS)/1e6, Opcode: op}
+		if m.From == capture.FromClient {
+			wm.Type = "send"
+		}
+		if op == 1 && utf8.Valid(m.Data) {
+			wm.Data = string(m.Data)
+		} else {
+			wm.Data = base64.StdEncoding.EncodeToString(m.Data)
+		}
+		if m.Truncated || len(m.Data) < m.Size {
+			wm.Truncated, wm.Size = true, m.Size
+		}
+		msgs = append(msgs, wm)
+	}
+	e.WebSocketMessages = &msgs
+	if ex.MessagesTruncated {
+		e.Comment = strings.TrimSpace(e.Comment + " (only the first WebSocket messages were captured)")
+	}
 }
 
 func truncatedNote(n int) string {
@@ -390,7 +460,13 @@ func ToExchange(e *Entry) (ex *capture.Exchange, origID uint64, err error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: url %q: %v", ErrSkip, e.Request.URL, err)
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
+	ws := e.WebSocketMessages != nil && (u.Scheme == "ws" || u.Scheme == "wss")
+	switch {
+	case ws && u.Scheme == "ws":
+		u.Scheme = "http"
+	case ws:
+		u.Scheme = "https"
+	case u.Scheme != "http" && u.Scheme != "https":
 		return nil, 0, fmt.Errorf("%w: url %q is not http or https", ErrSkip, e.Request.URL)
 	}
 	if u.Host == "" {
@@ -457,7 +533,52 @@ func ToExchange(e *Entry) (ex *capture.Exchange, origID uint64, err error) {
 		ex.Rewrites = pm.Rewrites
 		ex.Holds = pm.Holds
 	}
+	if ws {
+		readWebSocket(ex, *e.WebSocketMessages)
+	}
 	return ex, origID, nil
+}
+
+var wsOpNames = map[int]string{1: "text", 2: "binary", 8: "close", 9: "ping", 10: "pong"}
+
+// readWebSocket turns Chrome-style frames into a ws exchange's messages.
+// Data that is not valid base64 (for a non-text frame) is kept as text.
+func readWebSocket(ex *capture.Exchange, msgs []WSMessage) {
+	ex.Kind = capture.KindWS
+	start := float64(ex.StartedAt.UnixNano()) / 1e9
+	for _, wm := range msgs {
+		m := capture.Message{From: capture.FromServer, Type: wsOpNames[wm.Opcode]}
+		if m.Type == "" {
+			m.Type = fmt.Sprintf("opcode-%d", wm.Opcode)
+		}
+		if wm.Type == "send" {
+			m.From = capture.FromClient
+		}
+		m.Data = []byte(wm.Data)
+		if wm.Opcode != 1 {
+			if b, err := base64.StdEncoding.DecodeString(wm.Data); err == nil {
+				m.Data = b
+			}
+		}
+		m.Size = len(m.Data)
+		if wm.Truncated && wm.Size > m.Size {
+			m.Size, m.Truncated = wm.Size, true
+		}
+		if t := (wm.Time - start) * 1e6; t > 0 && !math.IsInf(t, 0) && !math.IsNaN(t) {
+			m.TUS = int64(min(t, math.MaxInt64/2))
+		}
+		if len(m.Data) == 0 {
+			m.Data = nil
+		}
+		ex.Messages = append(ex.Messages, m)
+		if m.From == capture.FromClient {
+			ex.Stream.ClientMessages++
+			ex.Stream.ClientBytes += int64(m.Size)
+		} else {
+			ex.Stream.ServerMessages++
+			ex.Stream.ServerBytes += int64(m.Size)
+		}
+	}
 }
 
 // decodeText reads a body back. "base64" is HAR's content encoding; any
