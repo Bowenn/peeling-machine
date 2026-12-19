@@ -1,20 +1,23 @@
 // Package proxy implements the MITM HTTP(S) proxy. Plain HTTP flows through
 // ServeHTTP directly; HTTPS is intercepted by hijacking CONNECT tunnels,
 // forging a leaf certificate via the CA, and then parsing cleartext HTTP
-// off the decrypted TLS connection in a loop.
+// off the decrypted TLS connection in a loop. The same port speaks SOCKS5
+// (socks5.go); a tunnel that carries neither TLS nor HTTP is forwarded and
+// recorded as a raw stream (tunnel.go).
 package proxy
 
 import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/bowen/peeling-machine/internal/breakpoint"
 	"github.com/bowen/peeling-machine/internal/ca"
@@ -34,7 +37,14 @@ type Server struct {
 	Breakpoints *breakpoint.Manager
 	// Rewrites changes matching exchanges (see rewrite.go); nil disables them.
 	Rewrites *rewrite.Manager
+	// SniffTimeout is how long a tunnel waits for the client to speak
+	// before treating it as a raw stream; 0 means DefaultSniffTimeout.
+	SniffTimeout time.Duration
+	// MessageCap caps the messages kept per stream exchange (their bytes
+	// are capped by BodyCap); 0 means capture.DefaultMaxMessages.
+	MessageCap int
 
+	mu   sync.Mutex
 	http *http.Server
 }
 
@@ -52,20 +62,36 @@ func New(addr string, c *ca.CA, store capture.Store, up transport.RoundTripper, 
 	}
 }
 
+// ListenAndServe listens on s.Addr and serves the proxy (Serve).
 func (s *Server) ListenAndServe() error {
-	s.http = &http.Server{
-		Addr:    s.Addr,
-		Handler: http.HandlerFunc(s.serve),
-		// ErrorLog intentionally unset; errors surface via logger in handlers.
+	ln, err := net.Listen("tcp", s.Addr)
+	if err != nil {
+		return err
 	}
-	return s.http.ListenAndServe()
+	return s.Serve(ln)
+}
+
+// Serve serves HTTP proxy requests and SOCKS5 on ln, telling them apart by
+// their first byte (see listener.go).
+func (s *Server) Serve(ln net.Listener) error {
+	s.mu.Lock()
+	if s.http == nil {
+		// ErrorLog intentionally unset; errors surface via logger in handlers.
+		s.http = &http.Server{Handler: http.HandlerFunc(s.serve)}
+	}
+	srv := s.http
+	s.mu.Unlock()
+	return srv.Serve(newSniffListener(ln, s.serveSOCKS))
 }
 
 func (s *Server) Shutdown(ctx context.Context) error {
-	if s.http == nil {
+	s.mu.Lock()
+	srv := s.http
+	s.mu.Unlock()
+	if srv == nil {
 		return nil
 	}
-	return s.http.Shutdown(ctx)
+	return srv.Shutdown(ctx)
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
@@ -161,23 +187,18 @@ func (s *Server) tunnelUpgradeHTTP(w http.ResponseWriter, ex *capture.Exchange, 
 	splice(conn, brw.Reader, upstream)
 }
 
-// handleConnect hijacks the client connection, terminates TLS using a forged
-// leaf cert, then drives a cleartext HTTP loop against the origin.
+// handleConnect hijacks the client connection, answers the CONNECT and
+// hands the tunnel to tunnel, which routes it by its first bytes (TLS is
+// intercepted, HTTP served, anything else forwarded as a raw stream).
 func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	// r.Host is "host:port" (the tunnel target). Keep it with the port so
-	// upstream dials succeed; SNI (below) drives per-host cert selection.
-	targetAuthority := r.Host
-	host, _, err := net.SplitHostPort(targetAuthority)
-	if err != nil {
-		host = targetAuthority
-	}
-
+	// upstream dials succeed; SNI drives per-host cert selection.
 	hj, ok := w.(http.Hijacker)
 	if !ok {
 		http.Error(w, "hijack unsupported", http.StatusInternalServerError)
 		return
 	}
-	clientConn, _, err := hj.Hijack()
+	clientConn, brw, err := hj.Hijack()
 	if err != nil {
 		s.Logger.Error("hijack", "err", err)
 		return
@@ -187,30 +208,14 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	if _, err := clientConn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
 		return
 	}
-
-	tlsConf := &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		GetCertificate: func(chi *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			name := chi.ServerName
-			if name == "" {
-				name = host
-			}
-			return s.CA.LeafFor(name)
-		},
-	}
-	tlsConn := tls.Server(clientConn, tlsConf)
-	if err := tlsConn.HandshakeContext(r.Context()); err != nil {
-		s.Logger.Debug("tls handshake", "host", host, "err", err)
-		return
-	}
-	defer tlsConn.Close()
-
-	s.serveDecrypted(r.Context(), tlsConn, targetAuthority)
+	s.tunnel(r.Context(), withReader(clientConn, brw.Reader), r.Host)
 }
 
-// serveDecrypted reads cleartext HTTP requests in a loop off the decrypted
-// conn, forwards each, and writes responses back. authority is host:port.
-func (s *Server) serveDecrypted(ctx context.Context, conn net.Conn, authority string) {
+// serveTunnel reads cleartext HTTP requests in a loop off a tunnel (the
+// decrypted TLS conn, or a tunnel carrying plain HTTP), forwards each, and
+// writes responses back. scheme is "https" or "http"; authority is the
+// tunnel's host:port, which every request is sent to.
+func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authority string) {
 	br := bufio.NewReader(conn)
 	for {
 		if dl, ok := ctx.Deadline(); ok {
@@ -219,16 +224,16 @@ func (s *Server) serveDecrypted(ctx context.Context, conn net.Conn, authority st
 		req, err := http.ReadRequest(br)
 		if err != nil {
 			if err != io.EOF {
-				s.Logger.Debug("read decrypted req", "authority", authority, "err", err)
+				s.Logger.Debug("read tunneled req", "authority", authority, "err", err)
 			}
 			return
 		}
-		req.URL.Scheme = "https"
+		req.URL.Scheme = scheme
 		req.URL.Host = authority
 		req.RequestURI = ""
 		req = req.WithContext(ctx)
 
-		ex, upgrade, berr := s.beginExchange("https", req, 0, true)
+		ex, upgrade, berr := s.beginExchange(scheme, req, 0, true)
 		if berr != nil {
 			return
 		}

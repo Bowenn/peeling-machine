@@ -37,10 +37,18 @@ func Direct() RoundTripper {
 	remote := baseTransport()
 	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, ControlContext: refuseLoopbackDial}
 	remote.DialContext = d.DialContext
-	return &splitByClient{local: baseTransport(), remote: remote}
+	return &splitByClient{
+		local:      baseTransport(),
+		remote:     remote,
+		localDial:  &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second},
+		remoteDial: d,
+	}
 }
 
-type splitByClient struct{ local, remote *http.Transport }
+type splitByClient struct {
+	local, remote         *http.Transport
+	localDial, remoteDial *net.Dialer // raw connections (see Dialer)
+}
 
 func (s *splitByClient) RoundTrip(r *http.Request) (*http.Response, error) {
 	if clientIsRemote(r.Context()) {
@@ -83,7 +91,7 @@ func HTTP(upstreamURL string) (RoundTripper, error) {
 	}
 	tr := baseTransport()
 	tr.Proxy = http.ProxyURL(u)
-	return tr, nil
+	return &httpUpstream{Transport: tr, proxy: u}, nil
 }
 
 // SOCKS5 returns a RoundTripper that dials all upstream connections through a
@@ -117,7 +125,7 @@ func SOCKS5(addr string) (RoundTripper, error) {
 	tr := baseTransport()
 	tr.Proxy = nil
 	tr.DialContext = dialContext
-	return tr, nil
+	return &socksUpstream{Transport: tr, dial: dialContext}, nil
 }
 
 func parseSOCKS5URL(addr string) (*url.URL, error) {

@@ -62,7 +62,7 @@ func run(args []string) error {
 	}
 
 	fs := flag.NewFlagSet("peeling-machine", flag.ExitOnError)
-	fs.StringVar(&cfg.ProxyAddr, "proxy-addr", cfg.ProxyAddr, "proxy listen address")
+	fs.StringVar(&cfg.ProxyAddr, "proxy-addr", cfg.ProxyAddr, "proxy listen address: HTTP proxy and SOCKS5 on one port")
 	fs.StringVar(&cfg.APIAddr, "api-addr", cfg.APIAddr, "API + SSE listen address")
 	fs.StringVar(&cfg.CADir, "ca-dir", cfg.CADir, "directory for root CA material")
 	fs.IntVar(&cfg.BufferSize, "buffer-size", cfg.BufferSize, "capture ring size (--store=ring)")
@@ -70,7 +70,8 @@ func run(args []string) error {
 	fs.StringVar(&cfg.StorePath, "store-path", cfg.StorePath, "SQLite capture database for --store=sqlite (default captures.db in --ca-dir). It holds decrypted traffic")
 	fs.IntVar(&cfg.StoreMaxRows, "store-max-rows", cfg.StoreMaxRows, "--store=sqlite: keep at most this many exchanges, dropping the oldest (0: no limit)")
 	fs.DurationVar(&cfg.StoreMaxAge, "store-max-age", cfg.StoreMaxAge, "--store=sqlite: drop exchanges older than this (0: keep forever)")
-	fs.Int64Var(&cfg.BodyCap, "body-cap", cfg.BodyCap, "per-body byte cap for captures")
+	fs.Int64Var(&cfg.BodyCap, "body-cap", cfg.BodyCap, "per-body byte cap for captures (also the byte cap of a stream's messages)")
+	fs.IntVar(&cfg.MessageCap, "message-cap", cfg.MessageCap, "messages kept per stream exchange (WebSocket, TCP, UDP)")
 	fs.StringVar(&cfg.UpstreamHTTP, "upstream-http", cfg.UpstreamHTTP, "chain through an HTTP upstream proxy, e.g. http://user:pass@host:8080")
 	fs.StringVar(&cfg.UpstreamSOCKS5, "upstream-socks5", cfg.UpstreamSOCKS5, "chain through a SOCKS5 proxy, e.g. host:1080 or socks5://user:pass@host:1080")
 	fs.StringVar(&cfg.ProxiesConfig, "proxies-config", cfg.ProxiesConfig, "JSON rules file for per-host upstream dispatch (see docs/proxies.md); overrides --upstream-http/--upstream-socks5")
@@ -116,6 +117,7 @@ func run(args []string) error {
 		}
 	}()
 	proxySrv := proxy.New(cfg.ProxyAddr, rootCA, store, upstream, cfg.BodyCap, logger)
+	proxySrv.MessageCap = cfg.MessageCap
 	apiSrv := api.New(cfg.APIAddr, store, rootCA)
 	apiSrv.Token = token
 	apiSrv.BodyCap = cfg.BodyCap
@@ -135,7 +137,7 @@ func run(args []string) error {
 
 	warnNonLoopback(cfg, token)
 	logger.Info("peeling-machine starting",
-		"proxy", cfg.ProxyAddr, "api", cfg.APIAddr, "gui", "http://"+displayAddr(cfg.APIAddr)+"/",
+		"proxy", cfg.ProxyAddr+" (http, socks5)", "api", cfg.APIAddr, "gui", "http://"+displayAddr(cfg.APIAddr)+"/",
 		"ca", rootCA.CertPath(), "token", api.TokenPath(cfg.CADir), "upstream", upstreamKind,
 		"rewrites", rewritesDesc(rewrites), "store", storeDesc)
 
@@ -216,7 +218,7 @@ func rewritesDesc(m *rewrite.Manager) string {
 // LAN), and the user should know what it exposes.
 func warnNonLoopback(cfg config.Config, token string) {
 	if !config.IsLoopbackAddr(cfg.ProxyAddr) {
-		fmt.Fprintf(os.Stderr, "WARN: proxy listening on %s, beyond loopback. Anyone who can reach it can use it as an open proxy, and their traffic is captured.\n", cfg.ProxyAddr)
+		fmt.Fprintf(os.Stderr, "WARN: proxy listening on %s, beyond loopback. Anyone who can reach it can use it as an open HTTP / SOCKS5 proxy, and their traffic is captured.\n", cfg.ProxyAddr)
 	}
 	if !config.IsLoopbackAddr(cfg.APIAddr) {
 		fmt.Fprintf(os.Stderr, "WARN: API listening on %s, beyond loopback. It serves decrypted traffic; other devices need the API token.\n", cfg.APIAddr)
