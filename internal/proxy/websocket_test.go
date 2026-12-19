@@ -410,3 +410,28 @@ func TestWebSocketIsLiveWhileOpen(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// A small compressed payload that inflates far past the cap is inflated
+// only up to the cap (bounded work on the forwarding path).
+func TestWSParserInflateBomb(t *testing.T) {
+	d := newDeflater()
+	bomb := d.compress(make([]byte, 20<<20)) // 20 MiB of zeros, ~20 KiB compressed
+	p := testParser(capture.FromServer, true, false, capture.MessageLimit{})
+	p.limit = 128 << 10
+	if len(bomb) >= p.limit {
+		t.Fatalf("compressed bomb is %d bytes, over the cap", len(bomb))
+	}
+	start := time.Now()
+	got := p.feed(wsFrame(wsOpBinary, true, true, false, bomb))
+	if len(got) != 1 || len(got[0].Data) != p.limit || !got[0].Truncated || got[0].Error == "" {
+		t.Fatalf("bomb: %d messages, %+v", len(got), got[0].Error)
+	}
+	if el := time.Since(start); el > 500*time.Millisecond {
+		t.Fatalf("inflating took %v: not bounded by the cap", el)
+	}
+	// The window is gone: the next message is shown as sent.
+	next := p.feed(wsFrame(wsOpText, true, true, false, d.compress([]byte("next"))))
+	if len(next) != 1 || next[0].Error == "" {
+		t.Fatalf("after the bomb: %+v", next)
+	}
+}

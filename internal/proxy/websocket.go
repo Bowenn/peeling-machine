@@ -423,20 +423,18 @@ func (p *wsParser) inflate(m capture.Message) capture.Message {
 	src := io.MultiReader(bytes.NewReader(m.Data), strings.NewReader("\x00\x00\xff\xff\x01\x00\x00\xff\xff"))
 	r := flate.NewReaderDict(src, p.window)
 	defer r.Close()
+	// Inflating stops at the capture cap: a small payload can expand a
+	// thousandfold, and this runs on the forwarding goroutine. What is
+	// past the cap is never inflated, so its size is unknown and (with
+	// context takeover) the window for later messages is lost.
 	var kept []byte
-	size := 0
 	buf := make([]byte, 32<<10)
 	for {
-		n, err := r.Read(buf)
-		if n > 0 {
-			size += n
-			if room := p.limit - len(kept); room > 0 {
-				kept = append(kept, buf[:min(n, room)]...)
-			}
-			p.window = append(p.window, buf[:n]...)
-			if len(p.window) > 2*wsWindow {
-				p.window = append(p.window[:0], p.window[len(p.window)-wsWindow:]...)
-			}
+		n, err := r.Read(buf[:min(len(buf), p.limit+1-len(kept))])
+		kept = append(kept, buf[:n]...)
+		p.window = append(p.window, buf[:n]...)
+		if len(p.window) > 2*wsWindow {
+			p.window = append(p.window[:0], p.window[len(p.window)-wsWindow:]...)
 		}
 		if err == io.EOF {
 			break
@@ -446,10 +444,17 @@ func (p *wsParser) inflate(m capture.Message) capture.Message {
 			m.Error = "inflate: " + err.Error()
 			return m
 		}
+		if len(kept) > p.limit {
+			p.inflated = false
+			m.Data, m.Size = kept[:p.limit], len(kept)
+			m.Truncated = true
+			m.Error = "inflated only up to the capture cap; its full size is unknown"
+			return m
+		}
 	}
 	if len(p.window) > wsWindow {
 		p.window = append(p.window[:0], p.window[len(p.window)-wsWindow:]...)
 	}
-	m.Data, m.Size = kept, size
+	m.Data, m.Size = kept, len(kept)
 	return m
 }
