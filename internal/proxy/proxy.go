@@ -43,6 +43,9 @@ type Server struct {
 	// MessageCap caps the messages kept per stream exchange (their bytes
 	// are capped by BodyCap); 0 means capture.DefaultMaxMessages.
 	MessageCap int
+	// UDPIdleTimeout ends a SOCKS5 UDP flow after this long without a
+	// datagram; 0 means DefaultUDPIdleTimeout.
+	UDPIdleTimeout time.Duration
 
 	mu   sync.Mutex
 	http *http.Server
