@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { Status } from '../useLiveExchanges';
 import { CaDownloadModal } from './CaDownloadModal';
+import { Icon } from '../views/icons';
 
 interface Props {
   status: Status;
@@ -9,6 +10,8 @@ interface Props {
   heldCount: number;
   breakpointsOpen: boolean;
   onToggleBreakpoints: () => void;
+  toolsOpen: boolean; // B4: the drawer shows the Tools tab
+  onToggleTools: () => void;
   onClear: () => void;
   children?: ReactNode; // extra buttons (e.g. Rules), before Download CA
   switcher?: ReactNode; // the view switcher, right of the SSE status pill
@@ -21,6 +24,8 @@ export function Toolbar({
   heldCount,
   breakpointsOpen,
   onToggleBreakpoints,
+  toolsOpen,
+  onToggleTools,
   onClear,
   children,
   switcher,
@@ -45,6 +50,16 @@ export function Toolbar({
       {switcher}
 
       <div className="spacer" />
+
+      <button
+        className="btn tools-btn"
+        onClick={onToggleTools}
+        aria-pressed={toolsOpen}
+        title="Toolbox: codec, JWT, time (t)"
+      >
+        <Icon name="wrench" size={12} />
+        <span className="tb-lbl">Tools</span>
+      </button>
 
       <button
         className={`btn bp-toggle ${heldCount > 0 ? 'has-held' : ''}`}

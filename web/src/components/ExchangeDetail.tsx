@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { Exchange, HeaderPair } from '../types';
 import { isDone } from '../types';
 import { ApiError, replayExchange } from '../api';
@@ -6,6 +6,8 @@ import { useDecodedBodies } from '../useDecodedBodies';
 import { useNow } from '../useNow';
 import { BodyViewer } from './viewers/BodyViewer';
 import { CopyCurlButton } from './CopyCurlButton';
+import { HeaderValue } from './toolbox/InContext';
+import { Icon } from '../views/icons';
 
 interface Props {
   exchange: Exchange | undefined;
@@ -19,6 +21,8 @@ interface Props {
   // the full one (useFullExchange); bodiesError if that failed.
   bodiesLoading?: boolean;
   bodiesError?: string;
+  diffMenu?: ReactNode; // B4: "Diff…" after Copy as cURL
+  onDiffWithOriginal?: () => void; // B4: "Diff with #n" on a replay
 }
 
 type Tab = 'request' | 'response';
@@ -33,6 +37,8 @@ export function ExchangeDetail({
   onClearFilter,
   bodiesLoading = false,
   bodiesError,
+  diffMenu,
+  onDiffWithOriginal,
 }: Props) {
   const [tab, setTab] = useState<Tab>('request');
   const [replaying, setReplaying] = useState(false);
@@ -100,6 +106,7 @@ export function ExchangeDetail({
             Edit &amp; Replay
           </button>
           <CopyCurlButton exchange={exchange} />
+          {diffMenu}
         </div>
         <div className="url-line">
           <span className={`pill method-${exchange.method}`}>{exchange.method}</span>
@@ -158,6 +165,11 @@ export function ExchangeDetail({
               </span>
             )
           ) : null}
+          {exchange.replay_of && onDiffWithOriginal ? (
+            <button type="button" className="ctxa" onClick={onDiffWithOriginal} title="Compare this replay with its original">
+              <Icon name="diff" size={11} /> Diff with #{exchange.replay_of}
+            </button>
+          ) : null}
         </div>
         {replayError && <div className="error-box replay-error">{replayError}</div>}
       </div>
@@ -178,7 +190,7 @@ export function ExchangeDetail({
       </div>
 
       {tab === 'request' ? (
-        <Side key={`${exchange.id}-req`} headers={exchange.req_headers}>
+        <Side key={`${exchange.id}-req`} headers={exchange.req_headers} exchangeId={exchange.id} where="request">
           {noBodies ?? <BodyViewer
             headers={exchange.req_headers}
             body={exchange.req_body}
@@ -191,7 +203,7 @@ export function ExchangeDetail({
           />}
         </Side>
       ) : (
-        <Side key={`${exchange.id}-resp`} headers={exchange.resp_headers} errorMsg={exchange.error}>
+        <Side key={`${exchange.id}-resp`} headers={exchange.resp_headers} errorMsg={exchange.error} exchangeId={exchange.id} where="response">
           {exchange.state === 'pending' ? (
             <div className="dim">Waiting for the response…</div>
           ) : noBodies ? (
@@ -219,13 +231,17 @@ function Side({
   headers,
   errorMsg,
   children,
+  exchangeId,
+  where,
 }: {
   headers: HeaderPair[] | undefined;
   errorMsg?: string;
   children: React.ReactNode;
+  exchangeId: number;
+  where: 'request' | 'response';
 }) {
   return (
-    <div className="side">
+    <div className="side" data-where={where}>
       <section className="headers">
         <h3>Headers</h3>
         {(!headers || headers.length === 0) && <div className="dim">(none)</div>}
@@ -234,7 +250,9 @@ function Side({
             {headers?.map(([k, v], i) => (
               <tr key={i}>
                 <td className="hdr-name">{k}</td>
-                <td className="hdr-val">{v}</td>
+                <td className="hdr-val">
+                  <HeaderValue name={k} value={v} exchangeId={exchangeId} where={where} />
+                </td>
               </tr>
             ))}
           </tbody>

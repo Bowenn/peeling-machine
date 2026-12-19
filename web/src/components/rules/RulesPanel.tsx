@@ -15,6 +15,7 @@ import {
   type RuleAction,
   type RulePhase,
 } from './rulesApi';
+import { PinButton } from '../shortcuts/PinButton';
 import './rules.css';
 
 interface Props {
@@ -196,7 +197,7 @@ export function RulesPanel({ open, onClose, selected }: Props) {
           <h3>Throttle profiles</h3>
           <div className="rules-profiles">
             {profiles.map((p) => (
-              <label key={p.id} className={`rules-profile ${p.on ? 'on' : ''}`} title={p.hint}>
+              <label key={p.id} className={`rules-profile pin-host ${p.on ? 'on' : ''}`} title={p.hint}>
                 <input
                   type="checkbox"
                   checked={p.on}
@@ -205,6 +206,7 @@ export function RulesPanel({ open, onClose, selected }: Props) {
                 />
                 <span className="rules-profile-name">{p.name}</span>
                 <span className="dim rules-profile-hint">{p.hint}</span>
+                <PinButton action={{ type: 'toggle-throttle', profile: p.id }} />
               </label>
             ))}
           </div>

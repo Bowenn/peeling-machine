@@ -79,12 +79,14 @@ export function useViewState(): [ViewName, (v: ViewName) => void] {
 }
 
 /** Default view-column share of the main area at ≥ 1200 px. Below 1200 px every view uses 45 %. */
-export const DEFAULT_SPLIT: Record<ViewName, number> = { list: 0.45, timeline: 0.58, domains: 0.45 };
+/** "diff" is the column while a diff fills the detail pane (B4): 0.2 clamps to the 420 px minimum. */
+export type SplitKey = ViewName | 'diff';
+export const DEFAULT_SPLIT: Record<SplitKey, number> = { list: 0.45, timeline: 0.58, domains: 0.45, diff: 0.2 };
 
 /** Column ratio per view, stored as localStorage "pm.split.<view>". */
-export function useSplit(view: ViewName): [number, (r: number) => void] {
+export function useSplit(view: SplitKey): [number, (r: number) => void] {
   const [ratios, setRatios] = useState(() =>
-    Object.fromEntries(VIEWS.map((v) => [v, readLS(`pm.split.${v}`, { r: DEFAULT_SPLIT[v] }).r])) as Record<ViewName, number>,
+    Object.fromEntries([...VIEWS, 'diff' as const].map((v) => [v, readLS(`pm.split.${v}`, { r: DEFAULT_SPLIT[v] }).r])) as Record<SplitKey, number>,
   );
   const set = useCallback(
     (r: number) => {

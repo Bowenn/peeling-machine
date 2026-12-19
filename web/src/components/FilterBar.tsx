@@ -5,11 +5,13 @@ import {
   type StateTerm,
 } from '../filterQuery';
 import { useSearchHistory, type FilterQuery } from '../filterState';
+import { PinButton } from './shortcuts/PinButton';
 import './filterbar.css';
 
 interface Props {
   filter: FilterQuery;
   methods: string[]; // methods seen in the traffic
+  rail?: ReactNode; // the shortcut buttons (B4), right of ★ Saved
 }
 
 const METHOD_ORDER = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'CONNECT'];
@@ -37,7 +39,7 @@ function sortMethods(ms: Iterable<string>): string[] {
 
 // The filter bar: a typed query (the source of truth, kept in the URL) and
 // chips that read and write it. See src/filterQuery.ts for the syntax.
-export function FilterBar({ filter, methods }: Props) {
+export function FilterBar({ filter, methods, rail }: Props) {
   const { query, model, errors, setQuery, editModel: edit } = filter;
   const history = useSearchHistory();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -118,6 +120,7 @@ export function FilterBar({ filter, methods }: Props) {
             {errors.length > 1 && ` (+${errors.length - 1} more)`} — ignored
           </span>
         )}
+        {rail}
       </div>
 
       <div className="fb-row fb-chips">
@@ -433,11 +436,12 @@ function SearchMenu({
         <h4>Saved</h4>
         {history.saved.length === 0 && <div className="fb-empty">No saved filters yet.</div>}
         {history.saved.map((s) => (
-          <div key={s.name} className={`fb-item ${s.query === query.trim() ? 'current' : ''}`}>
+          <div key={s.name} className={`fb-item pin-host ${s.query === query.trim() ? 'current' : ''}`}>
             <button className="fb-item-main" onClick={() => onApply(s.query)} title={s.query}>
               <span className="fb-item-name">{s.name}</span>
               <span className="fb-item-query mono">{s.query}</span>
             </button>
+            <PinButton action={{ type: 'apply-filter', name: s.name }} />
             <button className="fb-item-x" onClick={() => history.remove(s.name)} title={`Delete "${s.name}"`}>
               ×
             </button>

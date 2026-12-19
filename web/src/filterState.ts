@@ -80,12 +80,17 @@ function load<T>(key: string, valid: (v: unknown) => v is T): T[] {
   }
 }
 
+// Same-tab listeners (the storage event only reaches other tabs): every
+// useSearchHistory instance (filter bar, shortcut buttons) stays in step.
+const LOCAL_EVENT = 'pm-search-history';
+
 function store(key: string, v: unknown) {
   try {
     localStorage.setItem(key, JSON.stringify(v));
   } catch {
     /* storage full or disabled: keep the in-memory copy */
   }
+  window.dispatchEvent(new CustomEvent(LOCAL_EVENT, { detail: { key, value: v } }));
 }
 
 const isString = (v: unknown): v is string => typeof v === 'string';
@@ -133,8 +138,17 @@ export function useSearchHistory(): SearchHistory {
       if (e.key === RECENT_KEY) setRecent(load(RECENT_KEY, isString));
       if (e.key === SAVED_KEY) setSaved(load(SAVED_KEY, isSaved));
     };
+    const onLocal = (e: Event) => {
+      const { key, value } = (e as CustomEvent<{ key: string; value: unknown }>).detail;
+      if (key === RECENT_KEY && Array.isArray(value)) setRecent(value.filter(isString));
+      if (key === SAVED_KEY && Array.isArray(value)) setSaved(value.filter(isSaved));
+    };
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    window.addEventListener(LOCAL_EVENT, onLocal);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener(LOCAL_EVENT, onLocal);
+    };
   }, []);
 
   const addRecent = useCallback((q: string) => {

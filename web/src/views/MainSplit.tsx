@@ -1,7 +1,7 @@
 // The main area below the filter bar: view column | resize grip | detail pane | breakpoints drawer.
 import { useRef, type ReactNode } from 'react';
 import type { ViewName } from './exchange';
-import { DEFAULT_SPLIT, useSplit } from './persist';
+import { DEFAULT_SPLIT, useSplit, type SplitKey } from './persist';
 import { useMedia, useSize } from './hooks';
 
 export const MIN_VIEW_W = 420;
@@ -16,9 +16,10 @@ export const DRAWER_W = 420;
  * The 4 px grip resizes the column; the ratio is stored per view (pm.split.<view>). Double-click the grip to reset.
  */
 export function MainSplit({
-  view, viewColumn, detail, drawer, drawerOpen,
+  view, viewColumn, detail, drawer, drawerOpen, picking,
 }: {
-  view: ViewName;
+  view: ViewName | SplitKey;
+  picking?: boolean; // picking B for a diff: rows get a crosshair and an orange ring
   viewColumn: ReactNode;
   detail: ReactNode;
   drawer?: ReactNode;
@@ -35,7 +36,7 @@ export function MainSplit({
 
   return (
     <div className="views-main" ref={ref}>
-      <div className="view-col" style={{ width: vcw || `${r * 100}%` }}>
+      <div className={picking ? 'view-col picking' : 'view-col'} style={{ width: vcw || `${r * 100}%` }}>
         {viewColumn}
         <div
           className="view-grip"
