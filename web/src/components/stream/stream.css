@@ -1,0 +1,94 @@
+/* Stream view (ws / tcp / udp messages): st- prefix, since .row, .pill and
+   one-letter classes are taken. Tokens from styles.css. */
+.kind-ws { color: var(--accent); }
+.kind-tcp { color: var(--purple); }
+.kind-udp { color: var(--orange); }
+
+.st {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.st-pad { padding: 12px 16px; }
+
+.st-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.st-count { font-family: 'SF Mono', Menlo, monospace; }
+.st-count.c { color: var(--green); }
+.st-count.s { color: var(--accent); }
+.st-check { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.st-live { margin-left: auto; }
+.st-notice { margin: 8px 12px 0; }
+
+.st-list {
+  flex: 1;
+  min-height: 96px;
+  overflow: auto;
+  outline: none;
+}
+.st-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 24px;
+  display: grid;
+  grid-template-columns: 16px 52px 92px auto 72px 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font: 11px 'SF Mono', Menlo, monospace;
+  text-align: left;
+  cursor: pointer;
+}
+.st-list.notype .st-row { grid-template-columns: 16px 52px 92px 72px 1fr; }
+.st-row:hover { background: var(--bg-row-hover); }
+.st-row.selected { background: var(--bg-row-selected); }
+.st-row.errored .st-prev { color: var(--red); }
+.st-arrow { font-weight: 700; }
+.st-row.c .st-arrow, .st-c { color: var(--green); }
+.st-row.s .st-arrow, .st-s { color: var(--accent); }
+.st-n, .st-t, .st-size { color: var(--text-dim); }
+.st-size { text-align: right; white-space: nowrap; }
+.st-flag { margin-left: 4px; color: var(--yellow); }
+.st-type { color: var(--text-dim); min-width: 40px; }
+.st-type.t-text { color: var(--text); }
+.st-type.t-binary { color: var(--purple); }
+.st-type.t-close { color: var(--orange); }
+.st-prev {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.st-detail {
+  flex: 0 0 45%;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+  overflow: auto;
+  padding: 8px 12px;
+}
+.st-detail-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+}
+.st-close { margin-left: auto; font-size: 14px; }

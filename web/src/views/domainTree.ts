@@ -1,7 +1,7 @@
 // Domain-grouped tree: host → path → exchanges (optionally domain → host → …).
 // Pure, so grouping, ordering and flattening are unit-tested without a DOM.
 import type { Exchange } from '../types';
-import { nestKey, pathKey, stats, type NodeStats } from './exchange';
+import { nestKey, stats, treePathKey, type NodeStats } from './exchange';
 
 export type TreeSort = 'first' | 'name' | 'count' | 'last';
 export type Kind = 'domain' | 'host' | 'path' | 'leaf';
@@ -47,7 +47,7 @@ export interface TreeOrder {
 export const newTreeOrder = (): TreeOrder => ({ seq: new Map(), snapshot: null });
 
 /** Key of the path node (or single-exchange leaf) an exchange belongs to. */
-export const pathNodeKey = (e: Exchange, ids: boolean) => `${e.host}|${pathKey(e.path, ids)}`;
+export const pathNodeKey = (e: Exchange, ids: boolean) => `${e.host}|${treePathKey(e, ids)}`;
 
 export function buildTree(exchanges: readonly Exchange[], opt: TreeOptions, ord: TreeOrder): TNode[] {
   const { seq } = ord;
@@ -55,7 +55,7 @@ export function buildTree(exchanges: readonly Exchange[], opt: TreeOptions, ord:
   const hosts = new Map<string, Map<string, Exchange[]>>();
   for (const e of byId) {
     if (!seq.has(e.host)) seq.set(e.host, seq.size);
-    const pk = pathKey(e.path, opt.ids);
+    const pk = treePathKey(e, opt.ids);
     const hk = `${e.host}|${pk}`;
     if (!seq.has(hk)) seq.set(hk, seq.size);
     let paths = hosts.get(e.host);

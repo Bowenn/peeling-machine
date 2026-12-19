@@ -1,12 +1,13 @@
 // Timeline / waterfall view: one lane per host, bars at started_at with length
 // duration_ms on a shared axis. Layout math lives in laneLayout.ts / timeScale.ts.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isStream, methodLabel, streamSummary } from '../stream';
 import { DiffTag } from './diffTags';
 import type * as React from 'react';
 import type { Exchange } from '../types';
 import {
   barColor, barKind, durationMs, endMs, formatClock, formatMinSec, formatMs, isLive, isMocked, isoMs,
-  isRewritten, methodTone, startMs, statusText, statusTone,
+  isRewritten, labelTone, startMs, statusText, statusTone,
 } from './exchange';
 import { findGaps, formatWindow, makeScale, tickFrac, ticks, type Gap, type Scale } from './timeScale';
 import {
@@ -746,7 +747,7 @@ function Bar({
       ? Math.max(0, Math.min(w, scale.x(isoMs(e.hold.held_at)) - x))
       : 0;
 
-  const aria = `${e.method} ${e.host}${e.path}, ${statusText(e)}, ${formatMs(ms)} ms${e.state !== 'done' ? `, ${e.state}` : ''}`;
+  const aria = `${methodLabel(e)} ${e.host}${e.path}, ${statusText(e)}, ${formatMs(ms)} ms${e.state !== 'done' ? `, ${e.state}` : ''}`;
   const room = Math.min(150, g.room, width - (x + w + 5) - 4);
   const end = x + w;
 
@@ -807,8 +808,8 @@ function Bar({
       {!showInside && room >= 28 && (
         <span className="bl" style={{ left: end + 5, top: y, maxWidth: room }}>
           <DiffTag id={e.id} size={12} />
-          {e.state === 'held' && <HeldChip phase={e.hold?.phase} />} <span className={`m ${e.method}`}>{e.method}</span> {shortPath(e.path)}{' '}
-          {e.error ? <span className="r">ERR</span> : !isLive(e) && <span className={statusTone(e)}>{e.status}</span>}
+          {e.state === 'held' && <HeldChip phase={e.hold?.phase} />} <span className={`m ${isStream(e) ? labelTone(e) : e.method}`}>{methodLabel(e)}</span> {shortPath(e.path || streamSummary(e))}{' '}
+          {e.error ? <span className="r">ERR</span> : !isLive(e) && <span className={statusTone(e)}>{statusText(e)}</span>}
         </span>
       )}
       {isLive(e) && e.state !== 'held' && end < width - 2 && <i className="ld bar-head" style={{ left: end + 4, top: y + 5 }} />}
@@ -864,8 +865,8 @@ function Tooltip({ g, width, now, scrollTop, viewH }: { g: { lane: LaneGeom; bar
   return (
     <div className="tip" style={{ left, top }} role="tooltip">
       <div className="t1">
-        <span className={`m ${methodTone(e.method)}`}>{e.method}</span> {e.host}
-        {e.path}
+        <span className={`m ${labelTone(e)}`}>{methodLabel(e)}</span> {e.host}
+        {e.path || ` · ${streamSummary(e)}`}
       </div>
       <div className="t2">
         <span className={statusTone(e)}>{statusText(e)}</span>

@@ -1,6 +1,6 @@
 // Derived values shared by the Timeline and Domains views.
 import type { Exchange } from '../types';
-import { isDone } from '../types';
+import { isDone, kindOf } from '../types';
 
 export type ViewName = 'list' | 'timeline' | 'domains';
 
@@ -39,6 +39,8 @@ export const isError = (e: Exchange) => !!e.error;
 export type BarKind = 'cx' | 'held' | 'heldr' | 'pend' | 'c1' | 'c2' | 'c3' | 'c4' | 'c5';
 export function barKind(e: Exchange): BarKind {
   if (e.error) return 'cx';
+  // A connected stream (ws / tcp / udp) has no status of its own: coloured like a success.
+  if (kindOf(e) !== 'http' && e.state !== 'pending') return 'c2';
   if (e.state === 'held') return e.hold?.phase === 'response' ? 'heldr' : 'held';
   if (e.state === 'pending' || e.status === 0) return 'pend';
   const c = Math.min(5, Math.max(1, Math.floor(e.status / 100)));
@@ -77,7 +79,8 @@ export function statusTone(e: Exchange): Tone {
 
 export function statusText(e: Exchange): string {
   if (e.error) return 'ERR';
-  if (e.status === 0) return '…';
+  // tcp / udp have no status: a dash once closed.
+  if (e.status === 0) return isDone(e) && kindOf(e) !== 'http' ? '—' : '…';
   return String(e.status);
 }
 
@@ -85,6 +88,10 @@ const METHOD_TONE: Record<string, Tone> = {
   GET: 'g', POST: 'y', PUT: 'o', PATCH: 'o', DELETE: 'r', HEAD: 'd', OPTIONS: 'd', CONNECT: 'p',
 };
 export const methodTone = (m: string): Tone => METHOD_TONE[m] ?? 'd';
+
+const KIND_TONE: Record<string, Tone> = { ws: 'a', tcp: 'p', udp: 'o' };
+/** Tone of the method column: the method's, or the kind's for a stream (shown as WS / TCP / UDP). */
+export const labelTone = (e: Pick<Exchange, 'kind' | 'method'>): Tone => KIND_TONE[kindOf(e)] ?? methodTone(e.method);
 
 export interface NodeStats {
   n: number;
@@ -152,6 +159,12 @@ export function pathKey(path: string, collapseIds: boolean): string {
       .map((s) => (/^(\d+|[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{24,})$/i.test(s) ? ':id' : s))
       .join('/') || '/'
   );
+}
+
+/** pathKey for the Domains tree; tcp / udp have no path and group as "(tcp)" / "(udp)". */
+export function treePathKey(e: Pick<Exchange, 'kind' | 'path'>, collapseIds: boolean): string {
+  const k = kindOf(e);
+  return !e.path && k !== 'http' ? `(${k})` : pathKey(e.path, collapseIds);
 }
 
 /**

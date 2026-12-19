@@ -7,6 +7,7 @@ import { useNow } from '../useNow';
 import { EmptyState } from './EmptyState';
 import { HeldChip, Icon } from './icons';
 import { DiffTag } from './diffTags';
+import { isStream, methodClass, methodLabel, streamSummary } from '../stream';
 
 interface Props {
   /** The filtered exchanges, newest first. */
@@ -71,11 +72,13 @@ export function ListView({ exchanges, total, selectedId, onSelect, onClearFilter
                 className={`row ${selectedId === ex.id ? 'selected' : ''} ${ex.error ? 'errored' : ''} ${live ? 'live' : ''} ${ex.state === 'held' ? 'held' : ''}`}
                 onClick={() => onSelect(ex.id)}
               >
-                <span className={`col-method method-${ex.method}`}>
+                <span className={`col-method ${methodClass(ex)}`}>
                   <DiffTag id={ex.id} />
-                  {ex.method}
+                  {methodLabel(ex)}
                 </span>
-                <span className={`col-status ${live && !ex.status ? 'status-pending' : statusClass(ex.status)}`}>
+                <span
+                  className={`col-status ${live && !ex.status ? 'status-pending' : isStream(ex) && !ex.error ? 'status-1xx' : statusClass(ex.status)}`}
+                >
                   {ex.error ? 'ERR' : ex.status || (live ? '…' : '—')}
                   {ex.state === 'held' ? (
                     <HeldChip phase={ex.hold?.phase} />
@@ -89,16 +92,20 @@ export function ListView({ exchanges, total, selectedId, onSelect, onClearFilter
                       <Icon name="replay" size={11} sw={1.8} />
                     </span>
                   ) : null}
-                  {ex.scheme === 'https' && (
+                  {(ex.scheme === 'https' || ex.stream?.passthrough) && (
                     <span className="lock-icon" title="HTTPS">
                       <Icon name="lock" size={11} />
                     </span>
                   )}
                   {ex.host}
                 </span>
-                <span className="col-path" title={ex.path}>
-                  {ex.path}
-                </span>
+                {ex.path || !isStream(ex) ? (
+                  <span className="col-path" title={ex.path}>
+                    {ex.path}
+                  </span>
+                ) : (
+                  <span className="col-path stream-sum">{streamSummary(ex)}</span>
+                )}
                 <span className="col-dur">
                   {live ? Math.max(ex.duration_ms, now - new Date(ex.started_at).getTime()) : ex.duration_ms}
                 </span>
