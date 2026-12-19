@@ -4,7 +4,7 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 
 ## Status
 
-**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B2b (history search), B3 (alternate views), C1 (read-only MCP) and C2 (HAR, copy as cURL, MCP actions) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
+**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B2b (history search), B3 (alternate views), B4 (toolbox and shortcut buttons), C1 (read-only MCP) and C2 (HAR, copy as cURL, MCP actions) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
 
 - HTTP and HTTPS traffic routed through the proxy is captured with full headers and bodies (stored copy capped at 1 MiB per body, flagged `truncated`).
 - Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap. WebSocket (`ws://` / `wss://`) upgrades are tunneled; only the handshake is captured.
@@ -23,8 +23,9 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Captures live in memory (the newest 1000) by default, or with `--store=sqlite` in a SQLite database that survives restarts, with retention by row count and age. Either way the API searches them on the server with the same filter fields the GUI and the MCP tools use (the GUI's whole query syntax included), and pages with `before_id`. See [Keeping history (SQLite)](#keeping-history-sqlite).
 - AI agents can read the captures through an MCP server (`peeling-machine mcp`): search with filters, read headers and decoded bodies, get stats, wait for the next matching request. Secret headers are redacted by default. With `--mcp-allow-write` they can also replay and edit requests, manage breakpoints, release held requests in order, and change rewrite rules. See [AI agents (MCP)](#ai-agents-mcp).
 - Captures go out and come in as HAR files (the current filter, from the toolbar or `GET /api/export.har`; imports are marked as such), and any request copies as a `curl` command. See [HAR and cURL](#har-and-curl).
+- A toolbox decodes what you find in traffic, in the page only: base64 / base64url / URL / hex, JWTs (header, payload, claims with dates; never verified or sent anywhere) and timestamps. A **diff** of two exchanges shows what changed in the request line, headers and bodies. Shortcut buttons next to the filter replay the selection, apply a saved filter, toggle a throttle profile or a breakpoint, or clear, by click or by a key you bind. See [Toolbox, diff and shortcut buttons](#toolbox-diff-and-shortcut-buttons).
 
-Still planned, in three tracks: capture & network control (inbound SOCKS5, custom protocol decoders), UI/UX (toolbox, phone pairing), and third-party use (headless / CI mode, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned, in three tracks: capture & network control (inbound SOCKS5, custom protocol decoders), UI/UX (phone pairing), and third-party use (headless / CI mode, VS Code extension). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -322,6 +323,22 @@ curl -H "Authorization: Bearer $TOKEN" --data-binary @errors.har http://127.0.0.
 ```
 
 **Copy as cURL** in the detail pane copies the request as a bash / zsh command: method, URL, headers (hop-by-hop ones, `Content-Length` and `Host` left out) and the body, quoted so quotes and newlines survive. A binary body is piped in with `printf`; one over 64 KiB is read from `body.bin` instead, and the button's tooltip says so, like it does for a truncated body. To send it through the proxy again, add `-x http://127.0.0.1:8080 --cacert "$(peeling-machine ca export)"`.
+
+## Toolbox, diff and shortcut buttons
+
+Everything here runs in the page. Decoded values and tokens are never sent anywhere and never written to storage: each tool keeps its input in memory for the session.
+
+**Tools** (toolbar, or `t`) opens a second tab in the right-hand drawer, next to Breakpoints:
+
+- **Codec**: base64, base64url, URL (component or form) and hex, decode or encode. Decoding guesses the codec as you paste (marked **AUTO**, click another to override) and accepts what people paste: whitespace, missing padding, either base64 alphabet, `0x` / `\x` / colon-separated hex. Output is text, a JSON tree, a parameter table for a query string, or a hex dump for binary. A bad character is reported with its offset; **Swap** feeds the output back in, so URL → base64 chains.
+- **JWT**: a token, a `Bearer …` header or a cookie value. Header, payload and signature keep one colour each; registered claims are listed with local dates, and a pill says active / expired / not yet valid / no expiry from your clock. Encrypted tokens (JWE) and `alg: none` are called out. The signature is shown, never checked.
+- **Time**: Unix seconds, milliseconds, microseconds or nanoseconds (picked by length, overridable), ISO 8601 and HTTP dates, shown as local time, UTC, relative time and Unix values.
+- **Found in #N** lists the selected exchange's decodable values (JWTs in `Authorization` / cookies, base64 and URL-encoded strings, timestamps in headers and JSON bodies); a click loads one.
+- In the detail pane, an `Authorization` or cookie header holding a JWT gets a **Decode JWT** chip with the token's status, timestamps in the JSON viewer get a hover card with the date, and selected text in headers or bodies gets a **Decode… · Copy** pill.
+
+**Diff** compares two exchanges in the detail pane. Start it with **Diff…** in the detail header (or `d`): the selection becomes A and the menu suggests B (a replay's original, the previous or next call to the same endpoint), or **Pick in the list…** (`d` again) lets you click any row in any view. A replay has a one-click **Diff with #n**, and ⌘/Ctrl-click on a row diffs it with the selection. The diff shows the request line and query parameters, header tables (volatile headers such as `Date` and `X-Request-Id` are ignored by default, but listed), and bodies as a line diff with word highlights (JSON pretty-printed first, keys optionally sorted), split or unified, with unchanged lines folded. Bodies over 256 KiB per side, and binary bodies, get a size and same / different check. Esc or × goes back to the exchange.
+
+**Shortcut buttons** sit in the filter bar, right of ★ Saved. Add one with **+** (or the pin on a saved filter, a throttle profile in Rules, or a breakpoint rule): pick an action, its target and a label, and optionally press a key. Keys need a modifier (⌥ key, ⇧⌥ key, Ctrl ⇧ key) or are F2 / F4 / F8 / F9; the editor refuses the GUI's own keys and the browser's, and offers to move a key that another button has. Toggle buttons light up while their filter, profile or breakpoint is on. Right-click a button to edit, move or remove it; **Manage shortcuts…** reorders them all. A keyboard Clear asks for a second press within 3 s. Buttons are kept in this browser's `localStorage` (`pm.shortcuts`). `?` lists every key.
 
 ## AI agents (MCP)
 
