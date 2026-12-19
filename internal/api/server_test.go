@@ -20,14 +20,14 @@ func newAPI(t *testing.T) (*Server, *httptest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := capture.NewStore(100)
+	store := capture.NewRingStore(100)
 	s := New("", store, c)
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return s, ts
 }
 
-func finishFake(store *capture.Store, method string) {
+func finishFake(store capture.Store, method string) {
 	r := httptest.NewRequest(method, "http://example.com/p", nil)
 	ex := store.Begin("http", r)
 	store.Finish(ex)

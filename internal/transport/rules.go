@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/bowen/peeling-machine/internal/filewatch"
 )
 
 // ruleFile is the on-disk JSON schema. See docs/proxies.md for details.
@@ -127,44 +129,39 @@ func resolveVia(via string) (RoundTripper, error) {
 	}
 }
 
-// WatchedRules wraps a Ruleset with a poll-based file watcher. The active
-// ruleset is swapped atomically on successful reload; a failed reload logs
-// and keeps the previous ruleset so a broken edit can't blackhole traffic.
+// WatchedRules wraps a Ruleset with a poll-based file watcher (package
+// filewatch, shared with the rewrites file). The active ruleset is swapped
+// atomically on successful reload; a failed reload logs once and keeps the
+// previous ruleset so a broken edit can't blackhole traffic.
 type WatchedRules struct {
-	cur      atomic.Pointer[Ruleset]
-	path     string
-	interval time.Duration
-	log      *slog.Logger
-
-	stop chan struct{}
-
-	// mtime of the file at the last successful load. Compared on each poll
-	// tick so we only re-read on actual changes.
-	lastMod atomic.Int64
+	cur atomic.Pointer[Ruleset]
+	fw  *filewatch.Watcher
 }
 
 // RulesFromFile performs the initial load (fail-fast on error) and starts
 // the background watcher goroutine. The caller keeps the returned value for
 // the life of the process; Stop ends the watcher cleanly.
 func RulesFromFile(filePath string, log *slog.Logger) (*WatchedRules, error) {
-	if log == nil {
-		log = slog.Default()
-	}
-	rs, err := LoadRuleset(filePath)
-	if err != nil {
+	return rulesFromFile(filePath, log, filewatch.DefaultInterval)
+}
+
+// rulesFromFile is RulesFromFile with an explicit poll interval. The interval
+// is fixed before the watcher goroutine starts, so tests can shorten it
+// without racing the goroutine.
+func rulesFromFile(filePath string, log *slog.Logger, interval time.Duration) (*WatchedRules, error) {
+	w := &WatchedRules{}
+	w.fw = filewatch.New(filePath, "proxies config", interval, log, func() error {
+		rs, err := LoadRuleset(filePath)
+		if err != nil {
+			return err
+		}
+		w.cur.Store(rs)
+		return nil
+	})
+	if err := w.fw.Reload(); err != nil {
 		return nil, err
 	}
-	w := &WatchedRules{
-		path:     filePath,
-		interval: 2 * time.Second,
-		log:      log,
-		stop:     make(chan struct{}),
-	}
-	w.cur.Store(rs)
-	if info, err := os.Stat(filePath); err == nil {
-		w.lastMod.Store(info.ModTime().UnixNano())
-	}
-	go w.watch()
+	w.fw.Start()
 	return w, nil
 }
 
@@ -178,60 +175,11 @@ func (w *WatchedRules) RoundTrip(r *http.Request) (*http.Response, error) {
 func (w *WatchedRules) Current() *Ruleset { return w.cur.Load() }
 
 // Reload forces a re-read of the file outside the normal poll cycle. Used by
-// tests; the watcher goroutine calls it internally on mtime changes.
-func (w *WatchedRules) Reload() error {
-	rs, err := LoadRuleset(w.path)
-	if err != nil {
-		return err
-	}
-	w.cur.Store(rs)
-	if info, err := os.Stat(w.path); err == nil {
-		w.lastMod.Store(info.ModTime().UnixNano())
-	}
-	return nil
-}
+// tests; the watcher goroutine reloads on mtime changes by itself.
+func (w *WatchedRules) Reload() error { return w.fw.Reload() }
 
 // Stop ends the watcher goroutine. The active ruleset stays usable afterwards.
-func (w *WatchedRules) Stop() {
-	select {
-	case <-w.stop:
-		// already stopped
-	default:
-		close(w.stop)
-	}
-}
+func (w *WatchedRules) Stop() { w.fw.Stop() }
 
-func (w *WatchedRules) watch() {
-	t := time.NewTicker(w.interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-w.stop:
-			return
-		case <-t.C:
-			w.checkAndReload()
-		}
-	}
-}
-
-func (w *WatchedRules) checkAndReload() {
-	info, err := os.Stat(w.path)
-	if err != nil {
-		// The file was moved or removed. Don't flap — keep the current
-		// ruleset and log once. A future successful stat will pick up
-		// whatever replaces the file.
-		w.log.Warn("proxies config stat failed, keeping current ruleset",
-			"path", w.path, "err", err)
-		return
-	}
-	mod := info.ModTime().UnixNano()
-	if mod == w.lastMod.Load() {
-		return
-	}
-	if err := w.Reload(); err != nil {
-		w.log.Warn("proxies config reload failed, keeping previous ruleset",
-			"path", w.path, "err", err)
-		return
-	}
-	w.log.Info("proxies config reloaded", "path", w.path, "rules", len(w.cur.Load().Rules))
-}
+// checkAndReload is one poll tick, for tests.
+func (w *WatchedRules) checkAndReload() { w.fw.Check() }

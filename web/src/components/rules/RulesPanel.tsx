@@ -1,0 +1,645 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { Exchange } from '../../types';
+import {
+  PROFILES,
+  RulesError,
+  actionFields,
+  describeAction,
+  getRewrites,
+  putRewrites,
+  setProfile,
+  throttleProfiles,
+  type ActionType,
+  type RewriteRule,
+  type RewriteSet,
+  type RuleAction,
+  type RulePhase,
+} from './rulesApi';
+import { PinButton } from '../shortcuts/PinButton';
+import './rules.css';
+
+interface Props {
+  open: boolean;
+  onClose: () => void;
+  selected?: Exchange; // offered as a template for a new rule
+}
+
+const ACTION_TYPES: { type: ActionType; label: string }[] = [
+  { type: 'set-header', label: 'Set header' },
+  { type: 'remove-header', label: 'Remove header' },
+  { type: 'rewrite-url', label: 'Rewrite URL' },
+  { type: 'delay', label: 'Delay' },
+  { type: 'bandwidth', label: 'Bandwidth' },
+  { type: 'return-status', label: 'Return status (no upstream)' },
+  { type: 'mock-body', label: 'Mock body (no upstream)' },
+];
+
+function newAction(type: ActionType): RuleAction {
+  switch (type) {
+    case 'set-header':
+      return { type, phase: 'request', name: '', value: '' };
+    case 'remove-header':
+      return { type, phase: 'request', name: '' };
+    case 'rewrite-url':
+      return { type, url: '' };
+    case 'delay':
+      return { type, phase: 'request', ms: 500 };
+    case 'bandwidth':
+      return { type, phase: 'response', kbps: 256 };
+    case 'return-status':
+      return { type, status: 503 };
+    case 'mock-body':
+      return { type, body: '', content_type: 'application/json' };
+  }
+}
+
+function hostname(hostport: string): string {
+  try {
+    return new URL(`http://${hostport}`).hostname.replace(/^\[|\]$/g, '');
+  } catch {
+    return hostport;
+  }
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+// The "Rules" panel (A3): throttle profiles as quick toggles, and a table
+// editor for every rewrite rule. Toggles save at once; table edits are a
+// draft until Save. Saving replaces the whole list (PUT /api/rewrites) with
+// the version it was read at, so a concurrent change is reported, not lost.
+export function RulesPanel({ open, onClose, selected }: Props) {
+  const [saved, setSaved] = useState<RewriteSet | null>(null);
+  const [draft, setDraft] = useState<RewriteRule[]>([]);
+  const [expanded, setExpanded] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const s = await getRewrites();
+      setSaved(s);
+      setDraft(s.rules);
+      setExpanded(null);
+      setError(null);
+      setConflict(false);
+    } catch (e) {
+      setError(errText(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (open) void load();
+  }, [open, load]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  const dirty = saved !== null && !same(draft, saved.rules);
+
+  // put saves rules; on success the server's copy (ids assigned, phases
+  // defaulted) becomes the saved state. keepDraft carries unsaved edits on.
+  async function put(rules: RewriteRule[], nextDraft?: (s: RewriteSet) => RewriteRule[]) {
+    if (!saved) return;
+    setBusy(true);
+    try {
+      const s = await putRewrites(rules, saved.version);
+      setSaved(s);
+      setDraft(nextDraft ? nextDraft(s) : s.rules);
+      setError(null);
+      setConflict(false);
+    } catch (e) {
+      setError(errText(e));
+      setConflict(e instanceof RulesError && e.status === 409);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // toggle flips one saved rule right away. Unsaved edits stay in the draft.
+  function toggle(id: string | undefined, index: number, on: boolean) {
+    if (!saved) return;
+    const inSaved = id !== undefined && saved.rules.some((r) => r.id === id);
+    const flip = (rules: RewriteRule[]) => rules.map((r) => (r.id === id ? { ...r, enabled: on } : r));
+    if (!inSaved) {
+      setDraft((d) => d.map((r, i) => (i === index ? { ...r, enabled: on } : r)));
+      return;
+    }
+    const wasDirty = dirty;
+    void put(flip(saved.rules), (s) => (wasDirty ? flip(draft) : s.rules));
+  }
+
+  // Throttle profiles: the built-in presets plus any rule that only
+  // delays / throttles. Turning a preset on turns the other presets off.
+  const profiles = useMemo(() => throttleProfiles(saved?.rules ?? []), [saved]);
+
+  function toggleProfile(id: string, on: boolean) {
+    if (!saved) return;
+    const rules = setProfile(saved.rules, id, on);
+    const wasDirty = dirty;
+    // Carry the same change into unsaved edits.
+    void put(rules, (s) => {
+      if (!wasDirty) return s.rules;
+      const byId = new Map(s.rules.map((r) => [r.id, r]));
+      const kept = draft.map((r) => {
+        const sr = r.id ? byId.get(r.id) : undefined;
+        return sr && (r.id === id || PROFILES.some((p) => p.id === r.id)) ? { ...r, enabled: sr.enabled } : r;
+      });
+      const added = s.rules.filter((r) => r.id === id && !draft.some((d) => d.id === id));
+      return [...kept, ...added];
+    });
+  }
+
+  const update = (i: number, r: RewriteRule) => setDraft((d) => d.map((x, j) => (j === i ? r : x)));
+  const remove = (i: number) => {
+    setDraft((d) => d.filter((_, j) => j !== i));
+    setExpanded(null);
+  };
+  const move = (i: number, by: number) => {
+    const j = i + by;
+    if (j < 0 || j >= draft.length) return;
+    setDraft((d) => {
+      const c = [...d];
+      [c[i], c[j]] = [c[j], c[i]];
+      return c;
+    });
+    setExpanded((e) => (e === i ? j : e === j ? i : e));
+  };
+  const add = (r: RewriteRule) => {
+    setDraft((d) => [...d, r]);
+    setExpanded(draft.length);
+  };
+
+  if (!open) return null;
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !dirty && onClose()}>
+      <div className="modal rules-modal" role="dialog" aria-label="Rewrite rules">
+        <div className="rules-head">
+          <h2 className="modal-title">Rewrite rules</h2>
+          <span className="dim rules-source" title={saved?.path}>
+            {saved?.path
+              ? `saved to ${saved.path}`
+              : 'in memory only — start with --rewrites <file> to keep them'}
+          </span>
+          <span className="spacer" />
+          <button className="icon-btn" onClick={onClose} title="Close">
+            ×
+          </button>
+        </div>
+
+        <section className="rules-section">
+          <h3>Throttle profiles</h3>
+          <div className="rules-profiles">
+            {profiles.map((p) => (
+              <label key={p.id} className={`rules-profile pin-host ${p.on ? 'on' : ''}`} title={p.hint}>
+                <input
+                  type="checkbox"
+                  checked={p.on}
+                  disabled={busy || !saved}
+                  onChange={(e) => toggleProfile(p.id, e.target.checked)}
+                />
+                <span className="rules-profile-name">{p.name}</span>
+                <span className="dim rules-profile-hint">{p.hint}</span>
+                <PinButton action={{ type: 'toggle-throttle', profile: p.id }} />
+              </label>
+            ))}
+          </div>
+          <p className="dim rules-note">
+            Applies to every request. Every enabled matching rule applies, in order; delays add up and the
+            lowest bandwidth wins.
+          </p>
+        </section>
+
+        <section className="rules-section">
+          <h3>Rules</h3>
+          {draft.length === 0 ? (
+            <div className="dim rules-empty">No rules yet.</div>
+          ) : (
+            <table className="rules-table">
+              <thead>
+                <tr>
+                  <th className="rules-col-on">On</th>
+                  <th>Name</th>
+                  <th>Method</th>
+                  <th>Host</th>
+                  <th>Path</th>
+                  <th>Headers</th>
+                  <th>Actions</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {draft.map((r, i) => (
+                  <RuleRow
+                    key={i}
+                    rule={r}
+                    index={i}
+                    count={draft.length}
+                    expanded={expanded === i}
+                    busy={busy}
+                    onToggle={(on) => toggle(r.id, i, on)}
+                    onExpand={() => setExpanded(expanded === i ? null : i)}
+                    onChange={(nr) => update(i, nr)}
+                    onMove={(by) => move(i, by)}
+                    onRemove={() => remove(i)}
+                  />
+                ))}
+              </tbody>
+            </table>
+          )}
+          <div className="rules-add">
+            <button
+              className="btn btn-small"
+              onClick={() =>
+                add({
+                  enabled: true,
+                  match: {},
+                  actions: [{ type: 'set-header', phase: 'request', name: '', value: '' }],
+                })
+              }
+            >
+              + Add rule
+            </button>
+            {selected && (
+              <button
+                className="btn btn-small"
+                title="New rule matching the selected request's method, host and path"
+                onClick={() =>
+                  add({
+                    enabled: true,
+                    match: {
+                      method: selected.method,
+                      host: hostname(selected.host),
+                      path: selected.path.split('?')[0],
+                    },
+                    actions: [{ type: 'return-status', status: 503 }],
+                  })
+                }
+              >
+                + From selected request
+              </button>
+            )}
+          </div>
+        </section>
+
+        {error && (
+          <div className="error-box rules-error">
+            {error}
+            {conflict && (
+              <button className="btn btn-small" onClick={() => void load()}>
+                Reload rules (drops unsaved edits)
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="rules-foot">
+          <span className="dim">{dirty ? 'Unsaved changes' : saved ? `version ${saved.version}` : ''}</span>
+          <span className="spacer" />
+          <button
+            className="btn btn-small"
+            disabled={!dirty || busy}
+            onClick={() => {
+              if (!saved) return;
+              setDraft(saved.rules);
+              setError(null);
+              setConflict(false);
+            }}
+          >
+            Discard
+          </button>
+          <button
+            className="btn btn-small btn-primary"
+            disabled={!dirty || busy}
+            onClick={() => void put(draft)}
+          >
+            Save
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface RowProps {
+  rule: RewriteRule;
+  index: number;
+  count: number;
+  expanded: boolean;
+  busy: boolean;
+  onToggle: (on: boolean) => void;
+  onExpand: () => void;
+  onChange: (r: RewriteRule) => void;
+  onMove: (by: number) => void;
+  onRemove: () => void;
+}
+
+function RuleRow({
+  rule,
+  index,
+  count,
+  expanded,
+  busy,
+  onToggle,
+  onExpand,
+  onChange,
+  onMove,
+  onRemove,
+}: RowProps) {
+  const m = rule.match;
+  const setMatch = (patch: Partial<RewriteRule['match']>) => onChange({ ...rule, match: { ...m, ...patch } });
+  return (
+    <>
+      <tr className={`rules-row ${rule.enabled ? '' : 'disabled'} ${expanded ? 'expanded' : ''}`}>
+        <td className="rules-col-on">
+          <input
+            type="checkbox"
+            checked={rule.enabled}
+            disabled={busy}
+            onChange={(e) => onToggle(e.target.checked)}
+            title={rule.enabled ? 'Disable (saves now)' : 'Enable (saves now)'}
+          />
+        </td>
+        <td>
+          <input
+            className="rules-cell"
+            value={rule.name ?? ''}
+            placeholder={rule.id ?? 'new rule'}
+            onChange={(e) => onChange({ ...rule, name: e.target.value })}
+          />
+        </td>
+        <td>
+          <input
+            className="rules-cell rules-method"
+            value={m.method ?? ''}
+            placeholder="any"
+            onChange={(e) => setMatch({ method: e.target.value.toUpperCase() })}
+            spellCheck={false}
+          />
+        </td>
+        <td>
+          <input
+            className="rules-cell mono"
+            value={m.host ?? ''}
+            placeholder="*"
+            onChange={(e) => setMatch({ host: e.target.value })}
+            spellCheck={false}
+          />
+        </td>
+        <td>
+          <input
+            className="rules-cell mono"
+            value={m.path ?? ''}
+            placeholder="/*"
+            onChange={(e) => setMatch({ path: e.target.value })}
+            spellCheck={false}
+          />
+        </td>
+        <td className="dim mono rules-summary" onClick={onExpand}>
+          {(m.headers ?? []).map((h) => (h.value ? `${h.name}: ${h.value}` : h.name)).join(', ') || '—'}
+        </td>
+        <td className="rules-summary" onClick={onExpand} title="Edit actions">
+          {rule.actions.map((a, i) => (
+            <span key={i} className={`rules-chip rules-chip-${a.type}`}>
+              {describeAction(a)}
+            </span>
+          ))}
+        </td>
+        <td className="rules-row-btns">
+          <button
+            className="icon-btn"
+            title={expanded ? 'Collapse' : 'Edit headers and actions'}
+            onClick={onExpand}
+          >
+            {expanded ? '▾' : '✎'}
+          </button>
+          <button className="icon-btn" title="Move up" disabled={index === 0} onClick={() => onMove(-1)}>
+            ↑
+          </button>
+          <button
+            className="icon-btn"
+            title="Move down"
+            disabled={index === count - 1}
+            onClick={() => onMove(1)}
+          >
+            ↓
+          </button>
+          <button className="icon-btn" title="Delete" onClick={onRemove}>
+            ×
+          </button>
+        </td>
+      </tr>
+      {expanded && (
+        <tr className="rules-detail">
+          <td colSpan={8}>
+            <RuleDetail rule={rule} onChange={onChange} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function RuleDetail({ rule, onChange }: { rule: RewriteRule; onChange: (r: RewriteRule) => void }) {
+  const headers = rule.match.headers ?? [];
+  const setHeaders = (h: typeof headers) => onChange({ ...rule, match: { ...rule.match, headers: h } });
+  const setAction = (i: number, a: RuleAction) =>
+    onChange({ ...rule, actions: rule.actions.map((x, j) => (j === i ? a : x)) });
+  return (
+    <div className="rules-editor">
+      <div className="rules-editor-col">
+        <h4>Match headers</h4>
+        <p className="dim rules-note">
+          All must match. Value is a case-insensitive glob; empty = header present.
+        </p>
+        {headers.map((h, i) => (
+          <div key={i} className="rules-line">
+            <input
+              placeholder="Header name"
+              value={h.name}
+              onChange={(e) =>
+                setHeaders(headers.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))
+              }
+              spellCheck={false}
+            />
+            <input
+              placeholder="Value glob, e.g. *json*"
+              value={h.value ?? ''}
+              onChange={(e) =>
+                setHeaders(headers.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))
+              }
+              spellCheck={false}
+            />
+            <button
+              className="icon-btn"
+              title="Remove"
+              onClick={() => setHeaders(headers.filter((_, j) => j !== i))}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+        <button className="btn btn-small" onClick={() => setHeaders([...headers, { name: '', value: '' }])}>
+          + Header match
+        </button>
+        {rule.id && <p className="dim rules-note">id: {rule.id}</p>}
+      </div>
+      <div className="rules-editor-col rules-editor-actions">
+        <h4>Actions</h4>
+        {rule.actions.map((a, i) => (
+          <ActionEditor
+            key={i}
+            action={a}
+            onChange={(na) => setAction(i, na)}
+            onRemove={
+              rule.actions.length > 1
+                ? () => onChange({ ...rule, actions: rule.actions.filter((_, j) => j !== i) })
+                : undefined
+            }
+          />
+        ))}
+        <button
+          className="btn btn-small"
+          onClick={() => onChange({ ...rule, actions: [...rule.actions, newAction('set-header')] })}
+        >
+          + Action
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ActionEditor({
+  action: a,
+  onChange,
+  onRemove,
+}: {
+  action: RuleAction;
+  onChange: (a: RuleAction) => void;
+  onRemove?: () => void;
+}) {
+  const fields = actionFields(a.type);
+  const set = (patch: Partial<RuleAction>) => onChange({ ...a, ...patch });
+  const num = (v: string) => (v === '' ? 0 : Number(v.replace(/[^\d]/g, '')));
+  return (
+    <div className="rules-line rules-action">
+      <select
+        value={a.type}
+        onChange={(e) => onChange(newAction(e.target.value as ActionType))}
+        aria-label="Action"
+      >
+        {ACTION_TYPES.map((t) => (
+          <option key={t.type} value={t.type}>
+            {t.label}
+          </option>
+        ))}
+      </select>
+      {fields.includes('phase') && (
+        <select
+          value={a.phase ?? (a.type === 'bandwidth' ? 'response' : 'request')}
+          onChange={(e) => set({ phase: e.target.value as RulePhase })}
+          aria-label="Phase"
+        >
+          <option value="request">{a.type === 'bandwidth' ? 'upload' : 'request'}</option>
+          <option value="response">{a.type === 'bandwidth' ? 'download' : 'response'}</option>
+        </select>
+      )}
+      {(a.type === 'set-header' || a.type === 'remove-header') && (
+        <input
+          placeholder="Header"
+          value={a.name ?? ''}
+          onChange={(e) => set({ name: e.target.value })}
+          spellCheck={false}
+        />
+      )}
+      {a.type === 'set-header' && (
+        <input
+          placeholder="Value"
+          value={a.value ?? ''}
+          onChange={(e) => set({ value: e.target.value })}
+          spellCheck={false}
+        />
+      )}
+      {a.type === 'rewrite-url' && (
+        <>
+          <input
+            className="rules-wide"
+            placeholder="http://127.0.0.1:3000 (keeps path + query unless given)"
+            value={a.url ?? ''}
+            onChange={(e) => set({ url: e.target.value })}
+            spellCheck={false}
+          />
+          {!a.url && (
+            <>
+              <input
+                placeholder="or from (regexp)"
+                value={a.from ?? ''}
+                onChange={(e) => set({ from: e.target.value })}
+                spellCheck={false}
+              />
+              <input
+                placeholder="to ($1 …)"
+                value={a.to ?? ''}
+                onChange={(e) => set({ to: e.target.value })}
+                spellCheck={false}
+              />
+            </>
+          )}
+        </>
+      )}
+      {a.type === 'delay' && (
+        <label className="rules-unit">
+          <input inputMode="numeric" value={a.ms || ''} onChange={(e) => set({ ms: num(e.target.value) })} />
+          ms
+        </label>
+      )}
+      {a.type === 'bandwidth' && (
+        <label className="rules-unit">
+          <input
+            inputMode="numeric"
+            value={a.kbps || ''}
+            onChange={(e) => set({ kbps: num(e.target.value) })}
+          />
+          kbps
+        </label>
+      )}
+      {a.type === 'return-status' && (
+        <input
+          className="rules-status"
+          inputMode="numeric"
+          value={a.status || ''}
+          onChange={(e) => set({ status: num(e.target.value) })}
+        />
+      )}
+      {a.type === 'mock-body' && (
+        <>
+          <input
+            placeholder="Content-Type"
+            value={a.content_type ?? ''}
+            onChange={(e) => set({ content_type: e.target.value })}
+            spellCheck={false}
+          />
+          <textarea
+            className="rules-body mono"
+            placeholder="Response body"
+            value={a.body ?? ''}
+            onChange={(e) => set({ body: e.target.value })}
+            spellCheck={false}
+          />
+        </>
+      )}
+      <span className="spacer" />
+      {onRemove && (
+        <button className="icon-btn" title="Remove action" onClick={onRemove}>
+          ×
+        </button>
+      )}
+    </div>
+  );
+}

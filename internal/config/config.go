@@ -1,8 +1,11 @@
 package config
 
 import (
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 )
 
 type Config struct {
@@ -14,6 +17,29 @@ type Config struct {
 	UpstreamHTTP   string
 	UpstreamSOCKS5 string
 	ProxiesConfig  string
+	HoldTimeout    time.Duration
+	// Rewrites is the rewrite rules file (docs/rewrites.md); empty keeps
+	// rules in memory only.
+	Rewrites string
+
+	// Store is "ring" (in memory, BufferSize exchanges) or "sqlite"
+	// (StorePath, kept across restarts).
+	Store string
+	// StorePath is the SQLite database; empty means captures.db in CADir.
+	StorePath string
+	// StoreMaxRows and StoreMaxAge are the SQLite retention limits; 0
+	// turns one off.
+	StoreMaxRows int
+	StoreMaxAge  time.Duration
+}
+
+// StoreFile is the SQLite capture database: StorePath, or captures.db in
+// the CA directory.
+func (c Config) StoreFile() string {
+	if c.StorePath != "" {
+		return c.StorePath
+	}
+	return filepath.Join(c.CADir, "captures.db")
 }
 
 func Default() (Config, error) {
@@ -22,10 +48,34 @@ func Default() (Config, error) {
 		return Config{}, err
 	}
 	return Config{
-		ProxyAddr:  ":8080",
-		APIAddr:    ":9090",
+		// Loopback only by default: the proxy is unauthenticated and the API
+		// holds decrypted traffic. Other interfaces are an explicit opt-in.
+		ProxyAddr:  "127.0.0.1:8080",
+		APIAddr:    "127.0.0.1:9090",
 		CADir:      filepath.Join(home, ".peeling-machine"),
 		BufferSize: 1000,
 		BodyCap:    1 << 20,
+		// A breakpoint hold nobody decides is released after this long.
+		HoldTimeout: 2 * time.Minute,
+		Store:       "ring",
+		// The database holds decrypted traffic: keep a week by default.
+		StoreMaxRows: 100000,
+		StoreMaxAge:  7 * 24 * time.Hour,
 	}, nil
+}
+
+// IsLoopbackAddr reports whether a listen address ("host:port") binds only
+// to the loopback interface. An empty host, 0.0.0.0 or :: binds every
+// interface and is not loopback. Hostnames other than "localhost" are
+// treated as non-loopback, since they may resolve to a LAN address.
+func IsLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

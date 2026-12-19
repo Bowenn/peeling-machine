@@ -1,6 +1,7 @@
 // Package api exposes the capture store to the GUI over HTTP: JSON endpoints
 // plus a Server-Sent Events stream of new exchanges. Lives on its own port
-// (default :9090) so the proxy port only speaks proxy protocol.
+// (default 127.0.0.1:9090) so the proxy port only speaks proxy protocol.
+// Access control (Host allowlist, API token) lives in auth.go.
 package api
 
 import (
@@ -10,23 +11,44 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/bowen/peeling-machine/internal/breakpoint"
 	"github.com/bowen/peeling-machine/internal/ca"
 	"github.com/bowen/peeling-machine/internal/capture"
+	"github.com/bowen/peeling-machine/internal/rewrite"
 	"github.com/bowen/peeling-machine/web"
 )
 
 type Server struct {
 	Addr  string
-	Store *capture.Store
+	Store capture.Store
 	CA    *ca.CA
+	// Token is required on /api/* (see auth.go). Empty disables the token
+	// check; main always sets it from LoadOrCreateToken.
+	Token string
+	// Breakpoints backs /api/breakpoints and /api/held; nil makes them 503.
+	Breakpoints *breakpoint.Manager
+	// Replayer backs the replay endpoints; nil makes them answer 503.
+	Replayer Replayer
+	// Rewrites backs /api/rewrites; nil makes it 503.
+	Rewrites *rewrite.Manager
+	// BodyCap caps each body of an imported HAR entry, like the proxy's
+	// --body-cap caps captures; 0 keeps imported bodies whole.
+	BodyCap int64
 
 	http *http.Server
+
+	// session is the GUI cookie's value; see sessionSecret in auth.go.
+	sessionOnce sync.Once
+	session     string
 }
 
-func New(addr string, store *capture.Store, c *ca.CA) *Server {
+func New(addr string, store capture.Store, c *ca.CA) *Server {
 	return &Server{Addr: addr, Store: store, CA: c}
 }
 
@@ -35,6 +57,22 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/exchanges", s.listExchanges)
 	mux.HandleFunc("DELETE /api/exchanges", s.clearExchanges)
 	mux.HandleFunc("GET /api/exchanges/{id}", s.getExchange)
+	mux.HandleFunc("GET /api/export.har", s.exportHAR)
+	mux.HandleFunc("POST /api/import.har", s.importHAR)
+	mux.HandleFunc("POST /api/exchanges/{id}/replay", s.replayExchange)
+	mux.HandleFunc("POST /api/replay", s.replayAdHoc)
+	mux.HandleFunc("GET /api/breakpoints", s.listBreakpoints)
+	mux.HandleFunc("POST /api/breakpoints", s.addBreakpoint)
+	mux.HandleFunc("DELETE /api/breakpoints", s.clearBreakpoints)
+	mux.HandleFunc("PUT /api/breakpoints/{id}", s.updateBreakpoint)
+	mux.HandleFunc("DELETE /api/breakpoints/{id}", s.deleteBreakpoint)
+	mux.HandleFunc("GET /api/held", s.listHeld)
+	mux.HandleFunc("POST /api/held/release", s.releaseHeldInOrder)
+	mux.HandleFunc("GET /api/held/{id}", s.getHeld)
+	mux.HandleFunc("POST /api/held/{id}/release", s.releaseHeld)
+	mux.HandleFunc("POST /api/held/{id}/abort", s.abortHeld)
+	mux.HandleFunc("GET /api/rewrites", s.getRewrites)
+	mux.HandleFunc("PUT /api/rewrites", s.putRewrites)
 	mux.HandleFunc("GET /api/stream", s.streamExchanges)
 	mux.HandleFunc("GET /api/ca", s.downloadCA)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -42,7 +80,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	// Everything not under /api/ is the embedded React SPA.
 	mux.Handle("/", spaHandler(web.DistFS()))
-	return withCORS(mux)
+	return s.guard(withCORS(mux))
 }
 
 func (s *Server) ListenAndServe() error {
@@ -57,20 +95,91 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return s.http.Shutdown(ctx)
 }
 
+// listExchanges is the listing and the server-side search: the filter
+// fields are capture.Filter's (the MCP tools' and the GUI's filter model),
+// before_id / after_id page by id, and total counts every match.
 func (s *Server) listExchanges(w http.ResponseWriter, r *http.Request) {
-	limit := 100
-	if v := r.URL.Query().Get("limit"); v != "" {
+	query, err := searchQuery(r.URL.Query(), 100)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	page, err := s.Store.Search(query)
+	if err != nil {
+		http.Error(w, "search: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if page.Exchanges == nil {
+		page.Exchanges = []*capture.Exchange{}
+	}
+	out := map[string]any{
+		"exchanges": page.Exchanges,
+		"total":     page.Total,
+	}
+	if k := storeKind(s.Store); k != "" {
+		out["store"] = k
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// storeKind names the capture store for clients: "ring" keeps only the
+// newest exchanges in memory, "sqlite" the saved history (--store).
+func storeKind(st capture.Store) string {
+	switch st.(type) {
+	case *capture.RingStore:
+		return "ring"
+	case *capture.SQLiteStore:
+		return "sqlite"
+	}
+	return ""
+}
+
+// searchQuery reads the search parameters shared by GET /api/exchanges and
+// GET /api/export.har: capture.Filter's fields, before_id / after_id,
+// limit (defaultLimit when absent) and bodies. The error is a bad value.
+func searchQuery(q url.Values, defaultLimit int) (capture.Query, error) {
+	query := capture.Query{Limit: defaultLimit}
+	if v := q.Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
-			limit = n
+			query.Limit = n
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"exchanges": s.Store.List(limit),
-	})
+	for _, c := range []struct {
+		name string
+		dst  *uint64
+	}{{"before_id", &query.BeforeID}, {"after_id", &query.AfterID}} {
+		if v := q.Get(c.name); v != "" {
+			n, err := strconv.ParseUint(v, 10, 64)
+			if err != nil {
+				return capture.Query{}, fmt.Errorf("%s: want a non-negative integer", c.name)
+			}
+			*c.dst = n
+		}
+	}
+	if v := q.Get("bodies"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return capture.Query{}, fmt.Errorf("bodies: want true or false")
+		}
+		query.NoBodies = !b
+	}
+	f, err := capture.ParseFilter(q)
+	if err != nil {
+		return capture.Query{}, err
+	}
+	query.Filter = f
+	query.Now = time.Now()
+	if _, err := f.Compile(query.Now); err != nil {
+		return capture.Query{}, err
+	}
+	return query, nil
 }
 
 func (s *Server) clearExchanges(w http.ResponseWriter, r *http.Request) {
-	s.Store.Clear()
+	if err := s.Store.Clear(); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -85,6 +194,10 @@ func (s *Server) getExchange(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
+	if wantDecode(r) {
+		writeJSON(w, http.StatusOK, withDecoded(ex))
+		return
+	}
 	writeJSON(w, http.StatusOK, ex)
 }
 
@@ -95,19 +208,25 @@ func (s *Server) downloadCA(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) streamExchanges(w http.ResponseWriter, r *http.Request) {
+	if wantLive(r) {
+		s.streamLive(w, r)
+		return
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
+	// Subscribe before the headers go out: once the client sees them it may
+	// expect anything published from then on, so nothing may fall in between.
+	ch, cancel := s.Store.Subscribe()
+	defer cancel()
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
-
-	ch, cancel := s.Store.Subscribe()
-	defer cancel()
 
 	for {
 		select {
@@ -133,16 +252,17 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// withCORS allows any localhost / 127.0.0.1 origin so the React dev server
-// on a sibling port can hit the API. Nothing sensitive is exposed here.
+// withCORS lets pages on a loopback origin (any port) call the API with a
+// bearer token. Credentials (the GUI cookie) are never allowed cross-origin;
+// the GUI is same-origin, and the Vite dev server proxies /api.
 func withCORS(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		if isLocalOrigin(origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -175,12 +295,21 @@ func spaHandler(fsys fs.FS) http.Handler {
 	})
 }
 
+// isLocalOrigin accepts http(s) origins whose host is exactly localhost,
+// 127.0.0.1 or [::1], on any port. A prefix check would also accept
+// http://localhost.evil.com.
 func isLocalOrigin(origin string) bool {
 	if origin == "" {
 		return false
 	}
-	return strings.HasPrefix(origin, "http://localhost") ||
-		strings.HasPrefix(origin, "http://127.0.0.1") ||
-		strings.HasPrefix(origin, "https://localhost") ||
-		strings.HasPrefix(origin, "https://127.0.0.1")
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }

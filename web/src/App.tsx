@@ -1,31 +1,169 @@
-import { useMemo, useState } from 'react';
-import { ExchangeList } from './components/ExchangeList';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ExchangeDetail } from './components/ExchangeDetail';
 import { Toolbar } from './components/Toolbar';
+import { FilterBar } from './components/FilterBar';
+import { ReplayModal } from './components/ReplayModal';
+import { BreakpointsDrawer } from './components/breakpoints/BreakpointsDrawer';
+import { SideDrawer, type DrawerTab } from './components/SideDrawer';
+import { Toolbox } from './components/toolbox/Toolbox';
+import { ToolboxContext, useToolboxState } from './components/toolbox/toolboxState';
+import { SelectionDecode } from './components/toolbox/InContext';
+import { DiffView } from './components/diff/DiffView';
+import { DiffMenu, PickBar } from './components/diff/DiffMenu';
+import { useDiff } from './components/diff/useDiff';
+import { ShortcutRail } from './components/shortcuts/ShortcutRail';
+import { ShortcutEditor } from './components/shortcuts/ShortcutEditor';
+import { CheatSheet, ManageShortcuts } from './components/shortcuts/ShortcutModals';
+import { ShortcutsContext, useShortcuts } from './components/shortcuts/useShortcuts';
+import { isEditableTarget } from './components/shortcuts/keys';
+import { DiffTagsContext } from './views/diffTags';
+import { useHoldQueue } from './components/breakpoints/useHoldQueue';
+import { RulesPanel } from './components/rules/RulesPanel';
+import { HarButtons } from './components/har/HarButtons';
 import { useLiveExchanges } from './useLiveExchanges';
+import { useFilterQuery } from './filterState';
+import { useFilteredExchanges } from './useFilteredExchanges';
+import { mergeForDisplay, useHistoryPages } from './history';
+import { useFullExchange } from './useFullExchange';
+import { LoadOlder } from './views/LoadOlder';
 import { clearExchanges } from './api';
 import type { Exchange } from './types';
+import { ListView } from './views/ListView';
+import { TimelineView } from './views/TimelineView';
+import { DomainGroupedView } from './views/DomainGroupedView';
+import { MainSplit } from './views/MainSplit';
+import { ViewSwitcher } from './views/ViewSwitcher';
+import { useViewState } from './views/persist';
+import { useMedia } from './views/hooks';
+import './views/views.css';
 
 export function App() {
-  const { exchanges, status, clear, refresh } = useLiveExchanges();
+  const { exchanges: live, status, clear, refresh } = useLiveExchanges();
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [filter, setFilter] = useState('');
-  const [methodFilter, setMethodFilter] = useState<string>('');
+  const filter = useFilterQuery();
+  // Older pages of history (B2b) live apart from the live list; the views
+  // see both, merged by id.
+  const history = useHistoryPages(live, filter.model);
+  const exchanges = useMemo(() => mergeForDisplay(live, history.older), [live, history.older]);
+  const [editSource, setEditSource] = useState<Exchange | null>(null);
+  // The replay response can beat its SSE event; keep it so selecting the new
+  // exchange shows it right away.
+  const [lastReplay, setLastReplay] = useState<Exchange | null>(null);
+  const queue = useHoldQueue(live);
+  // One drawer slot, two tabs (B4): Breakpoints · Tools.
+  const [drawer, setDrawer] = useState<{ open: boolean; tab: DrawerTab }>({ open: false, tab: 'breakpoints' });
+  const toggleTab = useCallback((tab: DrawerTab) => setDrawer((d) => (d.open && d.tab === tab ? { ...d, open: false } : { open: true, tab })), []);
+  const showTools = useCallback(() => setDrawer({ open: true, tab: 'tools' }), []);
+  const toolbox = useToolboxState(showTools);
+  const diff = useDiff();
+  const [diffMenuOpen, setDiffMenuOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [view, setView] = useViewState();
+  const wide = useMedia('(min-width: 1200px)');
 
-  const filtered = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    return exchanges.filter((ex) => {
-      if (methodFilter && ex.method !== methodFilter) return false;
-      if (!q) return true;
-      return (
-        ex.host.toLowerCase().includes(q) ||
-        ex.path.toLowerCase().includes(q) ||
-        String(ex.status).includes(q)
-      );
-    });
-  }, [exchanges, filter, methodFilter]);
+  // Open the breakpoints drawer when something gets held while none was
+  // (if Tools is showing, SideDrawer pulses the count instead).
+  const heldCount = queue.items.length;
+  const prevHeld = useRef(0);
+  useEffect(() => {
+    if (heldCount > 0 && prevHeld.current === 0) setDrawer((d) => (d.open ? d : { open: true, tab: 'breakpoints' }));
+    prevHeld.current = heldCount;
+  }, [heldCount]);
 
-  const selected: Exchange | undefined = exchanges.find((e) => e.id === selectedId);
+  const filtered = useFilteredExchanges(exchanges, filter.model);
+
+  const selected: Exchange | undefined =
+    exchanges.find((e) => e.id === selectedId) ??
+    (lastReplay?.id === selectedId ? lastReplay : undefined);
+  // Listed exchanges may come without bodies (bodies=0); fetch them for the
+  // detail pane.
+  const full = useFullExchange(selected);
+
+  const onReplayed = useCallback((ex: Exchange) => {
+    setLastReplay(ex);
+    setSelectedId(ex.id);
+  }, []);
+  const doClear = useCallback(async () => {
+    await clearExchanges();
+    clear();
+    history.reset();
+    setSelectedId(null);
+    diff.close();
+    await refresh();
+  }, [clear, history, refresh, diff]);
+  const sc = useShortcuts({ selectedId, query: filter.query, setQuery: filter.setQuery, onReplayed, clear: doClear, totalCount: exchanges.length });
+
+  // A row click while picking fills the diff slot; ⌘/Ctrl-click diffs the
+  // row with the selection. Only pointer clicks: arrow keys still select.
+  const lastPointer = useRef({ t: 0, mod: false });
+  useEffect(() => {
+    const on = (e: PointerEvent) => (lastPointer.current = { t: Date.now(), mod: e.metaKey || e.ctrlKey });
+    window.addEventListener('pointerdown', on, true);
+    return () => window.removeEventListener('pointerdown', on, true);
+  }, []);
+  const selectFromView = (id: number | null) => {
+    const p = lastPointer.current;
+    const byPointer = Date.now() - p.t < 800;
+    if (id != null && byPointer && diff.onRowPicked(id)) return;
+    if (id != null && byPointer && p.mod && selectedId != null && id !== selectedId) {
+      lastPointer.current = { t: 0, mod: false };
+      diff.open(selectedId, id);
+      return;
+    }
+    setSelectedId(id);
+  };
+
+  // Built-in keys (B4): t toggles Tools, d starts a diff, ? the cheat sheet,
+  // Esc cancels picking / closes the diff.
+  const keyState = useRef({ selectedId, diffMenuOpen, diff, toggleTab, sc });
+  keyState.current = { selectedId, diffMenuOpen, diff, toggleTab, sc };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const k = keyState.current;
+      if (e.key === 'Escape' && !isEditableTarget(e.target) && !document.querySelector('.modal-backdrop, .sc-pop')) {
+        if (k.diff.state.picking) {
+          k.diff.cancelPick();
+          e.preventDefault();
+          e.stopPropagation();
+        } else if (k.diff.state.open) {
+          k.diff.close();
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        return;
+      }
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) return;
+      if (document.querySelector('.modal-backdrop')) return;
+      if (e.key === '?') k.sc.setCheatOpen(true);
+      else if (e.key === 't') k.toggleTab('tools');
+      else if (e.key === 'd' && k.selectedId != null) {
+        if (k.diffMenuOpen) {
+          setDiffMenuOpen(false);
+          k.diff.pick(k.selectedId);
+        } else setDiffMenuOpen(true);
+      } else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
+  // Every view gets the same filtered list and the one selection (B3).
+  const clearFilter = () => filter.setQuery('');
+  const viewProps = {
+    exchanges: filtered,
+    total: exchanges.length,
+    selectedId,
+    onSelect: selectFromView,
+    onClearFilter: clearFilter,
+    footer: <LoadOlder history={history} shown={filtered.length} />,
+  };
+  // A selection the filter hides keeps its detail pane, with a note. (A replay
+  // that hasn't arrived on the stream yet is not in `exchanges` at all.)
+  const hiddenByFilter =
+    selectedId != null &&
+    exchanges.some((e) => e.id === selectedId) &&
+    !filtered.some((e) => e.id === selectedId);
 
   const methods = useMemo(() => {
     const s = new Set<string>();
@@ -33,32 +171,103 @@ export function App() {
     return [...s].sort();
   }, [exchanges]);
 
+  const pins = useMemo(() => ({ pin: sc.pin, isPinned: sc.isPinned, remove: sc.remove, config: sc.config }), [sc.pin, sc.isPinned, sc.remove, sc.config]);
+  const tags = useMemo(
+    () => (diff.state.open || diff.state.picking ? { a: diff.state.a, b: diff.state.b } : { a: null, b: null }),
+    [diff.state],
+  );
+
   return (
+    <ToolboxContext.Provider value={toolbox.load}>
+    <ShortcutsContext.Provider value={pins}>
+    <DiffTagsContext.Provider value={tags}>
     <div className="app">
       <Toolbar
         status={status}
         count={filtered.length}
         total={exchanges.length}
-        filter={filter}
-        onFilterChange={setFilter}
-        methodFilter={methodFilter}
-        onMethodFilterChange={setMethodFilter}
-        methods={methods}
-        onClear={async () => {
-          await clearExchanges();
-          clear();
-          setSelectedId(null);
-          await refresh();
+        heldCount={heldCount}
+        breakpointsOpen={drawer.open && drawer.tab === 'breakpoints'}
+        onToggleBreakpoints={() => toggleTab('breakpoints')}
+        toolsOpen={drawer.open && drawer.tab === 'tools'}
+        onToggleTools={() => toggleTab('tools')}
+        switcher={<ViewSwitcher view={view} onChange={setView} iconsOnly={!wide} />}
+        onClear={doClear}
+      >
+        <button className="btn" onClick={() => setRulesOpen(true)} title="Rewrite rules and throttling">
+          ⇄ Rules
+        </button>
+        <HarButtons model={filter.model} />
+      </Toolbar>
+      <FilterBar filter={filter} methods={methods} rail={<ShortcutRail sc={sc} total={exchanges.length} />} />
+      <MainSplit
+        view={diff.state.open ? 'diff' : view}
+        picking={!!diff.state.picking}
+        viewColumn={
+          <>
+            <PickBar diff={diff} onCancel={diff.cancelPick} />
+            {view === 'timeline' ? (
+              <TimelineView {...viewProps} />
+            ) : view === 'domains' ? (
+              <DomainGroupedView {...viewProps} />
+            ) : (
+              <ListView {...viewProps} />
+            )}
+          </>
+        }
+        detail={
+          diff.state.open ? (
+            <DiffView diff={diff} listed={exchanges} selectedId={selectedId} />
+          ) : (
+          <ExchangeDetail
+            exchange={full.exchange}
+            bodiesLoading={full.loading}
+            bodiesError={full.error}
+            originalAvailable={
+              !!selected?.replay_of && exchanges.some((e) => e.id === selected.replay_of)
+            }
+            onSelect={setSelectedId}
+            onReplayed={onReplayed}
+            onEditReplay={setEditSource}
+            hiddenByFilter={hiddenByFilter}
+            onClearFilter={clearFilter}
+            diffMenu={
+              selected && (
+                <DiffMenu selected={selected} listed={exchanges} diff={diff} open={diffMenuOpen} setOpen={setDiffMenuOpen} />
+              )
+            }
+            onDiffWithOriginal={selected?.replay_of ? () => diff.open(selected.replay_of!, selected.id) : undefined}
+          />
+          )
+        }
+        drawerOpen={drawer.open}
+        drawer={
+          <SideDrawer
+            tab={drawer.tab}
+            onTab={(tab) => setDrawer({ open: true, tab })}
+            onClose={() => setDrawer((d) => ({ ...d, open: false }))}
+            heldCount={heldCount}
+            breakpoints={<BreakpointsDrawer queue={queue} selected={selected} onSelectExchange={setSelectedId} />}
+            tools={<Toolbox api={toolbox} selected={full.exchange} />}
+          />
+        }
+      />
+      <RulesPanel open={rulesOpen} onClose={() => setRulesOpen(false)} selected={selected} />
+      <ReplayModal
+        source={editSource}
+        onClose={() => setEditSource(null)}
+        onSent={(ex) => {
+          setEditSource(null);
+          onReplayed(ex);
         }}
       />
-      <div className="split">
-        <ExchangeList
-          exchanges={filtered}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
-        />
-        <ExchangeDetail exchange={selected} />
-      </div>
+      {sc.editor && <ShortcutEditor sc={sc} />}
+      {sc.manageOpen && <ManageShortcuts sc={sc} />}
+      {sc.cheatOpen && <CheatSheet sc={sc} view={view} />}
+      <SelectionDecode exchangeId={selected?.id} />
     </div>
+    </DiffTagsContext.Provider>
+    </ShortcutsContext.Provider>
+    </ToolboxContext.Provider>
   );
 }

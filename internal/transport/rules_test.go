@@ -25,7 +25,7 @@ func TestHostGlobMatch(t *testing.T) {
 		{"example.com", "foo.example.com", false},
 		{"*.example.com", "api.example.com", true},
 		{"*.example.com", "a.b.example.com", true},
-		{"*.example.com", "example.com", false}, // "*." requires at least one label
+		{"*.example.com", "example.com", false},      // "*." requires at least one label
 		{"Api.Example.COM", "api.example.com", true}, // case-insensitive
 		{"", "api.example.com", false},
 		{"*.internal", "corp.internal", true},
@@ -64,11 +64,11 @@ func TestParseRulesetValid(t *testing.T) {
 
 func TestParseRulesetErrors(t *testing.T) {
 	cases := map[string]string{
-		"missing host":     `{"rules":[{"match":{},"via":"direct"}]}`,
-		"unknown scheme":   `{"rules":[{"match":{"host":"*"},"via":"ftp://x"}]}`,
-		"empty via":        `{"rules":[{"match":{"host":"*"},"via":""}]}`,
-		"malformed json":   `{"rules": [`,
-		"unknown top key":  `{"rules":[],"extra":1}`,
+		"missing host":    `{"rules":[{"match":{},"via":"direct"}]}`,
+		"unknown scheme":  `{"rules":[{"match":{"host":"*"},"via":"ftp://x"}]}`,
+		"empty via":       `{"rules":[{"match":{"host":"*"},"via":""}]}`,
+		"malformed json":  `{"rules": [`,
+		"unknown top key": `{"rules":[],"extra":1}`,
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -307,12 +307,12 @@ func TestWatchedRulesPoll(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"rules":[{"match":{"host":"*"},"via":"`+upA.URL+`"}]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	w, err := RulesFromFile(path, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	// Short poll interval, set before the watcher goroutine starts.
+	w, err := rulesFromFile(path, slog.New(slog.NewTextHandler(io.Discard, nil)), 50*time.Millisecond)
 	if err != nil {
 		t.Fatalf("initial: %v", err)
 	}
 	defer w.Stop()
-	w.interval = 50 * time.Millisecond // speed up for the test
 
 	// Rewrite with a newer mtime so the poller sees the change. Sleep briefly
 	// to make sure the mtime resolution actually differs on fast filesystems.
@@ -352,4 +352,65 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.w.Write(p)
+}
+
+// TestWatchedRulesWarnsOnce checks that a broken edit and a missing file are
+// each reported once, not on every poll tick, and that the next good save is
+// still picked up.
+func TestWatchedRulesWarnsOnce(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rules.json")
+	good := []byte(`{"rules":[{"match":{"host":"*"},"via":"direct"}]}`)
+	if err := os.WriteFile(path, good, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	sw := &syncWriter{w: &buf}
+	// Long interval: the test drives checkAndReload itself.
+	w, err := rulesFromFile(path, slog.New(slog.NewTextHandler(sw, nil)), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop()
+	count := func(substr string) int {
+		sw.mu.Lock()
+		defer sw.mu.Unlock()
+		return strings.Count(buf.String(), substr)
+	}
+	bump := func(d time.Duration) {
+		ts := time.Now().Add(d)
+		if err := os.Chtimes(path, ts, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := os.WriteFile(path, []byte("not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bump(2 * time.Second)
+	for i := 0; i < 3; i++ {
+		w.checkAndReload()
+	}
+	if n := count("reload failed"); n != 1 {
+		t.Fatalf("reload-failed warnings = %d, want 1", n)
+	}
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		w.checkAndReload()
+	}
+	if n := count("stat failed"); n != 1 {
+		t.Fatalf("stat-failed warnings = %d, want 1", n)
+	}
+
+	if err := os.WriteFile(path, []byte(`{"rules":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bump(4 * time.Second)
+	w.checkAndReload()
+	if got := len(w.Current().Rules); got != 0 {
+		t.Fatalf("good save after outage not picked up: %d rules", got)
+	}
 }

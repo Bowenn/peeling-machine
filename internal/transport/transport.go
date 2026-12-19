@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	xproxy "golang.org/x/net/proxy"
@@ -24,8 +25,40 @@ type RoundTripper interface {
 }
 
 // Direct returns a RoundTripper that connects straight to the origin server.
+//
+// Requests forwarded for a client on another machine (see WithClientAddr)
+// use their own connection pool whose dialer refuses loopback addresses
+// after DNS resolution. GuardSelf already refuses loopback hosts by name and
+// by its own lookup; this re-checks the address actually dialled (so a name
+// that rebinds to loopback after GuardSelf's lookup is still caught), and
+// the separate pool means a connection opened for a local client is never
+// reused for a remote one.
 func Direct() RoundTripper {
-	return baseTransport()
+	remote := baseTransport()
+	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, ControlContext: refuseLoopbackDial}
+	remote.DialContext = d.DialContext
+	return &splitByClient{local: baseTransport(), remote: remote}
+}
+
+type splitByClient struct{ local, remote *http.Transport }
+
+func (s *splitByClient) RoundTrip(r *http.Request) (*http.Response, error) {
+	if clientIsRemote(r.Context()) {
+		return s.remote.RoundTrip(r)
+	}
+	return s.local.RoundTrip(r)
+}
+
+// refuseLoopbackDial runs on the resolved address, just before connect.
+func refuseLoopbackDial(_ context.Context, _, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+		return ErrLoopbackFromRemote
+	}
+	return nil
 }
 
 // HTTP returns a RoundTripper that chains through an HTTP (or HTTPS) upstream

@@ -2,8 +2,11 @@
 //
 // Usage:
 //
-//	peeling-machine [flags]          # run proxy + API
+//	peeling-machine [run] [flags]    # run proxy + API
 //	peeling-machine ca export        # print root CA cert path
+//	peeling-machine api token        # print the API token
+//	peeling-machine api url          # print the GUI link with the token
+//	peeling-machine mcp [flags]      # MCP server on stdio (docs/mcp.md)
 package main
 
 import (
@@ -12,6 +15,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -21,10 +25,13 @@ import (
 	"time"
 
 	"github.com/bowen/peeling-machine/internal/api"
+	"github.com/bowen/peeling-machine/internal/breakpoint"
 	"github.com/bowen/peeling-machine/internal/ca"
 	"github.com/bowen/peeling-machine/internal/capture"
 	"github.com/bowen/peeling-machine/internal/config"
+	"github.com/bowen/peeling-machine/internal/mcp"
 	"github.com/bowen/peeling-machine/internal/proxy"
+	"github.com/bowen/peeling-machine/internal/rewrite"
 	"github.com/bowen/peeling-machine/internal/transport"
 )
 
@@ -36,8 +43,17 @@ func main() {
 }
 
 func run(args []string) error {
-	if len(args) > 0 && args[0] == "ca" {
-		return runCA(args[1:])
+	if len(args) > 0 {
+		switch args[0] {
+		case "ca":
+			return runCA(args[1:])
+		case "api":
+			return runAPI(args[1:])
+		case "mcp":
+			return runMCP(args[1:])
+		case "run":
+			args = args[1:]
+		}
 	}
 
 	cfg, err := config.Default()
@@ -49,13 +65,24 @@ func run(args []string) error {
 	fs.StringVar(&cfg.ProxyAddr, "proxy-addr", cfg.ProxyAddr, "proxy listen address")
 	fs.StringVar(&cfg.APIAddr, "api-addr", cfg.APIAddr, "API + SSE listen address")
 	fs.StringVar(&cfg.CADir, "ca-dir", cfg.CADir, "directory for root CA material")
-	fs.IntVar(&cfg.BufferSize, "buffer-size", cfg.BufferSize, "in-memory capture ring size")
+	fs.IntVar(&cfg.BufferSize, "buffer-size", cfg.BufferSize, "capture ring size (--store=ring)")
+	fs.StringVar(&cfg.Store, "store", cfg.Store, "where captures live: ring (in memory, the newest --buffer-size) or sqlite (--store-path, kept across restarts)")
+	fs.StringVar(&cfg.StorePath, "store-path", cfg.StorePath, "SQLite capture database for --store=sqlite (default captures.db in --ca-dir). It holds decrypted traffic")
+	fs.IntVar(&cfg.StoreMaxRows, "store-max-rows", cfg.StoreMaxRows, "--store=sqlite: keep at most this many exchanges, dropping the oldest (0: no limit)")
+	fs.DurationVar(&cfg.StoreMaxAge, "store-max-age", cfg.StoreMaxAge, "--store=sqlite: drop exchanges older than this (0: keep forever)")
 	fs.Int64Var(&cfg.BodyCap, "body-cap", cfg.BodyCap, "per-body byte cap for captures")
 	fs.StringVar(&cfg.UpstreamHTTP, "upstream-http", cfg.UpstreamHTTP, "chain through an HTTP upstream proxy, e.g. http://user:pass@host:8080")
 	fs.StringVar(&cfg.UpstreamSOCKS5, "upstream-socks5", cfg.UpstreamSOCKS5, "chain through a SOCKS5 proxy, e.g. host:1080 or socks5://user:pass@host:1080")
 	fs.StringVar(&cfg.ProxiesConfig, "proxies-config", cfg.ProxiesConfig, "JSON rules file for per-host upstream dispatch (see docs/proxies.md); overrides --upstream-http/--upstream-socks5")
+	fs.StringVar(&cfg.Rewrites, "rewrites", cfg.Rewrites, "JSON rewrite rules file, hot-reloaded and saved by the GUI / PUT /api/rewrites (see docs/rewrites.md); created on first save. Empty keeps rules in memory only")
+	fs.DurationVar(&cfg.HoldTimeout, "hold-timeout", cfg.HoldTimeout, "default time a breakpoint hold waits before it is released as-is (rules can set their own)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if fs.NArg() > 0 {
+		// Without this, `peeling-machine foo --api-addr x` would silently
+		// ignore every flag after the stray word.
+		return fmt.Errorf("unexpected argument %q (subcommands: run, ca export, api token, api url, mcp)", fs.Arg(0))
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -70,13 +97,47 @@ func run(args []string) error {
 	if err != nil {
 		return fmt.Errorf("upstream: %w", err)
 	}
+	// Never forward to our own listeners: the API trusts loopback peers with
+	// the GUI cookie, and proxied requests arrive from loopback.
+	upstream = transport.GuardSelf(upstream, cfg.APIAddr, cfg.ProxyAddr)
 
-	store := capture.NewStore(cfg.BufferSize)
+	token, err := api.LoadOrCreateToken(cfg.CADir)
+	if err != nil {
+		return fmt.Errorf("api token: %w", err)
+	}
+
+	store, storeDesc, err := openStore(cfg, logger)
+	if err != nil {
+		return fmt.Errorf("store: %w", err)
+	}
+	defer func() {
+		if err := store.Close(); err != nil {
+			logger.Error("closing the capture store", "err", err)
+		}
+	}()
 	proxySrv := proxy.New(cfg.ProxyAddr, rootCA, store, upstream, cfg.BodyCap, logger)
 	apiSrv := api.New(cfg.APIAddr, store, rootCA)
+	apiSrv.Token = token
+	apiSrv.BodyCap = cfg.BodyCap
+	apiSrv.Replayer = proxySrv
+	holds := breakpoint.NewManager(cfg.HoldTimeout)
+	proxySrv.Breakpoints = holds
+	apiSrv.Breakpoints = holds
+	rewrites := rewrite.NewManager()
+	if p := strings.TrimSpace(cfg.Rewrites); p != "" {
+		if rewrites, err = rewrite.FromFile(p, 0, logger); err != nil {
+			return fmt.Errorf("rewrites: %w", err)
+		}
+		defer rewrites.Stop()
+	}
+	proxySrv.Rewrites = rewrites
+	apiSrv.Rewrites = rewrites
 
+	warnNonLoopback(cfg, token)
 	logger.Info("peeling-machine starting",
-		"proxy", cfg.ProxyAddr, "api", cfg.APIAddr, "ca", rootCA.CertPath(), "upstream", upstreamKind)
+		"proxy", cfg.ProxyAddr, "api", cfg.APIAddr, "gui", "http://"+displayAddr(cfg.APIAddr)+"/",
+		"ca", rootCA.CertPath(), "token", api.TokenPath(cfg.CADir), "upstream", upstreamKind,
+		"rewrites", rewritesDesc(rewrites), "store", storeDesc)
 
 	errCh := make(chan error, 2)
 	go func() {
@@ -107,11 +168,108 @@ func run(args []string) error {
 	return nil
 }
 
+// openStore builds the capture store --store asks for, and says what it is
+// for the startup line.
+func openStore(cfg config.Config, logger *slog.Logger) (capture.Store, string, error) {
+	switch cfg.Store {
+	case "", "ring":
+		return capture.NewRingStore(cfg.BufferSize), fmt.Sprintf("ring (%d exchanges, in memory)", cfg.BufferSize), nil
+	case "sqlite":
+		if cfg.StoreMaxRows < 0 || cfg.StoreMaxAge < 0 {
+			return nil, "", errors.New("--store-max-rows and --store-max-age must not be negative")
+		}
+		s, err := capture.OpenSQLite(cfg.StoreFile(), capture.SQLiteOptions{
+			MaxRows: cfg.StoreMaxRows,
+			MaxAge:  cfg.StoreMaxAge,
+			Logger:  logger,
+		})
+		if err != nil {
+			return nil, "", err
+		}
+		limits := []string{}
+		if cfg.StoreMaxRows > 0 {
+			limits = append(limits, fmt.Sprintf("max %d rows", cfg.StoreMaxRows))
+		}
+		if cfg.StoreMaxAge > 0 {
+			limits = append(limits, "max age "+cfg.StoreMaxAge.String())
+		}
+		if len(limits) == 0 {
+			limits = append(limits, "no retention limit")
+		}
+		return s, fmt.Sprintf("sqlite %s (%s)", s.Path(), strings.Join(limits, ", ")), nil
+	}
+	return nil, "", fmt.Errorf("--store must be ring or sqlite, not %q", cfg.Store)
+}
+
+// rewritesDesc says where rewrite rules come from, for the startup line.
+func rewritesDesc(m *rewrite.Manager) string {
+	rules, _ := m.Rules()
+	where := "memory"
+	if m.Path() != "" {
+		where = m.Path()
+	}
+	return fmt.Sprintf("%s (%d rules)", where, len(rules))
+}
+
+// warnNonLoopback prints a WARN: banner for every listener bound beyond
+// loopback. That is an explicit opt-in (for phones or other machines on the
+// LAN), and the user should know what it exposes.
+func warnNonLoopback(cfg config.Config, token string) {
+	if !config.IsLoopbackAddr(cfg.ProxyAddr) {
+		fmt.Fprintf(os.Stderr, "WARN: proxy listening on %s, beyond loopback. Anyone who can reach it can use it as an open proxy, and their traffic is captured.\n", cfg.ProxyAddr)
+	}
+	if !config.IsLoopbackAddr(cfg.APIAddr) {
+		fmt.Fprintf(os.Stderr, "WARN: API listening on %s, beyond loopback. It serves decrypted traffic; other devices need the API token.\n", cfg.APIAddr)
+		for _, u := range lanGUIURLs(cfg.APIAddr, token) {
+			fmt.Fprintf(os.Stderr, "      open on another device: %s\n", u)
+		}
+	}
+}
+
+// lanGUIURLs builds token links for a non-loopback API address. For a
+// wildcard bind it lists each non-loopback IPv4 address of this machine.
+func lanGUIURLs(apiAddr, token string) []string {
+	host, port, err := net.SplitHostPort(apiAddr)
+	if err != nil {
+		return nil
+	}
+	var hosts []string
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		addrs, _ := net.InterfaceAddrs()
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && !n.IP.IsLoopback() && !n.IP.IsLinkLocalUnicast() {
+				hosts = append(hosts, n.IP.String())
+			}
+		}
+	} else {
+		hosts = []string{host}
+	}
+	out := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		out = append(out, "http://"+net.JoinHostPort(h, port)+"/?token="+token)
+	}
+	return out
+}
+
+// displayAddr turns a listen address into something a browser can open:
+// a wildcard host becomes 127.0.0.1.
+func displayAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
+}
+
 // buildUpstream picks the RoundTripper based on flags. Precedence:
 //  1. --proxies-config — per-host rules file, with a hot-reload watcher.
 //  2. --upstream-http — single HTTP upstream for everything.
 //  3. --upstream-socks5 — single SOCKS5 upstream for everything.
 //  4. direct.
+//
 // Higher-priority flags win with a warning if lower-priority flags are also
 // set, so the user notices that their config is being ignored.
 func buildUpstream(cfg config.Config, logger *slog.Logger) (transport.RoundTripper, string, error) {
@@ -189,4 +347,53 @@ func runCA(args []string) error {
 	default:
 		return fmt.Errorf("unknown ca subcommand %q", sub)
 	}
+}
+
+// runAPI handles `api token` (print the token, creating it on first use) and
+// `api url` (print the GUI link with the token, for another browser or a
+// phone). Scripts and the MCP server read the token this way, or straight
+// from <ca-dir>/api-token.
+func runAPI(args []string) error {
+	cfg, err := config.Default()
+	if err != nil {
+		return err
+	}
+	fs := flag.NewFlagSet("peeling-machine api", flag.ExitOnError)
+	fs.StringVar(&cfg.CADir, "ca-dir", cfg.CADir, "directory for root CA material and the API token")
+	fs.StringVar(&cfg.APIAddr, "api-addr", cfg.APIAddr, "API address, for `api url`")
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: peeling-machine api token|url [--ca-dir DIR] [--api-addr ADDR]")
+		os.Exit(2)
+	}
+	sub := args[0]
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	token, err := api.LoadOrCreateToken(cfg.CADir)
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "token":
+		fmt.Println(token)
+	case "url":
+		fmt.Println("http://" + displayAddr(cfg.APIAddr) + "/?token=" + token)
+	default:
+		return fmt.Errorf("unknown api subcommand %q", sub)
+	}
+	return nil
+}
+
+// runMCP serves the read-only MCP tools on stdio against a running instance
+// (internal/mcp, docs/mcp.md).
+func runMCP(args []string) error {
+	cfg, err := config.Default()
+	if err != nil {
+		return err
+	}
+	err = mcp.Main(args, cfg.CADir, api.TokenFileName, os.Stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	return err
 }
