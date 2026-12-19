@@ -161,7 +161,8 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // tunnelUpgradeHTTP completes a plain-HTTP protocol upgrade (ws://): relay
-// the 101 to the client, then splice raw bytes both ways.
+// the 101 to the client, then splice raw bytes both ways (recording the
+// frames of a WebSocket).
 func (s *Server) tunnelUpgradeHTTP(w http.ResponseWriter, ex *capture.Exchange, resp *http.Response) {
 	upstream, ok := resp.Body.(io.ReadWriteCloser)
 	if !ok {
@@ -171,7 +172,9 @@ func (s *Server) tunnelUpgradeHTTP(w http.ResponseWriter, ex *capture.Exchange, 
 		http.Error(w, "upstream upgrade failed", http.StatusBadGateway)
 		return
 	}
-	s.finishCapture(ex, resp.StatusCode, resp.Header.Clone(), nil, nil)
+	if s.upgradeCapture(ex, resp) {
+		defer s.Store.Finish(ex)
+	}
 
 	conn, brw, err := http.NewResponseController(w).Hijack()
 	if err != nil {
@@ -184,7 +187,17 @@ func (s *Server) tunnelUpgradeHTTP(w http.ResponseWriter, ex *capture.Exchange, 
 		upstream.Close()
 		return
 	}
-	splice(conn, brw.Reader, upstream)
+	s.spliceUpgrade(ex, resp, conn, brw.Reader, upstream)
+}
+
+// spliceUpgrade pipes an upgraded connection: through spliceWS for a
+// WebSocket (an open ws exchange, see upgradeCapture), else uncaptured.
+func (s *Server) spliceUpgrade(ex *capture.Exchange, resp *http.Response, client net.Conn, clientR io.Reader, upstream io.ReadWriteCloser) {
+	if capture.KindOf(ex) == capture.KindWS {
+		s.spliceWS(ex, client, clientR, upstream, resp.Header)
+		return
+	}
+	splice(client, clientR, upstream)
 }
 
 // handleConnect hijacks the client connection, answers the CONNECT and
@@ -256,13 +269,15 @@ func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authori
 				writeBadGateway(conn, err)
 				return
 			}
-			s.finishCapture(ex, resp.StatusCode, resp.Header.Clone(), nil, nil)
+			if s.upgradeCapture(ex, resp) {
+				defer s.Store.Finish(ex)
+			}
 			if err := writeHandshake(conn, resp); err != nil {
 				upstream.Close()
 				return
 			}
 			// br may already hold bytes the client sent after the handshake.
-			splice(conn, br, upstream)
+			s.spliceUpgrade(ex, resp, conn, br, upstream)
 			return
 		}
 

@@ -339,6 +339,7 @@ func TestWebSocketUpgradeIsTunneled(t *testing.T) {
 		conn := tls.Client(raw, &tls.Config{RootCAs: rig.pool, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12})
 		_, _ = io.WriteString(conn, upgradeRequest("/ws", ou.Host))
 		assertUpgradedEcho(t, conn, bufio.NewReader(conn))
+		conn.Close() // a WebSocket exchange finishes when the socket closes
 
 		ex := waitForCapture(t, rig.store, 1)[0]
 		if ex.Status != http.StatusSwitchingProtocols {
@@ -359,6 +360,7 @@ func TestWebSocketUpgradeIsTunneled(t *testing.T) {
 		defer conn.Close()
 		_, _ = io.WriteString(conn, upgradeRequest(origin.URL+"/ws", ou.Host))
 		assertUpgradedEcho(t, conn, bufio.NewReader(conn))
+		conn.Close() // a WebSocket exchange finishes when the socket closes
 
 		ex := waitForCapture(t, store, 1)[0]
 		if ex.Status != http.StatusSwitchingProtocols {
