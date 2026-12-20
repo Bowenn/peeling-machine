@@ -4,7 +4,7 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 
 ## Status
 
-**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B2b (history search), B3 (alternate views), B4 (toolbox and shortcut buttons), A5 (inbound SOCKS5 and raw streams), A6 (JSON-defined protocol decoders), C1 (read-only MCP), C2 (HAR, copy as cURL, MCP actions) and C3a (headless / CI mode) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
+**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B2b (history search), B3 (alternate views), B4 (toolbox and shortcut buttons), A5 (inbound SOCKS5 and raw streams), A6 (JSON-defined protocol decoders), C1 (read-only MCP), C2 (HAR, copy as cURL, MCP actions), C3a (headless / CI mode) and C3b (VS Code extension) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
 
 - HTTP and HTTPS traffic routed through the proxy is captured with full headers and bodies (stored copy capped at 1 MiB per body, flagged `truncated`).
 - Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap.
@@ -26,9 +26,10 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - AI agents can read the captures through an MCP server (`peeling-machine mcp`): search with filters, read headers and decoded bodies, get stats, wait for the next matching request. Secret headers are redacted by default. With `--mcp-allow-write` they can also replay and edit requests, manage breakpoints, release held requests in order, and change rewrite rules. See [AI agents (MCP)](#ai-agents-mcp).
 - Captures go out and come in as HAR files (the current filter, from the toolbar or `GET /api/export.har`; imports are marked as such), and any request copies as a `curl` command. See [HAR and cURL](#har-and-curl).
 - **Headless and CI**: `peeling-machine record --har traffic.har -- npm test` runs a command through the proxy on free ports, with the proxy and CA variables set for it (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, …), and leaves a HAR file behind when it exits, passing its exit code through. A long-running instance writes its HAR on `SIGTERM`, `peeling-machine env` prints the variables for a shell, and a `Dockerfile` builds a minimal image for CI service containers. See [Headless and CI](#headless-and-ci).
+- A **VS Code extension** (`vscode/`) starts an instance or attaches to a running one, lists and filters its exchanges, opens and replays them, opens the GUI in the browser, and routes debug sessions and new terminals through the proxy with the CA trusted. See [VS Code](#vs-code).
 - A toolbox decodes what you find in traffic, in the page only: base64 / base64url / URL / hex, JWTs (header, payload, claims with dates; never verified or sent anywhere) and timestamps. A **diff** of two exchanges shows what changed in the request line, headers and bodies. Shortcut buttons next to the filter replay the selection, apply a saved filter, toggle a throttle profile or a breakpoint, or clear, by click or by a key you bind. See [Toolbox, diff and shortcut buttons](#toolbox-diff-and-shortcut-buttons).
 
-Still planned, in three tracks: capture & network control (packet-level capture), UI/UX (phone pairing), and third-party use (VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned: capture & network control (packet-level capture) and UI/UX (phone pairing). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -411,6 +412,22 @@ kill -TERM %1                                       # finishes in-flight request
 - `peeling-machine env` prints the variables for `sh`, `fish`, `powershell`, `dotenv` (`>> "$GITHUB_ENV"`) or `json`; the token only with `--with-token`.
 - `docker build -t peeling-machine .` builds a distroless, non-root image whose default command listens on `0.0.0.0:8080` / `:9090` inside the container, keeps the CA in `/data` and writes `/data/capture.har` on `docker stop`. No image is published.
 
+## VS Code
+
+The extension in [`vscode/`](vscode/README.md) is built locally (it is not on the Marketplace):
+
+```bash
+cd vscode && pnpm install && pnpm run package      # peeling-machine.vsix
+code --install-extension peeling-machine.vsix
+```
+
+- **Start or Attach** (status bar, command palette, the Peeling Machine view) uses an instance that already runs (an address file from `peelingMachine.addrFile`, one another VS Code window started, or one on `127.0.0.1:8080` / `:9090`), else runs `peeling-machine run` on free loopback ports with `--addr-file`. **Stop** sends it `SIGTERM`, so a `--har` file is written (Windows: terminated); an instance started outside VS Code is only detached from. The binary comes from `PATH` or `peelingMachine.binaryPath`.
+- The **Exchanges** view lists the newest exchanges live, filtered on the server with the GUI's query syntax; a row opens as a read-only document (headers, decoded bodies, stream messages) and replays from its context menu.
+- **Open GUI in Browser** opens the GUI with the view's filter. The GUI is not embedded in a VS Code tab: a tab is a cross-site iframe, where the API's session cookie is neither set nor sent, and the extension never hands the token to a page.
+- **Routing**, off by default: `peelingMachine.routeDebugSessions` adds the variables of `peeling-machine env --shell json` to every `launch` debug configuration (merged into `env`, the configuration's own values kept, `NO_PROXY` entries merged; `"peelingMachine": false` opts one out), `peelingMachine.routeTerminals` to new integrated terminals. Both stop when the instance stops.
+- **Copy Proxy Environment Variables…** and **Open CA Certificate** for everything outside VS Code.
+- The extension reads the API token from the instance's token file for each request and sends it only to a loopback API, after the instance has proved that it holds the CA's private key. Settings that pick the binary, its arguments or an instance are machine-scoped, so a workspace cannot set them. Details in [`vscode/README.md`](vscode/README.md).
+
 ## Toolbox, diff and shortcut buttons
 
 Everything here runs in the page. Decoded values and tokens are never sent anywhere and never written to storage: each tool keeps its input in memory for the session.
@@ -539,6 +556,7 @@ internal/mcp          MCP server (`peeling-machine mcp`), a client of the API; w
 internal/proxyenv     the address file, the proxy / CA variables for each shell, the CA bundle (record, env, VS Code)
 internal/config       flag defaults
 web/                  Vite + React + TypeScript GUI; web/dist is //go:embed-ed
+vscode/               VS Code extension (TypeScript, its own pnpm project): start / attach, exchanges view, replay, debug + terminal routing
 docs/api.md           frozen GUI contract
 docs/mcp.md           MCP server setup and tool reference
 docs/rewrites.md      rewrite rules schema and semantics
@@ -561,6 +579,10 @@ go vet ./...
 cd web && pnpm run dev
 
 cd web && pnpm test                                    # GUI unit tests (Vitest)
+
+cd vscode && pnpm install && pnpm test                 # VS Code extension: type-check + unit tests (Vitest)
+cd vscode && pnpm run test:integration                 # ...in VS Code against a freshly built binary (opens a window)
+cd vscode && pnpm run package                          # peeling-machine.vsix
 ```
 
 The Vite dev server proxies `/api/*` (REST + SSE) to `127.0.0.1:9090` and adds the API token from `~/.peeling-machine/api-token` as a bearer header, so you run the Go binary and `pnpm run dev` side by side with nothing to paste. If you run Go with a non-default `--ca-dir` or `--api-addr`, set `PEELING_MACHINE_CA_DIR` / `PEELING_MACHINE_API_URL` (e.g. `http://127.0.0.1:19090`) for Vite. Only Vite and `peeling-machine mcp` read these variables; the binary's other commands take `--ca-dir` / `--api-addr`. For production, `pnpm run build` writes `web/dist`, which the Go binary picks up on its next `go build`. Restore the placeholder with `git checkout web/dist/index.html` before committing.
