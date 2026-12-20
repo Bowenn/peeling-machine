@@ -1,0 +1,7 @@
+# Its own pnpm project, apart from web/ (the Go embed and the Dockerfile
+# build web/ on its own).
+allowBuilds:
+  # Downloads a signing helper for the Marketplace; packaging a local .vsix
+  # does not need it.
+  '@vscode/vsce-sign': false
+  esbuild: true

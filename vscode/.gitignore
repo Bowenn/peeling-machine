@@ -1,0 +1,12 @@
+# Compiled output, packaged extensions and the integration test's VS Code
+# profile / downloads: all rebuilt locally.
+out/
+*.vsix
+.vscode-test/
+*.tsbuildinfo
+node_modules
+# Copied from the repository root by `pnpm run package`.
+LICENSE
+# Only pnpm is used here.
+package-lock.json
+yarn.lock
