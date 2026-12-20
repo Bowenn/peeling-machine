@@ -220,6 +220,9 @@ func TestHARExportEmptyAndBadFilter(t *testing.T) {
 	if resp, _ := exportHAR(t, ts, "status_min=500&status_max=400"); resp.StatusCode != 400 {
 		t.Fatalf("bad filter: %d", resp.StatusCode)
 	}
+	if resp, _ := exportHAR(t, ts, "limit=abc"); resp.StatusCode != 400 {
+		t.Fatalf("bad limit: %d", resp.StatusCode)
+	}
 }
 
 func TestHARImportReplayLinkAndCap(t *testing.T) {

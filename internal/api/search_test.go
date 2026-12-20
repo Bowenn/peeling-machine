@@ -135,7 +135,7 @@ func TestSearchExchanges(t *testing.T) {
 				t.Fatalf("no match: %+v", r)
 			}
 			for _, bad := range []string{"host=[", "status=abc", "since=yesterday", "before_id=-1", "errored_only=maybe", "bodies=x", "status_min=500&status_max=400",
-				"status=4x", "status=500-400", "state=running", "has_body=maybe", "query=hots:x"} {
+				"status=4x", "status=500-400", "state=running", "has_body=maybe", "query=hots:x", "limit=abc", "limit=1.5"} {
 				get(bad, http.StatusBadRequest)
 			}
 		})

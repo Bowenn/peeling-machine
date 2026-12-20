@@ -143,9 +143,11 @@ func storeKind(st capture.Store) string {
 func searchQuery(q url.Values, defaultLimit int) (capture.Query, error) {
 	query := capture.Query{Limit: defaultLimit}
 	if v := q.Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			query.Limit = n
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return capture.Query{}, fmt.Errorf("limit: want an integer")
 		}
+		query.Limit = n
 	}
 	for _, c := range []struct {
 		name string
