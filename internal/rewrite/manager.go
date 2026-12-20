@@ -8,7 +8,6 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -170,8 +169,7 @@ func (m *Manager) Put(rules []Rule, ifVersion uint64) ([]Rule, uint64, error) {
 	return out, v, nil
 }
 
-// writeFile replaces path atomically (temp file + rename), so the watcher
-// never reads a half-written file.
+// writeFile saves rules to path through filewatch.WriteFile.
 func writeFile(path string, rules []Rule) error {
 	if rules == nil {
 		rules = []Rule{}
@@ -180,36 +178,5 @@ func writeFile(path string, rules []Rule) error {
 	if err != nil {
 		return err
 	}
-	b = append(b, '\n')
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	mode := os.FileMode(0o600)
-	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".rewrites-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // no-op after a successful rename
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
-	}
-	// Flushed before the rename: after a crash the rename may survive
-	// while unsynced data doesn't, leaving an empty rules file (a startup
-	// error) in place of the old one.
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return filewatch.WriteFile(path, append(b, '\n'))
 }
