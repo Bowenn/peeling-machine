@@ -683,7 +683,7 @@ and replaced at once.
 ```jsonc
 {
   "rules": [ /* Rule, as in rewrites.md, normalized: ids assigned, phases defaulted, "enabled" explicit */ ],
-  "version": 4,                       // changes on every change (PUT or file reload)
+  "version": 4,                       // opaque; changes on every change (PUT or file reload) and starts at a random point per process
   "path": "/Users/me/rewrites.json"   // the --rewrites file; omitted when rules live in memory only
 }
 ```
