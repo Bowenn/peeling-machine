@@ -295,8 +295,15 @@ func addWebSocket(e *Entry, ex *capture.Exchange) {
 		if m.From == capture.FromClient {
 			wm.Type = "send"
 		}
-		if op == 1 && utf8.Valid(m.Data) {
-			wm.Data = string(m.Data)
+		data := m.Data
+		if op == 1 && (m.Truncated || len(data) < m.Size) {
+			// The capture cap can cut a text frame inside a character;
+			// drop the partial one so the frame stays text (import reads
+			// a text frame's data as text, not base64).
+			data = trimPartialRune(data)
+		}
+		if op == 1 && utf8.Valid(data) {
+			wm.Data = string(data)
 		} else {
 			wm.Data = base64.StdEncoding.EncodeToString(m.Data)
 		}
@@ -309,6 +316,19 @@ func addWebSocket(e *Entry, ex *capture.Exchange) {
 	if ex.MessagesTruncated {
 		e.Comment = strings.TrimSpace(e.Comment + " (only the first WebSocket messages were captured)")
 	}
+}
+
+// trimPartialRune drops an incomplete UTF-8 sequence at the end of b.
+func trimPartialRune(b []byte) []byte {
+	for i := len(b) - 1; i >= 0 && i >= len(b)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(b[i]) {
+			if !utf8.FullRune(b[i:]) {
+				return b[:i]
+			}
+			break
+		}
+	}
+	return b
 }
 
 func truncatedNote(n int) string {
