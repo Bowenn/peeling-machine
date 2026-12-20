@@ -338,7 +338,9 @@ func truncatedNote(n int) string {
 func content(ex *capture.Exchange) Content {
 	c := Content{MimeType: ex.RespHeaders.Get("Content-Type"), Truncated: ex.RespTruncated}
 	body := ex.RespBody
-	if ce := ex.RespHeaders.Get("Content-Encoding"); len(body) > 0 && ce != "" && !strings.EqualFold(strings.TrimSpace(ce), "identity") {
+	// All Content-Encoding lines, joined, as the detail endpoint's
+	// ?decode=1 reads them.
+	if ce := strings.Join(ex.RespHeaders.Values("Content-Encoding"), ", "); len(body) > 0 && capture.HasContentCoding(ce) {
 		dec, cut, err := capture.DecodeBody(ce, body, maxDecoded)
 		switch {
 		case err == nil:

@@ -300,3 +300,17 @@ func TestCutTextFrameRoundTrip(t *testing.T) {
 		t.Errorf("text frame: %+v", m)
 	}
 }
+
+// Content-Encoding given on several header lines is undone as a whole, as
+// the detail endpoint's ?decode=1 does.
+func TestExportJoinsContentEncodingLines(t *testing.T) {
+	ex := &capture.Exchange{
+		ID: 8, StartedAt: t0, Scheme: "https", Method: "GET", Host: "a.example", Path: "/", Status: 200, State: capture.StateDone,
+		RespHeaders: capture.Header{{"Content-Type", "text/plain"}, {"Content-Encoding", "gzip"}, {"Content-Encoding", "gzip"}},
+		RespBody:    gz(t, string(gz(t, "hello"))),
+	}
+	c := FromExchange(ex).Response.Content
+	if c.Text != "hello" || c.Encoding != "" || c.ContentEncoded {
+		t.Fatalf("content: %+v", c)
+	}
+}
