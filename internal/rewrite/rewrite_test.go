@@ -537,3 +537,34 @@ func TestManagerPutCreatesDirAndSeesPendingEdit(t *testing.T) {
 		t.Fatalf("pending edit not loaded: %+v", r)
 	}
 }
+
+// A new manager (a restart) does not start at the version an old one had,
+// so a client holding a version from before a restart gets ErrConflict
+// instead of overwriting by chance. Versions stay exact as JS numbers.
+func TestManagerVersionDiffersPerProcess(t *testing.T) {
+	_, a := NewManager().Rules()
+	_, b := NewManager().Rules()
+	dir := t.TempDir()
+	f, err := FromFile(filepath.Join(dir, "r.json"), time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Stop()
+	_, c := f.Rules()
+	if a == b || a == c || b == c {
+		t.Fatalf("fresh managers share a version: %d %d %d", a, b, c)
+	}
+	for _, v := range []uint64{a, b, c} {
+		if v == 0 || v > 1<<53 {
+			t.Fatalf("version %d out of range", v)
+		}
+	}
+	m := NewManager()
+	_, v1 := m.Rules()
+	if _, v2, err := m.Put(nil, v1); err != nil || v2 <= v1 {
+		t.Fatalf("put: %d after %d, %v", v2, v1, err)
+	}
+	if _, _, err := m.Put(nil, a); !errors.Is(err, ErrConflict) {
+		t.Fatalf("another manager's version: %v, want ErrConflict", err)
+	}
+}
