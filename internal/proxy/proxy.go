@@ -51,9 +51,17 @@ type Server struct {
 	// datagram; 0 means DefaultUDPIdleTimeout.
 	UDPIdleTimeout time.Duration
 
+	// headerTimeout overrides readHeaderTimeout (tests); set before Serve.
+	headerTimeout time.Duration
+
 	mu   sync.Mutex
 	http *http.Server
 }
+
+// readHeaderTimeout bounds how long a client may take to send a request
+// head, so a stalled one doesn't hold a connection forever. Requests inside
+// a tunnel and the time between requests are not bounded by it.
+const readHeaderTimeout = 30 * time.Second
 
 func New(addr string, c *ca.CA, store capture.Store, up transport.RoundTripper, bodyCap int64, log *slog.Logger) *Server {
 	if log == nil {
@@ -84,7 +92,11 @@ func (s *Server) Serve(ln net.Listener) error {
 	s.mu.Lock()
 	if s.http == nil {
 		// ErrorLog intentionally unset; errors surface via logger in handlers.
-		s.http = &http.Server{Handler: http.HandlerFunc(s.serve)}
+		timeout := readHeaderTimeout
+		if s.headerTimeout > 0 {
+			timeout = s.headerTimeout
+		}
+		s.http = &http.Server{Handler: http.HandlerFunc(s.serve), ReadHeaderTimeout: timeout}
 	}
 	srv := s.http
 	s.mu.Unlock()

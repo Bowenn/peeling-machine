@@ -363,3 +363,45 @@ func TestConnectionListedHeadersNotForwarded(t *testing.T) {
 		}
 	})
 }
+
+// A client that starts a request head and stalls is dropped.
+func TestStalledRequestHeadIsDropped(t *testing.T) {
+	_, store, rootCA, _ := newTestProxy(t)
+	srv := New("", rootCA, store, http.DefaultTransport, 1<<20, nil)
+	srv.headerTimeout = 200 * time.Millisecond
+	srv.SniffTimeout = 3 * time.Second // the quiet tunnel below must not turn raw
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Shutdown(t.Context()) })
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_, _ = io.WriteString(conn, "GET http://example.test/ HTTP/1.1\r\nHost: exa")
+	c := &rawClient{conn: conn, br: bufio.NewReader(conn)}
+	c.closed(t)
+
+	// A tunnel is not bound by it: a quiet one stays open.
+	o := newRecordingOrigin(t, false)
+	ou, _ := url.Parse(o.URL)
+	tc, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tc.Close()
+	_ = tc.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = io.WriteString(tc, "CONNECT "+ou.Host+" HTTP/1.1\r\nHost: "+ou.Host+"\r\n\r\n")
+	c = &rawClient{conn: tc, br: bufio.NewReader(tc), host: ou.Host}
+	if resp, err := http.ReadResponse(c.br, nil); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("CONNECT: %v %v", resp, err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	c.head("GET", "/late")
+	if resp, body := c.response(t); resp.StatusCode != 200 || body != "origin:/late" {
+		t.Fatalf("late request: %d %q", resp.StatusCode, body)
+	}
+}
