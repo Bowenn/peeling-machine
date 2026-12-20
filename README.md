@@ -30,7 +30,7 @@ Still planned, in three tracks: capture & network control (custom protocol decod
 
 ## Quick start
 
-Requires Go 1.26.2+ (the version in `go.mod`) and Node 20+ with [pnpm](https://pnpm.io) for a first-time GUI build.
+Requires Go 1.26.2+ (the version in `go.mod`) and Node 20.19+ or 22.12+ with [pnpm](https://pnpm.io) for a first-time GUI build.
 
 ```bash
 # Build the React GUI once (produces web/dist, which the Go binary embeds).
