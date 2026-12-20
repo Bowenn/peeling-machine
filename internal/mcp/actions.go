@@ -605,6 +605,9 @@ func (h *handlers) dropSensitive(hd capture.Header, set []NameValue) (capture.He
 		}
 		out = append(out, kv)
 	}
+	// Captured headers come in map order; sort so the note reads the same
+	// every time.
+	slices.Sort(dropped)
 	return out, dropped
 }
 
