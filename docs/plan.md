@@ -375,10 +375,16 @@ Scoped to a web page only (no companion native app), per decision on 2026-04-23.
 Gaps the item sessions left on purpose. Small ones get picked up next to
 related work; bigger ones become items.
 
-- **A2/A3, client gone inside tunnels:** holds, delays and throttle waits
-  don't notice a client that leaves inside a CONNECT tunnel (HTTPS or plain
-  HTTP) or a SOCKS5 connection; only timeouts end them, and a request-phase
-  hold that times out still sends the request upstream.
+- **Robustness of long-lived connections** (from A2/A3, A5 and the
+  2026-12-19 review). Decided 2026-12-19: kept as follow-ups, not scheduled.
+  - Client gone inside tunnels: holds, delays and throttle waits don't notice
+    a client that leaves inside a CONNECT tunnel (HTTPS or plain HTTP) or a
+    SOCKS5 connection; only timeouts end them, and a request-phase hold that
+    times out still sends the request upstream.
+  - No idle timeout on intercepted HTTPS sessions, tunnels or upgraded
+    connections (WebSocket, raw TCP); a silent connection stays open.
+  - No global cap on UDP associations (each holds at most 257 sockets);
+    matters once the proxy is opened to the LAN.
 - **A2:** breakpoint rules are in memory only; no staged edits inside an
   ordered batch release.
 - **A3:** rules match only the request (no response status / content type, no
@@ -390,6 +396,16 @@ related work; bigger ones become items.
   agent can add a `rewrite-url` rule that sends live traffic, cookies included,
   to a host it picks. Decided 2026-12-15: accepted risk, documented in
   `docs/mcp.md`, no server-side limit.
+- **A4/C2, SQLite retention removes old HAR imports:** with `--store=sqlite`,
+  imported entries older than `--store-max-age` (default 7 days) are removed
+  at the next retention pass, since retention goes by `started_at`. Decided
+  2026-12-19: accepted as is, documented in `docs/api.md` and README.
+- **Track 0, GuardSelf lookup failure lets a local client through:** on our
+  own ports `GuardSelf` resolves the destination name (to catch forms like
+  `127.1`); if that lookup fails, a local client is let through, while remote
+  clients are still refused. Refusing would break corporate upstreams when
+  local DNS fails. Decided 2026-12-19: accepted as is, documented in
+  `CLAUDE.md`.
 - **B3:** the 120 ms smooth-zoom animation; `domainTree`'s first-seen map
   grows for the session.
 - **A5:** breakpoints and rewrites don't act on raw streams (only on HTTP
@@ -399,7 +415,14 @@ related work; bigger ones become items.
 - **B4:** an editor opened from a pin or a broken button is anchored at the
   rail's left edge; very crowded Timeline bars show no A / B diff tag; shortcut
   targets changed elsewhere reach the buttons within about 4 s.
-- **Web tooling:** no ESLint (only `tsc -b`).
+- **Web tooling:** no ESLint (only `tsc -b`). vitest 3 → 4 and vite 6 → 8
+  (with `@vitejs/plugin-react`) go in a small chore PR after the review PRs
+  (#20, #21) land: `pnpm audit` reports 2 critical (`tinypool`) and 3 moderate
+  (`vitest`, `@vitest/mocker`) advisories, all dev-only through vitest 3.2.7;
+  none ship in the embedded bundle.
+- **Go toolchain:** govulncheck (2026-12-19) reports six reachable
+  standard-library advisories that remain until Go ≥ 1.27.5 (the machine has
+  go1.27.2); no module advisories after `golang.org/x/net` v0.65.0.
 - **CI:** none yet. Decided 2026-12-18: wait until there are other
   contributors. Until then the manager session trial-merges parallel branches
   and runs the full checks on `dev` (build, vet, gofmt, `go test -race`,
