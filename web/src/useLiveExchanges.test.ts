@@ -139,6 +139,20 @@ describe('trimKept', () => {
     expect(trimKept(list, 2)).toEqual([...newer, recv, held]);
   });
 
+  it('keeps the selected exchange past the cap, done or not', () => {
+    const sel = mk();
+    const newer = [mk(), mk()].reverse();
+    expect(trimKept([...newer, sel], 2, sel.id)).toEqual([...newer, sel]);
+    expect(trimKept([...newer, sel], 2)).toEqual(newer);
+    const burst = Array.from({ length: 1000 }, () => mk({ rev: 1 }));
+    let list = mergeAll([sel], burst, sel.id);
+    expect(list).toHaveLength(1001);
+    expect(list[list.length - 1]).toBe(sel);
+    list = mergeAll(list, [mk({ rev: 1 })]); // deselected: goes with the next trim
+    expect(list).toHaveLength(1000);
+    expect(list.some((e) => e.id === sel.id)).toBe(false);
+  });
+
   it('never drops a held exchange past the cap in mergeAll, until it is done', () => {
     const held = mk({ state: 'held', status: 0, rev: 1 });
     let list = [held];

@@ -38,8 +38,8 @@ import { useMedia } from './views/hooks';
 import './views/views.css';
 
 export function App() {
-  const { exchanges: live, status, clear, refresh } = useLiveExchanges();
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const { exchanges: live, status, clear, refresh } = useLiveExchanges(selectedId);
   const filter = useFilterQuery();
   // Older pages of history (B2b) live apart from the live list; the views
   // see both, merged by id.

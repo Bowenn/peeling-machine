@@ -33,11 +33,13 @@ export function notOlder(a: Exchange, b: Exchange): boolean {
 // Keeps the newest MAX_KEPT exchanges, plus any older one still in flight or
 // held at a breakpoint: those are still in the hold queue (or still
 // streaming), so they must stay selectable until they finish. Once one is
-// done it goes with the next trim.
-export function trimKept(list: Exchange[], max = MAX_KEPT): Exchange[] {
+// done it goes with the next trim. The selected exchange (keepId) is kept
+// too, so the detail pane doesn't lose it under traffic; it goes with the
+// first trim after it is deselected.
+export function trimKept(list: Exchange[], max = MAX_KEPT, keepId: number | null = null): Exchange[] {
   if (list.length <= max) return list;
   const out = list.slice(0, max);
-  for (let i = max; i < list.length; i++) if (!isDone(list[i])) out.push(list[i]);
+  for (let i = max; i < list.length; i++) if (!isDone(list[i]) || list[i].id === keepId) out.push(list[i]);
   return out;
 }
 
@@ -70,7 +72,7 @@ export function forList(e: Exchange): Exchange {
 // Merges incoming snapshots into the newest-first list by id, keeping
 // whichever snapshot of an exchange is further along (finished ones without
 // bodies, see forList).
-export function mergeAll(prev: Exchange[], incoming: Iterable<Exchange>): Exchange[] {
+export function mergeAll(prev: Exchange[], incoming: Iterable<Exchange>, keepId: number | null = null): Exchange[] {
   let next: Exchange[] | null = null;
   const index = new Map<number, number>();
   prev.forEach((e, i) => index.set(e.id, i));
@@ -105,7 +107,7 @@ export function mergeAll(prev: Exchange[], incoming: Iterable<Exchange>): Exchan
     if (j >= base.length || (i < added.length && added[i].id > base[j].id)) out.push(added[i++]);
     else out.push(base[j++]);
   }
-  return trimKept(out);
+  return trimKept(out, MAX_KEPT, keepId);
 }
 
 // Runs one backfill per 'open' of the stream, including each reconnect.
@@ -143,7 +145,8 @@ export function backfillOnOpen(
 // kept without them either way). Exchanges are kept newest-first in state. Frames are batched for BATCH_MS so a burst of
 // updates costs one render. A timer, not requestAnimationFrame: rAF is paused
 // in hidden tabs, which would freeze the list until the tab is shown again.
-export function useLiveExchanges(): {
+// selectedId is never trimmed (see trimKept).
+export function useLiveExchanges(selectedId: number | null = null): {
   exchanges: Exchange[];
   status: Status;
   clear: () => void;
@@ -152,6 +155,8 @@ export function useLiveExchanges(): {
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [status, setStatus] = useState<Status>('connecting');
   const esRef = useRef<EventSource | null>(null);
+  const keep = useRef(selectedId);
+  keep.current = selectedId;
 
   const refresh = async () => {
     const initial = await listExchanges(500);
@@ -166,7 +171,7 @@ export function useLiveExchanges(): {
       timer = null;
       const batch = pending;
       pending = new Map();
-      if (batch.size > 0) setExchanges((prev) => mergeAll(prev, batch.values()));
+      if (batch.size > 0) setExchanges((prev) => mergeAll(prev, batch.values(), keep.current));
     };
     const onFrame = (ev: MessageEvent<string>) => {
       try {
@@ -193,7 +198,7 @@ export function useLiveExchanges(): {
     const stopBackfill = backfillOnOpen(
       es,
       () => listExchanges(500),
-      (initial) => setExchanges((prev) => mergeAll(prev, initial)),
+      (initial) => setExchanges((prev) => mergeAll(prev, initial, keep.current)),
     );
 
     return () => {

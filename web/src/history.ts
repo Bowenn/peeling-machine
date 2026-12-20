@@ -23,7 +23,8 @@ export const PAGE_SIZE = 200;
 
 // The id the live list is complete down to: every exchange with an id at or
 // above it is in the list. trimKept keeps the newest `max` and, past them,
-// only exchanges still in flight, so below position max the list has gaps.
+// only exchanges still in flight (or selected), so below position max the
+// list has gaps.
 export function liveFloor(live: Exchange[], max = MAX_KEPT): number | null {
   if (live.length === 0) return null;
   return live[Math.min(live.length, max) - 1].id;
