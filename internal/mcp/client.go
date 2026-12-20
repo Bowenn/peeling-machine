@@ -74,7 +74,12 @@ func NewClient(apiURL string, token func() (string, error)) (*Client, error) {
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	u.RawQuery, u.Fragment = "", ""
-	return &Client{BaseURL: u, Token: token, HTTP: &http.Client{}}, nil
+	// No proxy from the environment: HTTP_PROXY could send the bearer token
+	// through another proxy (or through Peeling Machine itself, which would
+	// record it) when the API is not on loopback.
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
+	return &Client{BaseURL: u, Token: token, HTTP: &http.Client{Transport: tr}}, nil
 }
 
 // TokenFile returns a token source that reads path on every call: the same
