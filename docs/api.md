@@ -350,8 +350,8 @@ Since B2b the GUI's whole query fits: status lists, `state`, `has_body`, and
 | `state` | lifecycle state, comma-separated, any matches: `pending`, `receiving`, `held`, `done`, or `live` (anything not `done`). Exchanges saved by `--store=sqlite` are always `done`; in-flight ones are in memory |
 | `has_body` | `1` / `true`: only exchanges with a non-empty captured response body |
 | `errored_only` | `1` / `true`: only exchanges whose upstream round trip failed (non-empty `error`) |
-| `since`, `until` | RFC 3339 start time bounds; `since` inclusive, `until` exclusive |
-| `last_seconds` | only exchanges started in the last N seconds (combines with `since` / `until`) |
+| `since`, `until` | RFC 3339 start time bounds (`T` / `Z` in either case); `since` inclusive, `until` exclusive |
+| `last_seconds` | only exchanges started in the last N seconds (combines with `since` / `until`); at most 3153600000 (100 years) |
 | `query` | a filter in the GUI's typed query syntax, ANDed with the other parameters: `kind:ws,tcp host:*.api.dev method:POST status:4xx,5xx path:/users type:json state:live is:error has:body last:5m since:… until:…` and bare words (each must be a substring of the host, the path or the status). Repeated `path:` / `type:` terms and bare words all must match. Parsed by `internal/capture/query.go`, the same grammar as `web/src/filterQuery.ts`; `internal/capture/testdata/query_cases.json` holds the cases both run. A term that doesn't parse is a `400` (the GUI ignores it instead) |
 
 A malformed value (a bad glob, a non-integer, a time that isn't RFC 3339,
@@ -460,7 +460,8 @@ records it as a new exchange.
 
 - Unknown fields are rejected. The JSON body may be at most 64 MiB.
 - A `Host` header sets the Host line (the URL still decides where the request
-  is sent). `Content-Length` and `Transfer-Encoding` headers are ignored; the
+  is sent), except a `Host` equal to the `replay_of` exchange's host when `url`
+  points to another host: that stale one is ignored. `Content-Length` and `Transfer-Encoding` headers are ignored; the
   body decides them. An empty body is sent as no body at all.
 - Responses: `200` with the new `Exchange` (upstream failures included, as
   above), `400` for invalid JSON / URL / method / header name or value, `503`
@@ -616,7 +617,7 @@ Releases one hold. No body (or `{}`) releases it unchanged
   "method": "PUT",                          // request phase only; CONNECT refused
   "url": "https://example.com/other?y=2",   // request phase only; absolute http(s); also sets Host
   "status": 503,                            // response phase only; 200-599
-  "headers": [["X-Debug","1"]],             // both: replaces ALL headers (a Host pair sets the Host line)
+  "headers": [["X-Debug","1"]],             // both: replaces ALL headers (a Host pair sets the Host line, unless it is the held host and url moved the request to another host)
   "body": "eyJvayI6ZmFsc2V9"                // both: base64; replaces the body ("" = empty)
 }
 ```
@@ -785,7 +786,7 @@ the next pass).
   messages, capped by `--message-cap` / `--body-cap`.
 - Skipped, and listed in `errors` (the first 20): URLs that are not
   `http(s)` (`data:`, `blob:`, a `ws:` entry without messages), entries without a host, invalid
-  methods, bad dates or undecodable bodies. Not JSON, or no `log.entries` array: `400`, nothing
+  methods, bad dates (also years outside 1678–2262) or undecodable bodies. Not JSON, or no `log.entries` array: `400`, nothing
   imported.
 - Kept: method, URL, headers (HTTP/2 pseudo-headers such as `:authority` and
   invalid header lines are left out), bodies (`postData.params` become a

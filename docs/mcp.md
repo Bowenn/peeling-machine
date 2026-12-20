@@ -149,7 +149,7 @@ filters. Every filter that is set must match.
 | `has_body` | boolean | only exchanges with a non-empty captured response body |
 | `errored_only` | boolean | only exchanges whose upstream round trip failed (`error` set, status 0) |
 | `since`, `until` | string | RFC 3339 times; started at or after `since`, before `until` |
-| `last_seconds` | integer | started within the last N seconds |
+| `last_seconds` | integer | started within the last N seconds (at most 100 years) |
 | `query` | string | a filter in the GUI's query syntax, ANDed with the rest: `kind:ws host:*.api.dev method:POST status:4xx,5xx path:/users type:json state:live is:error has:body last:5m` plus bare words (substring of host, path or status). A search typed in the GUI's filter bar can be passed verbatim. A term that doesn't parse is a tool error. A `last:` inside `query` is evaluated on the instance's clock |
 
 These are the API's search parameters ([`api.md`](api.md#get-apiexchanges))
