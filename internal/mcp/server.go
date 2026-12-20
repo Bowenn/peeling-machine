@@ -424,7 +424,9 @@ func (h *handlers) wait(ctx context.Context, _ *mcp.CallToolRequest, in WaitInpu
 		if in.AfterID == 0 {
 			return true
 		}
-		all, _, err := h.search.Search(wctx, SearchRequest{Filter: in.Filter, AfterID: in.AfterID})
+		// Summaries only: an old after_id would otherwise download every
+		// match's bodies on each call.
+		all, _, err := h.search.Search(wctx, SearchRequest{Filter: in.Filter, AfterID: in.AfterID, NoBodies: true})
 		if err != nil {
 			backfillErr = err
 			return false
