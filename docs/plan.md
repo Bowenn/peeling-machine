@@ -61,7 +61,7 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 13 | ✅ **A5** Inbound SOCKS5 + raw TCP/UDP streams | |
 | 14 | ✅ **A6** JSON-defined protocol decoders | Builds on A5's raw streams |
 | 15 | ✅ **C3** Headless/CI mode (C3a), then VS Code extension (C3b) | The extension mostly wraps the GUI and MCP, so it comes late |
-| 16 | **B5** Phone pairing page | Needs the LAN opt-in from item 0 |
+| 16 | ✅ **B5** Phone pairing page | Needs the LAN opt-in from item 0 |
 | — | **A7** Packet-level capture | Separate program; unscheduled |
 
 ---
@@ -450,6 +450,10 @@ related work; bigger ones become items.
 - **Tests:** `TestOrderedReleaseReachesOriginInOrder` (`internal/proxy`)
   failed once on 2026-12-20 while a web build ran alongside; 20 reruns
   passed. Likely a timing flake under load.
+- **B5:** not yet tried on a real phone: whether iOS offers to install the
+  profile from `application/x-x509-ca-cert`, the Android installer with the
+  PEM `.crt`, and the steps as written. The GUI on a phone still comes from
+  `peeling-machine api url` (the QR code never carries the token).
 - **B4:** an editor opened from a pin or a broken button is anchored at the
   rail's left edge; very crowded Timeline bars show no A / B diff tag; shortcut
   targets changed elsewhere reach the buttons within about 4 s.
@@ -506,3 +510,4 @@ a local, untracked walkthrough in Chinese, excluded from git).
 | A6 — JSON-defined protocol decoders | PR #25 (`1aa9d97`) | `--protocols` file (hot-reloaded, strict parsing, `GET` / `PUT /api/protocols` with a `version` check) splits captured `tcp` streams into frames (fixed, length-prefixed, delimiter) with typed fields (`uint8`–`uint64`, `bytes`, `string`, `json`); decoded on read via `?decode=1`, never on the proxy path, so an edited file re-decodes old captures; bad and partial frames shown raw with the reason; bounded by 10 000 frames and `max_frame`; fuzz-tested; MCP `get_exchange` and a GUI Frames view show the fields; `docs/protocols.md`. |
 | C3a — Headless / CI mode | PR #26 (`3235aba`) | `peeling-machine record -- <cmd>` runs a command through the proxy (free loopback ports, proxy + CA variables, signals forwarded, HAR on exit, the command's exit code); `run --har / --addr-file / --ephemeral-ca / --summary`, port 0; `peeling-machine env` (sh, fish, PowerShell, dotenv, JSON; CA bundle = system roots + ours) in `internal/proxyenv` for the VS Code extension; shutdown waits for tunnels and SOCKS5 connections and records open streams as cut; token links only on a terminal; distroless non-root `Dockerfile`; `docs/ci.md`. |
 | C3b — VS Code extension | PR #27 (`6251c65`) | `vscode/` (TypeScript, own pnpm project, no runtime dependencies): start or attach to an instance (address file, another window's, or the default ports; the instance must prove it holds the CA key before the token is sent), Stop with SIGTERM, status bar, a live Exchanges view filtered on the server with replay, Open GUI in Browser, copy `env` output, open the CA; routing of `launch` debug configurations and terminals through the proxy (off by default, from `peeling-machine env --shell json`); machine-only settings, no webview; 98 unit tests and an integration suite in VS Code; local `.vsix`, not published. |
+| B5 — Phone pairing page | PR #28 (`7fa7234`) | `/pair` (server-rendered, same access as the GUI): the LAN opt-in flags while ports are on loopback, else a QR code to the phone-facing `/setup`, an address picker, the CA fingerprint, iOS / Android / desktop / Firefox steps and LAN warnings (unauthenticated proxy port, the open robustness gaps); public `/setup` (CA download, fingerprint, steps, proxy address; no token, no cookie, nothing a LAN device can't already learn); `/api/ca` typed `application/x-x509-ca-cert`; Pair phone link in the toolbar; token form posts only to fixed targets with `form-action 'self'`; `skip2/go-qrcode`. |
