@@ -158,9 +158,13 @@ export function useLiveExchanges(selectedId: number | null = null): {
   const keep = useRef(selectedId);
   keep.current = selectedId;
 
+  const dropPending = useRef(() => {});
+
+  // Merged, not replaced: frames that arrived while the list was fetched
+  // (e.g. right after a Clear) are newer than it.
   const refresh = async () => {
     const initial = await listExchanges(500);
-    setExchanges(initial);
+    setExchanges((prev) => mergeAll(prev, initial, keep.current));
   };
 
   useEffect(() => {
@@ -182,6 +186,11 @@ export function useLiveExchanges(selectedId: number | null = null): {
       } catch {
         /* ignore bad frame */
       }
+    };
+    dropPending.current = () => {
+      pending = new Map();
+      if (timer) clearTimeout(timer);
+      timer = null;
     };
 
     // Backfill only once the stream is open (see backfillOnOpen), so
@@ -209,6 +218,11 @@ export function useLiveExchanges(selectedId: number | null = null): {
     };
   }, []);
 
-  const clear = () => setExchanges([]);
+  // Frames still batched are from before the clear; flushing them would put
+  // cleared exchanges back.
+  const clear = () => {
+    dropPending.current();
+    setExchanges([]);
+  };
   return { exchanges, status, clear, refresh };
 }

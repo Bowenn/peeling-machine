@@ -83,14 +83,22 @@ export function App() {
     setLastReplay(ex);
     setSelectedId(ex.id);
   }, []);
+  // Throws when the server refuses (the shortcut rail shows it; the toolbar
+  // button alerts). The refresh only picks up what arrived meanwhile, so its
+  // failure is not the clear's.
   const doClear = useCallback(async () => {
     await clearExchanges();
     clear();
     history.reset();
     setSelectedId(null);
     diff.close();
-    await refresh();
+    await refresh().catch(() => {
+      /* the stream still delivers new exchanges */
+    });
   }, [clear, history, refresh, diff]);
+  const onClearClick = useCallback(() => {
+    doClear().catch((e) => window.alert(`Clear failed: ${e instanceof Error ? e.message : String(e)}`));
+  }, [doClear]);
   const sc = useShortcuts({ selectedId, query: filter.query, setQuery: filter.setQuery, onReplayed, clear: doClear, totalCount: exchanges.length });
 
   // A row click while picking fills the diff slot; ⌘/Ctrl-click diffs the
@@ -193,7 +201,7 @@ export function App() {
         toolsOpen={drawer.open && drawer.tab === 'tools'}
         onToggleTools={() => toggleTab('tools')}
         switcher={<ViewSwitcher view={view} onChange={setView} iconsOnly={!wide} />}
-        onClear={doClear}
+        onClear={onClearClick}
       >
         <button className="btn" onClick={() => setRulesOpen(true)} title="Rewrite rules and throttling">
           ⇄ Rules
