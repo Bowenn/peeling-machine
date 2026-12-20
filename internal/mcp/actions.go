@@ -448,6 +448,7 @@ func (h *handlers) resend(ctx context.Context, _ *mcp.CallToolRequest, in Resend
 	if in.URL != "" {
 		rr.URL = in.URL
 		if !sameOrigin(exchangeURL(&src), in.URL) {
+			rr.Headers = dropHost(rr.Headers, in.SetHeaders)
 			rr.Headers, dropped = h.dropSensitive(rr.Headers, in.SetHeaders)
 			why = "are not sent to another origin"
 		}
@@ -608,6 +609,19 @@ func hostMoves(set []NameValue, rawURL string) bool {
 		}
 	}
 	return false
+}
+
+// dropHost removes a captured Host header, unless the agent set Host
+// itself. The proxy lists a held request's Host first, and HAR imports may
+// carry one; sent with a url on another origin, it would override the new
+// url's host (buildReplayRequest, applyRequestEdit) and keep the old site.
+func dropHost(hd capture.Header, set []NameValue) capture.Header {
+	for _, nv := range set {
+		if strings.EqualFold(strings.TrimSpace(nv.Name), "Host") {
+			return hd
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(hd), func(kv [2]string) bool { return strings.EqualFold(kv[0], "Host") })
 }
 
 // dropSensitive removes the headers the redactor hides, except those the
@@ -813,6 +827,9 @@ func (h *handlers) release(ctx context.Context, _ *mcp.CallToolRequest, in Relea
 			target := it.URL
 			if in.URL != "" {
 				target = in.URL
+				if !sameOrigin(it.URL, in.URL) {
+					hd = dropHost(hd, in.SetHeaders)
+				}
 			}
 			if newOrigin && !sameOrigin(it.URL, in.URL) || hostMoves(in.SetHeaders, target) {
 				hd, dropped = h.dropSensitive(hd, in.SetHeaders)
