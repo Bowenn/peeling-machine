@@ -314,3 +314,30 @@ func TestExportJoinsContentEncodingLines(t *testing.T) {
 		t.Fatalf("content: %+v", c)
 	}
 }
+
+// Dates outside what Unix nanoseconds hold (years 1678 to 2262) would give
+// the SQLite store garbage start times: such entries are skipped as bad
+// dates.
+func TestImportOutOfRangeDateSkipped(t *testing.T) {
+	for date, ok := range map[string]bool{
+		"0001-01-01T00:00:00Z":     false,
+		"1600-01-01T00:00:00Z":     false,
+		"9999-12-31T23:59:59Z":     false,
+		"1700-01-01T00:00:00Z":     true,
+		"2026-01-01T00:00:00.123Z": true,
+	} {
+		e := FromExchange(fixtures(t)[0])
+		e.StartedDateTime = date
+		ex, _, err := ToExchange(&e)
+		if ok != (err == nil) {
+			t.Errorf("%s: %v", date, err)
+			continue
+		}
+		if !ok && !errors.Is(err, ErrSkip) {
+			t.Errorf("%s: not a skip: %v", date, err)
+		}
+		if ok && time.Unix(0, ex.StartedAt.UnixNano()).UTC() != ex.StartedAt {
+			t.Errorf("%s: started_at %v does not survive UnixNano", date, ex.StartedAt)
+		}
+	}
+}

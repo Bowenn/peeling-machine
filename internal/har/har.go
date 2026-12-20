@@ -624,11 +624,21 @@ func parseTime(s string) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999Z0700", "2006-01-02T15:04:05.999999999"} {
 		if t, err := time.Parse(layout, s); err == nil {
+			if t.Before(minTime) || t.After(maxTime) {
+				return time.Time{}, errors.New("year out of range (1678 to 2262)")
+			}
 			return t, nil
 		}
 	}
 	return time.Time{}, errors.New("want an ISO 8601 date-time")
 }
+
+// Start times are kept and searched as Unix nanoseconds (the SQLite store's
+// started_ns), which hold years 1678 to 2262 only.
+var (
+	minTime = time.Unix(0, math.MinInt64)
+	maxTime = time.Unix(0, math.MaxInt64)
+)
 
 // headers converts HAR headers, leaving out HTTP/2 pseudo-headers
 // (":authority", …) and anything that is not a valid header line, so a
