@@ -1,0 +1,326 @@
+{
+  "name": "peeling-machine",
+  "displayName": "Peeling Machine",
+  "description": "Start or attach to a Peeling Machine debugging proxy, browse and replay captured exchanges, and route debug sessions and terminals through it.",
+  "version": "0.1.0",
+  "publisher": "peeling-machine",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Bowenn/peeling-machine.git",
+    "directory": "vscode"
+  },
+  "engines": {
+    "vscode": "^1.99.0"
+  },
+  "categories": [
+    "Debuggers",
+    "Other"
+  ],
+  "keywords": [
+    "proxy",
+    "http",
+    "https",
+    "mitm",
+    "debugging"
+  ],
+  "main": "./out/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onDebug"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true,
+      "description": "The binary, its arguments and the instance's addresses are machine settings, which a workspace cannot set."
+    },
+    "virtualWorkspaces": true
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "peelingMachine.start",
+        "title": "Start or Attach",
+        "category": "Peeling Machine",
+        "icon": "$(play)"
+      },
+      {
+        "command": "peelingMachine.stop",
+        "title": "Stop",
+        "category": "Peeling Machine",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "peelingMachine.menu",
+        "title": "Show Actions",
+        "category": "Peeling Machine"
+      },
+      {
+        "command": "peelingMachine.openGui",
+        "title": "Open GUI in Browser",
+        "category": "Peeling Machine",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "peelingMachine.filter",
+        "title": "Filter Exchanges\u2026",
+        "category": "Peeling Machine",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "peelingMachine.clearFilter",
+        "title": "Clear Filter",
+        "category": "Peeling Machine",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "peelingMachine.refresh",
+        "title": "Refresh Exchanges",
+        "category": "Peeling Machine",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "peelingMachine.openExchange",
+        "title": "Open Exchange\u2026",
+        "category": "Peeling Machine"
+      },
+      {
+        "command": "peelingMachine.replay",
+        "title": "Replay Exchange\u2026",
+        "category": "Peeling Machine",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "peelingMachine.copyEnv",
+        "title": "Copy Proxy Environment Variables\u2026",
+        "category": "Peeling Machine"
+      },
+      {
+        "command": "peelingMachine.openCaCert",
+        "title": "Open CA Certificate",
+        "category": "Peeling Machine"
+      },
+      {
+        "command": "peelingMachine.toggleDebugRouting",
+        "title": "Toggle Routing Debug Sessions Through the Proxy",
+        "category": "Peeling Machine"
+      },
+      {
+        "command": "peelingMachine.toggleTerminalRouting",
+        "title": "Toggle Routing New Terminals Through the Proxy",
+        "category": "Peeling Machine"
+      },
+      {
+        "command": "peelingMachine.showLog",
+        "title": "Show Log",
+        "category": "Peeling Machine"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "peelingMachine.filter",
+          "when": "view == peelingMachine.exchanges && peelingMachine.running",
+          "group": "navigation@1"
+        },
+        {
+          "command": "peelingMachine.clearFilter",
+          "when": "view == peelingMachine.exchanges && peelingMachine.filtered",
+          "group": "navigation@2"
+        },
+        {
+          "command": "peelingMachine.refresh",
+          "when": "view == peelingMachine.exchanges && peelingMachine.running",
+          "group": "navigation@3"
+        },
+        {
+          "command": "peelingMachine.openGui",
+          "when": "view == peelingMachine.exchanges && peelingMachine.running",
+          "group": "navigation@4"
+        },
+        {
+          "command": "peelingMachine.start",
+          "when": "view == peelingMachine.exchanges && !peelingMachine.running",
+          "group": "navigation@5"
+        },
+        {
+          "command": "peelingMachine.stop",
+          "when": "view == peelingMachine.exchanges && peelingMachine.running",
+          "group": "navigation@5"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "peelingMachine.replay",
+          "when": "view == peelingMachine.exchanges && viewItem == exchange.replayable",
+          "group": "inline"
+        },
+        {
+          "command": "peelingMachine.replay",
+          "when": "view == peelingMachine.exchanges && viewItem == exchange.replayable",
+          "group": "1_actions"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "peelingMachine.stop",
+          "when": "peelingMachine.running"
+        },
+        {
+          "command": "peelingMachine.openGui",
+          "when": "peelingMachine.running"
+        },
+        {
+          "command": "peelingMachine.filter",
+          "when": "peelingMachine.running"
+        },
+        {
+          "command": "peelingMachine.clearFilter",
+          "when": "peelingMachine.filtered"
+        },
+        {
+          "command": "peelingMachine.refresh",
+          "when": "peelingMachine.running"
+        },
+        {
+          "command": "peelingMachine.openExchange",
+          "when": "peelingMachine.running"
+        },
+        {
+          "command": "peelingMachine.replay",
+          "when": "peelingMachine.running"
+        },
+        {
+          "command": "peelingMachine.copyEnv",
+          "when": "peelingMachine.running"
+        },
+        {
+          "command": "peelingMachine.openCaCert",
+          "when": "peelingMachine.running"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "peelingMachine",
+          "title": "Peeling Machine",
+          "icon": "media/activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "peelingMachine": [
+        {
+          "id": "peelingMachine.exchanges",
+          "name": "Exchanges",
+          "icon": "media/activity.svg"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "peelingMachine.exchanges",
+        "contents": "No instance running.\n[Start or Attach](command:peelingMachine.start)\nStarts `peeling-machine run` on free loopback ports, or attaches to one that is already running.",
+        "when": "!peelingMachine.running"
+      }
+    ],
+    "configuration": {
+      "title": "Peeling Machine",
+      "properties": {
+        "peelingMachine.binaryPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Absolute path of the `peeling-machine` binary. Empty: `peeling-machine` on `PATH`."
+        },
+        "peelingMachine.proxyAddr": {
+          "type": "string",
+          "default": "127.0.0.1:0",
+          "scope": "machine",
+          "markdownDescription": "Proxy address of an instance the extension starts (`--proxy-addr`). Port `0` picks a free one."
+        },
+        "peelingMachine.apiAddr": {
+          "type": "string",
+          "default": "127.0.0.1:0",
+          "scope": "machine",
+          "markdownDescription": "API / GUI address of an instance the extension starts (`--api-addr`). Port `0` picks a free one."
+        },
+        "peelingMachine.extraArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "machine",
+          "markdownDescription": "More arguments for `peeling-machine run`, e.g. `[\"--store=sqlite\"]`, `[\"--ephemeral-ca\"]` or `[\"--har\", \"/tmp/vscode.har\"]`. `--addr-file`, `--proxy-addr` and `--api-addr` are set by the extension."
+        },
+        "peelingMachine.addrFile": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Address file of an instance started elsewhere (`run --addr-file`) to attach to first."
+        },
+        "peelingMachine.attachDefault": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "markdownDescription": "Attach to an instance on `run`'s defaults (`127.0.0.1:8080` / `:9090`, `~/.peeling-machine`) instead of starting one."
+        },
+        "peelingMachine.allowNonLoopback": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "Allow attaching to an instance whose proxy or API is not on a loopback address. The API token then travels over the network in clear text."
+        },
+        "peelingMachine.autoStart": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "Start or attach when VS Code starts."
+        },
+        "peelingMachine.routeDebugSessions": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Add the proxy and CA variables (`peeling-machine env`) to the environment of every debug session launched while an instance runs. `\"peelingMachine\": false` in a launch configuration keeps it out."
+        },
+        "peelingMachine.routeTerminals": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Add the proxy and CA variables to new integrated terminals while an instance runs."
+        },
+        "peelingMachine.proxyLoopback": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Route loopback traffic (`localhost`, `127.0.0.1`, `::1`) through the proxy too (`env --proxy-loopback`)."
+        },
+        "peelingMachine.listLimit": {
+          "type": "number",
+          "default": 200,
+          "minimum": 10,
+          "maximum": 2000,
+          "markdownDescription": "How many exchanges the Exchanges view lists (newest first)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "watch": "tsc -watch -p .",
+    "test": "tsc -p tsconfig.test.json && vitest run",
+    "test:integration": "pnpm run build && node ./out/test/runTest.js",
+    "package": "pnpm run build && vsce package --no-dependencies --out peeling-machine.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/vscode": "1.99.1",
+    "@vscode/test-electron": "^4.0.0",
+    "@vscode/vsce": "^4.1.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

@@ -1,0 +1,7 @@
+# Compiled output, packaged extensions and the integration test's VS Code
+# profile / downloads: all rebuilt locally.
+out/
+*.vsix
+.vscode-test/
+*.tsbuildinfo
+node_modules

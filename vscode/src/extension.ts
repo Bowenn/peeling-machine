@@ -1,0 +1,403 @@
+// The Peeling Machine extension: start or attach to an instance, show its
+// exchanges, replay and filter them through the API, open the GUI in the
+// browser, and route debug sessions and terminals through the proxy.
+//
+// The GUI is opened in the external browser (vscode.env.openExternal), not
+// in a webview: a webview embeds it in a cross-site iframe, where the API
+// neither sets nor accepts its session cookie (internal/api/auth.go), and
+// the token must never reach a webview. See README.md, "The GUI".
+
+import * as os from 'node:os';
+import * as vscode from 'vscode';
+import { portOf } from './addrs';
+import { ApiError, Stream } from './api';
+import { Shell, shells } from './args';
+import { Exchange, label } from './exchange';
+import { describe } from './instance';
+import { redact } from './redact';
+import { DebugRouting, TerminalRouting } from './routing';
+import { Settings, State, Supervisor } from './supervisor';
+import { ExchangeDocuments, ExchangeItem, ExchangesProvider, exchangeScheme, exchangeUri } from './tree';
+
+const recentKey = 'peelingMachine.recentFilters';
+
+/** What activate returns: used by the integration tests only. */
+export interface Exports {
+  supervisor: Supervisor;
+  exchanges: ExchangesProvider;
+  terminalEnv: vscode.GlobalEnvironmentVariableCollection;
+}
+
+let supervisor: Supervisor | undefined;
+
+export function activate(context: vscode.ExtensionContext): Exports {
+  const out = vscode.window.createOutputChannel('Peeling Machine', { log: true });
+  const log = (l: string) => out.info(redact(l));
+  const sup = new Supervisor(context.globalStorageUri.fsPath, log);
+  supervisor = sup;
+
+  const cfg = () => vscode.workspace.getConfiguration('peelingMachine');
+  const settings = (): Settings => ({
+    binaryPath: cfg().get('binaryPath', ''),
+    proxyAddr: cfg().get('proxyAddr', '127.0.0.1:0') || '127.0.0.1:0',
+    apiAddr: cfg().get('apiAddr', '127.0.0.1:0') || '127.0.0.1:0',
+    extraArgs: (cfg().get<unknown[]>('extraArgs', []) ?? []).filter((a): a is string => typeof a === 'string'),
+    addrFile: cfg().get('addrFile', ''),
+    attachDefault: cfg().get('attachDefault', true),
+    allowNonLoopback: cfg().get('allowNonLoopback', false),
+    proxyLoopback: cfg().get('proxyLoopback', false),
+  });
+
+  const exchanges = new ExchangesProvider(() => Math.min(2000, Math.max(10, cfg().get('listLimit', 200))));
+  const view = vscode.window.createTreeView('peelingMachine.exchanges', { treeDataProvider: exchanges });
+  exchanges.view = view;
+  const terminals = new TerminalRouting(context.environmentVariableCollection, log);
+  const status = vscode.window.createStatusBarItem('peelingMachine.status', vscode.StatusBarAlignment.Left, 50);
+  status.name = 'Peeling Machine';
+  status.command = 'peelingMachine.menu';
+
+  context.subscriptions.push(
+    out,
+    view,
+    exchanges,
+    status,
+    vscode.workspace.registerTextDocumentContentProvider(
+      exchangeScheme,
+      new ExchangeDocuments(() => {
+        const st = sup.current();
+        return st.status === 'running' ? st.client : undefined;
+      }),
+    ),
+    vscode.debug.registerDebugConfigurationProvider('*', new DebugRouting(sup, log)),
+    view.onDidChangeVisibility((e) => e.visible && exchanges.schedule(0)),
+  );
+
+  // --- the live stream: counts, the tree, noticing that the instance went away
+  let live: Stream | undefined;
+  let liveGen = 0;
+  const openLive = async (st: State) => {
+    const gen = ++liveGen;
+    live?.close();
+    live = undefined;
+    if (st.status !== 'running') return;
+    try {
+      const s = await st.client.stream(
+        '/api/stream?live=1',
+        () => exchanges.schedule(),
+        (err) => {
+          if (gen !== liveGen) return;
+          if (err) log(`live stream ended: ${err.message}`);
+          void sup.checkAlive().then((alive) => {
+            if (alive && gen === liveGen) setTimeout(() => gen === liveGen && void openLive(sup.current()), 1000);
+          });
+        },
+      );
+      if (gen === liveGen) live = s;
+      else s.close();
+    } catch (e) {
+      log(`live stream: ${(e as Error).message}`);
+    }
+  };
+  context.subscriptions.push({ dispose: () => (liveGen++, live?.close()) });
+
+  const updateStatus = () => {
+    const st = sup.current();
+    const routing = [cfg().get('routeDebugSessions') ? '$(debug-alt)' : '', cfg().get('routeTerminals') ? '$(terminal)' : '']
+      .filter(Boolean)
+      .join('');
+    switch (st.status) {
+      case 'stopped':
+        status.text = '$(circle-slash) Peeling Machine';
+        status.tooltip = 'Peeling Machine is not running. Click for actions.';
+        break;
+      case 'starting':
+      case 'stopping':
+        status.text = `$(loading~spin) Peeling Machine`;
+        status.tooltip = st.status === 'starting' ? 'Starting…' : 'Stopping…';
+        break;
+      case 'running': {
+        const n = exchanges.counts.total;
+        status.text = `$(radio-tower) :${portOf(st.candidate.addrs.proxy)}${n !== undefined ? ` · ${n}` : ''}${routing ? ' ' + routing : ''}`;
+        const md = new vscode.MarkdownString();
+        md.appendMarkdown(`**Peeling Machine** — ${st.spawnedHere ? 'started by this window' : describe(st.candidate)}\n\n`);
+        md.appendMarkdown(`Proxy: \`${st.candidate.addrs.proxy_url}\`  \nAPI / GUI: \`${st.candidate.addrs.api_url}\`\n\n`);
+        if (n !== undefined) md.appendMarkdown(`${n} exchanges captured\n\n`);
+        md.appendMarkdown(
+          `Debug sessions: ${cfg().get('routeDebugSessions') ? 'routed' : 'not routed'} · New terminals: ${cfg().get('routeTerminals') ? 'routed' : 'not routed'}`,
+        );
+        if (st.vars instanceof Error) md.appendMarkdown(`\n\nRouting unavailable: ${st.vars.message}`);
+        status.tooltip = md;
+        break;
+      }
+    }
+    status.show();
+  };
+  exchanges.onDidChangeCounts(updateStatus);
+
+  sup.onChange((st) => {
+    void vscode.commands.executeCommand('setContext', 'peelingMachine.running', st.status === 'running');
+    if (st.status === 'running' || st.status === 'stopped') {
+      exchanges.setClient(st.status === 'running' ? st.client : undefined);
+      void openLive(st);
+    }
+    terminals.update(st);
+    updateStatus();
+  });
+  updateStatus();
+
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('peelingMachine.proxyLoopback')) {
+        void sup.reloadVars(settings()).then(() => terminals.update(sup.current()));
+      } else if (e.affectsConfiguration('peelingMachine.routeTerminals')) {
+        terminals.update(sup.current());
+      }
+      if (e.affectsConfiguration('peelingMachine.listLimit')) exchanges.schedule(0);
+      if (e.affectsConfiguration('peelingMachine')) updateStatus();
+    }),
+  );
+
+  // --- commands
+  const running = () => {
+    const st = sup.current();
+    if (st.status !== 'running') {
+      void vscode.window.showWarningMessage('Peeling Machine is not running.', 'Start or Attach').then((a) => {
+        if (a) void vscode.commands.executeCommand('peelingMachine.start');
+      });
+      return undefined;
+    }
+    return st;
+  };
+
+  const start = async () => {
+    try {
+      await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Window, title: 'Peeling Machine: starting' },
+        () => sup.start(settings()),
+      );
+    } catch (e) {
+      const msg = redact((e as Error).message);
+      log(`start failed: ${msg}`);
+      const a = await vscode.window.showErrorMessage(`Peeling Machine: ${msg}`, 'Open Settings', 'Show Log');
+      if (a === 'Open Settings') void vscode.commands.executeCommand('workbench.action.openSettings', 'peelingMachine');
+      if (a === 'Show Log') out.show();
+    }
+  };
+
+  const openExchange = async (arg?: unknown) => {
+    const st = running();
+    if (!st) return;
+    let id = idOf(arg);
+    if (id === undefined) {
+      const v = await vscode.window.showInputBox({ prompt: 'Exchange id', validateInput: validId });
+      if (!v) return;
+      id = Number(v.replace(/^#/, ''));
+    }
+    const item = exchanges.getChildren().find((i) => i.exchange.id === id);
+    const doc = await vscode.workspace.openTextDocument(exchangeUri(id, item ? label(item.exchange) : 'exchange'));
+    await vscode.window.showTextDocument(doc, { preview: true });
+  };
+
+  const replay = async (arg?: unknown) => {
+    const st = running();
+    if (!st) return;
+    let id = idOf(arg) ?? (view.selection[0] ? view.selection[0].exchange.id : undefined);
+    if (id === undefined || arg === undefined) {
+      const v = await vscode.window.showInputBox({
+        prompt: 'Replay exchange: id',
+        value: id !== undefined ? String(id) : '',
+        validateInput: validId,
+      });
+      if (!v) return;
+      id = Number(v.replace(/^#/, ''));
+    }
+    const path = `/api/exchanges/${id}/replay`;
+    let ex: Exchange;
+    try {
+      ex = await st.client.json<Exchange>('POST', path);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        const a = await vscode.window.showWarningMessage(
+          `Exchange #${id}'s request body was cut at the capture cap. Replay only the captured part?`,
+          { modal: true },
+          'Replay Captured Part',
+        );
+        if (!a) return;
+        try {
+          ex = await st.client.json<Exchange>('POST', path, { allow_truncated: 'true' });
+        } catch (e2) {
+          void vscode.window.showErrorMessage(`Replay failed: ${(e2 as Error).message}`);
+          return;
+        }
+      } else {
+        void vscode.window.showErrorMessage(`Replay failed: ${(e as Error).message}`);
+        return;
+      }
+    }
+    exchanges.schedule(0);
+    const result = ex.error ? `failed: ${ex.error}` : `${ex.status}`;
+    const a = await vscode.window.showInformationMessage(`Replayed #${id} as #${ex.id}: ${result}`, 'Open');
+    if (a) await openExchange(ex.id);
+  };
+
+  const filter = async () => {
+    const st = running();
+    if (!st) return;
+    const recent = context.globalState.get<string[]>(recentKey, []);
+    const qp = vscode.window.createQuickPick();
+    qp.title = 'Filter exchanges';
+    qp.placeholder = 'GUI query syntax, e.g. host:*.example.com status:4xx,5xx method:POST';
+    qp.value = exchanges.filter;
+    qp.items = recent.map((q) => ({ label: q, description: 'recent' }));
+    const picked = await new Promise<string | undefined>((resolve) => {
+      qp.onDidAccept(() => {
+        const sel = qp.selectedItems[0];
+        resolve(sel && sel.label !== qp.value && qp.activeItems.includes(sel) ? sel.label : qp.value);
+        qp.hide();
+      });
+      qp.onDidHide(() => resolve(undefined));
+      qp.show();
+    });
+    qp.dispose();
+    if (picked === undefined) return;
+    const q = picked.trim();
+    if (q) {
+      try {
+        await st.client.json('GET', '/api/exchanges', { limit: 1, bodies: 0, query: q });
+      } catch (e) {
+        void vscode.window.showErrorMessage(`Filter not valid: ${(e as Error).message}`);
+        return;
+      }
+      await context.globalState.update(recentKey, [q, ...recent.filter((r) => r !== q)].slice(0, 10));
+    }
+    exchanges.setFilter(q);
+  };
+
+  const openGui = async () => {
+    const st = running();
+    if (!st) return;
+    // The GUI page needs no token from a loopback browser: a top-level
+    // navigation gets the session cookie (internal/api/auth.go).
+    const ext = await vscode.env.asExternalUri(guiUri(st.candidate.addrs.api_url!, exchanges.filter));
+    await vscode.env.openExternal(ext);
+  };
+
+  const copyEnv = async () => {
+    const st = running();
+    if (!st) return;
+    const def: Shell = process.platform === 'win32' ? 'powershell' : (process.env.SHELL ?? '').endsWith('fish') ? 'fish' : 'sh';
+    const pick = await vscode.window.showQuickPick(
+      [def, ...shells.filter((s) => s !== def)].map((s) => ({ label: s, description: s === def ? 'your shell' : undefined })),
+      { title: 'Copy the proxy and CA variables (peeling-machine env)', placeHolder: 'Format' },
+    );
+    if (!pick) return;
+    try {
+      const text = await sup.envOutput(st.candidate, settings(), pick.label as Shell);
+      await vscode.env.clipboard.writeText(text);
+      void vscode.window.showInformationMessage(`Copied the ${pick.label} variables for ${st.candidate.addrs.proxy_url} (without the API token).`);
+    } catch (e) {
+      void vscode.window.showErrorMessage(`peeling-machine env: ${(e as Error).message}`);
+    }
+  };
+
+  const openCaCert = async () => {
+    const st = running();
+    if (!st) return;
+    const file = vscode.Uri.file(st.candidate.addrs.ca_cert);
+    const pick = await vscode.window.showQuickPick(
+      [
+        { label: 'Open in Editor', id: 'open' },
+        { label: os.platform() === 'darwin' ? 'Reveal in Finder' : 'Reveal in File Manager', id: 'reveal' },
+        { label: 'Copy Path', id: 'copy', description: file.fsPath },
+      ],
+      { title: 'The CA certificate (install it in a trust store to trust intercepted HTTPS)' },
+    );
+    if (pick?.id === 'open') await vscode.window.showTextDocument(file);
+    else if (pick?.id === 'reveal') await vscode.commands.executeCommand('revealFileInOS', file);
+    else if (pick?.id === 'copy') await vscode.env.clipboard.writeText(file.fsPath);
+  };
+
+  const toggle = async (key: 'routeDebugSessions' | 'routeTerminals') => {
+    const on = !cfg().get<boolean>(key, false);
+    await cfg().update(key, on, vscode.ConfigurationTarget.Global);
+    const what = key === 'routeDebugSessions' ? 'Debug sessions' : 'New terminals';
+    const st = sup.current();
+    const note = on && st.status !== 'running' ? ' once an instance runs' : '';
+    void vscode.window.showInformationMessage(`${what} ${on ? `are routed through Peeling Machine${note}` : 'are no longer routed through Peeling Machine'}.`);
+  };
+
+  const menu = async () => {
+    const st = sup.current();
+    type Item = vscode.QuickPickItem & { cmd: string };
+    const items: Item[] =
+      st.status === 'running'
+        ? [
+            { label: '$(link-external) Open GUI in Browser', cmd: 'peelingMachine.openGui' },
+            { label: '$(filter) Filter Exchanges…', cmd: 'peelingMachine.filter' },
+            { label: '$(debug-restart) Replay Exchange…', cmd: 'peelingMachine.replay' },
+            { label: '$(clippy) Copy Proxy Environment Variables…', cmd: 'peelingMachine.copyEnv' },
+            { label: '$(workspace-trusted) Open CA Certificate', cmd: 'peelingMachine.openCaCert' },
+            { label: `$(debug-alt) ${cfg().get('routeDebugSessions') ? 'Stop Routing' : 'Route'} Debug Sessions`, cmd: 'peelingMachine.toggleDebugRouting' },
+            { label: `$(terminal) ${cfg().get('routeTerminals') ? 'Stop Routing' : 'Route'} New Terminals`, cmd: 'peelingMachine.toggleTerminalRouting' },
+            { label: '$(output) Show Log', cmd: 'peelingMachine.showLog' },
+            { label: st.spawnedHere || st.candidate.source === 'own' ? '$(debug-stop) Stop' : '$(debug-disconnect) Detach', cmd: 'peelingMachine.stop' },
+          ]
+        : [
+            { label: '$(play) Start or Attach', cmd: 'peelingMachine.start' },
+            { label: `$(debug-alt) ${cfg().get('routeDebugSessions') ? 'Stop Routing' : 'Route'} Debug Sessions`, cmd: 'peelingMachine.toggleDebugRouting' },
+            { label: `$(terminal) ${cfg().get('routeTerminals') ? 'Stop Routing' : 'Route'} New Terminals`, cmd: 'peelingMachine.toggleTerminalRouting' },
+            { label: '$(output) Show Log', cmd: 'peelingMachine.showLog' },
+          ];
+    const pick = await vscode.window.showQuickPick(items, { title: 'Peeling Machine' });
+    if (pick) await vscode.commands.executeCommand(pick.cmd);
+  };
+
+  const reg = (id: string, f: (...a: unknown[]) => unknown) => context.subscriptions.push(vscode.commands.registerCommand(id, f));
+  reg('peelingMachine.start', start);
+  reg('peelingMachine.stop', async () => {
+    const r = await sup.stop();
+    if (r === 'detached') {
+      void vscode.window.showInformationMessage('Detached. That instance was not started by VS Code and keeps running.');
+    }
+  });
+  reg('peelingMachine.menu', menu);
+  reg('peelingMachine.openGui', openGui);
+  reg('peelingMachine.filter', filter);
+  reg('peelingMachine.clearFilter', () => exchanges.setFilter(''));
+  reg('peelingMachine.refresh', () => exchanges.refresh());
+  reg('peelingMachine.openExchange', openExchange);
+  reg('peelingMachine.replay', replay);
+  reg('peelingMachine.copyEnv', copyEnv);
+  reg('peelingMachine.openCaCert', openCaCert);
+  reg('peelingMachine.toggleDebugRouting', () => toggle('routeDebugSessions'));
+  reg('peelingMachine.toggleTerminalRouting', () => toggle('routeTerminals'));
+  reg('peelingMachine.showLog', () => out.show());
+
+  // An instance this or another window started is picked up at once;
+  // anything else waits for Start (or peelingMachine.autoStart).
+  if (cfg().get('autoStart', false)) void start();
+  else void sup.start(settings(), true).catch((e: Error) => log(`attach: ${e.message}`));
+
+  return { supervisor: sup, exchanges, terminalEnv: context.environmentVariableCollection };
+}
+
+export async function deactivate(): Promise<void> {
+  await supervisor?.dispose();
+}
+
+/** guiUri is the GUI's address with the filter in ?q= (the GUI's own URL form). */
+export function guiUri(apiUrl: string, filter: string): vscode.Uri {
+  const base = apiUrl.replace(/\/+$/, '') + '/';
+  return vscode.Uri.parse(filter ? `${base}?q=${encodeURIComponent(filter)}` : base, true);
+}
+
+function idOf(arg: unknown): number | undefined {
+  if (typeof arg === 'number' && Number.isInteger(arg) && arg > 0) return arg;
+  if (arg instanceof ExchangeItem) return arg.exchange.id;
+  if (typeof arg === 'object' && arg !== null && typeof (arg as { id?: unknown }).id === 'number') return (arg as { id: number }).id;
+  return undefined;
+}
+
+function validId(v: string): string | undefined {
+  return /^#?[1-9]\d*$/.test(v.trim()) ? undefined : 'A positive exchange id, like 42';
+}
