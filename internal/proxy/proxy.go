@@ -250,12 +250,12 @@ func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authori
 		req.URL.Scheme = scheme
 		req.URL.Host = authority
 		req.RequestURI = ""
-		req = req.WithContext(ctx)
 		var tb *tunnelBody // nil for a request without a body
 		if req.Body != http.NoBody {
-			tb = &tunnelBody{rc: req.Body}
+			tb = &tunnelBody{rc: req.Body, length: req.ContentLength}
 			req.Body = tb
 		}
+		req = req.WithContext(withTunnelBody(ctx, tb))
 
 		ex, upgrade, berr := s.beginExchange(scheme, req, 0, true)
 		if berr != nil {
@@ -303,7 +303,9 @@ func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authori
 		if err != nil {
 			return
 		}
-		keep := s.writeStreamedResponse(conn, req, resp, ex)
+		// A local answer that could not discard the request body ends the
+		// tunnel (see send), and tells the client so.
+		keep := s.writeStreamedResponse(conn, req, resp, ex, tb.gaveUp())
 		if handoff != nil {
 			handoff()
 		}
@@ -318,8 +320,9 @@ func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authori
 
 // writeStreamedResponse relays resp to the decrypted client conn as HTTP/1.1,
 // streaming the body (chunked when the length is unknown) while capturing a
-// capped copy. It reports whether the connection can serve another request.
-func (s *Server) writeStreamedResponse(conn net.Conn, req *http.Request, resp *http.Response, ex *capture.Exchange) bool {
+// capped copy. It reports whether the connection can serve another request;
+// closeAfter makes the answer say Connection: close and end the connection.
+func (s *Server) writeStreamedResponse(conn net.Conn, req *http.Request, resp *http.Response, ex *capture.Exchange, closeAfter bool) bool {
 	defer resp.Body.Close()
 	captured := resp.Header.Clone()
 	stripHopByHop(resp.Header)
@@ -336,7 +339,7 @@ func (s *Server) writeStreamedResponse(conn net.Conn, req *http.Request, resp *h
 		ContentLength: resp.ContentLength,
 		Body:          io.NopCloser(rec),
 		Request:       req,
-		Close:         req.Close,
+		Close:         req.Close || closeAfter,
 	}
 	if !bodyAllowed(req.Method, resp.StatusCode) {
 		out.Body = http.NoBody

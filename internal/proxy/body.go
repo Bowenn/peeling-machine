@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -107,6 +108,8 @@ func prepareRequestBody(r *http.Request, cap int64) ([]byte, error) {
 type tunnelBody struct {
 	mu       sync.Mutex // held for every read of rc
 	rc       io.ReadCloser
+	length   int64       // the request's Content-Length; -1 when chunked
+	n        int64       // bytes read from rc, under mu
 	eof      atomic.Bool // rc returned io.EOF
 	detached atomic.Bool // finish was called: reads fail
 
@@ -129,6 +132,7 @@ func (b *tunnelBody) Read(p []byte) (int, error) {
 		return 0, errBodyDetached
 	}
 	n, err := b.rc.Read(p)
+	b.n += int64(n)
 	if err == io.EOF {
 		b.eof.Store(true)
 	}
@@ -160,9 +164,31 @@ func (b *tunnelBody) finish() bool {
 		return false
 	}
 	defer b.mu.Unlock()
+	if b.length >= 0 && b.length-b.n > maxDrain {
+		return false // known too big: don't wait for a client that may stall
+	}
 	_, err := io.CopyN(io.Discard, b.rc, maxDrain+1)
 	b.inSync = err == io.EOF
 	return b.inSync
+}
+
+// gaveUp reports whether finish already found b out of sync.
+func (b *tunnelBody) gaveUp() bool { return b != nil && b.done && !b.inSync }
+
+type tunnelBodyKey struct{}
+
+// withTunnelBody puts b in ctx, for send to settle a body that a local
+// answer leaves unread.
+func withTunnelBody(ctx context.Context, b *tunnelBody) context.Context {
+	if b == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, tunnelBodyKey{}, b)
+}
+
+func tunnelBodyFrom(ctx context.Context) *tunnelBody {
+	b, _ := ctx.Value(tunnelBodyKey{}).(*tunnelBody)
+	return b
 }
 
 // hopByHop headers per RFC 7230 §6.1. Not forwarded.

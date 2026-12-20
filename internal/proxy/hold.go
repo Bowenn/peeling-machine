@@ -71,9 +71,8 @@ func (s *Server) forward(ex *capture.Exchange, req *http.Request, upgrade bool, 
 	switch d.Outcome {
 	case breakpoint.OutcomeAborted, breakpoint.OutcomeClientGone:
 		s.Store.EndHold(ex, string(d.Outcome))
-		if req.Body != nil {
-			req.Body.Close()
-		}
+		// The body is left unread: the caller drops the client connection,
+		// and draining a streaming upload first could take without bound.
 		s.abortExchange(ex, d.Outcome, breakpoint.PhaseRequest)
 		d.Handoff()
 		return nil, errHoldAborted

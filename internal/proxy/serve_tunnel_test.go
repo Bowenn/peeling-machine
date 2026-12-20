@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bowen/peeling-machine/internal/breakpoint"
 )
 
 // rawClient is a hand-driven client connection through the proxy: either a
@@ -146,4 +148,53 @@ func TestEarlyAnswerToTunneledUpload(t *testing.T) {
 		// next request, so it must end (net/http's server does the same).
 		c.closed(t)
 	})
+}
+
+// sendPartialUpload starts a 3 MiB upload and sends only its first 64 KiB,
+// then stalls, as a slow or paused client would.
+func sendPartialUpload(c *rawClient, path string) {
+	c.head("POST", path, fmt.Sprintf("Content-Length: %d", 3<<20))
+	_, _ = io.WriteString(c.conn, strings.Repeat("u", 64<<10))
+}
+
+// Aborting a held upload must not wait for the rest of the body.
+func TestAbortHeldUploadDoesNotDrain(t *testing.T) {
+	forBoth(t, func(t *testing.T, tlsOrigin bool) {
+		o := newRecordingOrigin(t, tlsOrigin)
+		r := newRewriteRig(t, o.Server, 1024, "")
+		r.rule(t, breakpoint.Rule{Phase: breakpoint.PhaseRequest})
+		c := openTunnelOrPlain(t, r, o.Server)
+		sendPartialUpload(c, "/up")
+		item := r.waitHeld(t, 1)[0]
+		done := make(chan error, 1)
+		go func() { _, err := r.bp.Abort(item.ID); done <- err }()
+		c.closed(t)
+		ex := captured(t, r.store, item.ExchangeID)
+		if !strings.Contains(ex.Error, "aborted at request breakpoint") {
+			t.Fatalf("error %q", ex.Error)
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("abort still waiting for the handoff")
+		}
+	})
+}
+
+// A mocked answer to a large upload is sent without reading the rest of the
+// body; the tunnel then ends, and the answer says so.
+func TestMockedStalledUploadInTunnel(t *testing.T) {
+	o := newRecordingOrigin(t, true)
+	r := newRewriteRig(t, o.Server, 1024, `{"rules":[{"match":{"path":"/mock"},"actions":[{"type":"return-status","status":202}]}]}`)
+	c := openTunnel(t, r, o.Server)
+	sendPartialUpload(c, "/mock")
+	_ = c.conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	resp, _ := c.response(t)
+	if resp.StatusCode != 202 || !resp.Close {
+		t.Fatalf("status %d, close %v", resp.StatusCode, resp.Close)
+	}
+	c.closed(t)
 }

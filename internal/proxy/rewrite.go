@@ -54,10 +54,14 @@ func (s *Server) send(ex *capture.Exchange, req *http.Request, fx rewrite.Reques
 		sleepCtx(req.Context(), fx.Delay)
 	}
 	if fx.Local != nil {
-		// Nothing reads the request body now: close it, which drains what
-		// the capture peek left unread. Inside a tunnel those bytes would
-		// otherwise be parsed as the next request.
-		if req.Body != nil {
+		// Nothing reads the request body now. Inside a tunnel, what the
+		// capture peek left unread would be parsed as the next request:
+		// finish discards a small rest, else the tunnel ends after this
+		// answer (serveTunnel). On the plain path net/http's server bounds
+		// the same; a replay's body is in memory.
+		if tb := tunnelBodyFrom(req.Context()); tb != nil {
+			tb.finish()
+		} else if req.Body != nil {
 			req.Body.Close()
 		}
 		return localResponse(req, fx.Local), nil
