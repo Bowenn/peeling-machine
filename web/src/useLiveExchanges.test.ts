@@ -154,3 +154,37 @@ describe('trimKept', () => {
     expect(list.some((e) => e.id === held.id)).toBe(false);
   });
 });
+
+describe('bodies in the live list', () => {
+  const withBodies = (id: number, rev: number, state: Exchange['state']): Exchange => ({
+    ...ex(id, rev, state),
+    req_body: 'YWJj',
+    resp_body: 'YQ==',
+    resp_timing: [[1, 2]],
+    messages: [{ from: 'server', t_us: 0, size: 1, data: 'YQ==' }],
+  });
+
+  it('keeps a finished exchange without bodies, sized like bodies=0', () => {
+    const [e] = mergeAll([], [withBodies(1, 4, 'done')]);
+    expect(e).toMatchObject({ id: 1, rev: 4, bodies_omitted: true, req_size: 3, resp_size: 1 });
+    expect(e.req_body).toBeUndefined();
+    expect(e.resp_body).toBeUndefined();
+    expect(e.messages).toBeUndefined();
+    // Timeline draws stream chunks from it; it is bounded server-side.
+    expect(e.resp_timing).toEqual([[1, 2]]);
+  });
+
+  it('keeps bodies while the exchange is in flight, drops them once it finishes', () => {
+    let list = mergeAll([], [withBodies(1, 2, 'receiving')]);
+    expect(list[0].resp_body).toBe('YQ==');
+    expect(list[0].messages).toHaveLength(1);
+    list = mergeAll(list, [withBodies(1, 3, 'done')]);
+    expect(list[0]).toMatchObject({ rev: 3, bodies_omitted: true });
+    expect(list[0].resp_body).toBeUndefined();
+  });
+
+  it('strips finished exchanges that a frame and a backfill both bring', () => {
+    const list = mergeAll([], [withBodies(2, 1, 'done'), { ...ex(1, 1), bodies_omitted: true, req_size: 0, resp_size: 0 }]);
+    expect(list.every((e) => e.bodies_omitted && e.resp_body === undefined)).toBe(true);
+  });
+});

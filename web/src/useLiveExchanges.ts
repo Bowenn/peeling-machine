@@ -41,14 +41,42 @@ export function trimKept(list: Exchange[], max = MAX_KEPT): Exchange[] {
   return out;
 }
 
+// Decoded byte length of a base64 body.
+function b64Size(b?: string): number {
+  if (!b) return 0;
+  const pad = b.endsWith('==') ? 2 : b.endsWith('=') ? 1 : 0;
+  return (b.length * 3) / 4 - pad;
+}
+
+// A body-less copy, as the server sends with bodies=0.
+export function withoutBodies(e: Exchange): Exchange {
+  if (e.bodies_omitted) return e;
+  const { req_body, resp_body, resp_timing: _t, messages: _m, ...rest } = e;
+  return { ...rest, bodies_omitted: true, req_size: b64Size(req_body), resp_size: b64Size(resp_body) };
+}
+
+// What the live list keeps of a snapshot. A finished exchange is kept
+// without bodies or messages (each up to the body cap, so MAX_KEPT of them
+// could hold gigabytes); the detail pane, diff, cURL and replay fetch them
+// by id (useFullExchange). resp_timing stays: it is bounded on the server
+// and the Timeline draws stream chunks from it. An exchange still in flight
+// keeps its bodies, so the live viewers keep streaming.
+export function forList(e: Exchange): Exchange {
+  if (!isDone(e) || e.bodies_omitted) return e;
+  const s = withoutBodies(e);
+  return e.resp_timing ? { ...s, resp_timing: e.resp_timing } : s;
+}
+
 // Merges incoming snapshots into the newest-first list by id, keeping
-// whichever snapshot of an exchange is further along.
+// whichever snapshot of an exchange is further along (finished ones without
+// bodies, see forList).
 export function mergeAll(prev: Exchange[], incoming: Iterable<Exchange>): Exchange[] {
   let next: Exchange[] | null = null;
   const index = new Map<number, number>();
   prev.forEach((e, i) => index.set(e.id, i));
   const added: Exchange[] = [];
-  for (const ex of incoming) {
+  for (const raw of incoming) {
+    const ex = forList(raw);
     const i = index.get(ex.id);
     if (i === undefined) {
       index.set(ex.id, -1 - added.length);
@@ -111,8 +139,8 @@ export function backfillOnOpen(
 
 // Subscribes to /api/stream?live=1 (exchanges appear when they start and
 // update while they stream) and backfills with /api/exchanges (bodies=0:
-// stream frames carry bodies, backfilled snapshots don't). Exchanges are
-// kept newest-first in state. Frames are batched for BATCH_MS so a burst of
+// stream frames carry bodies, backfilled snapshots don't; finished ones are
+// kept without them either way). Exchanges are kept newest-first in state. Frames are batched for BATCH_MS so a burst of
 // updates costs one render. A timer, not requestAnimationFrame: rAF is paused
 // in hidden tabs, which would freeze the list until the tab is shown again.
 export function useLiveExchanges(): {

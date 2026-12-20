@@ -17,7 +17,7 @@ import { searchExchanges, type SearchPage } from './api';
 import { compileFilter, toServerFilter, type FilterModel } from './filterQuery';
 import type { Exchange } from './types';
 import { isDone } from './types';
-import { MAX_KEPT } from './useLiveExchanges';
+import { MAX_KEPT, withoutBodies } from './useLiveExchanges';
 
 export const PAGE_SIZE = 200;
 
@@ -30,7 +30,7 @@ export function liveFloor(live: Exchange[], max = MAX_KEPT): number | null {
 }
 
 // The live list and the older pages as one newest-first list. Live
-// snapshots win (they are fresher and carry bodies).
+// snapshots win (they are fresher).
 export function mergeForDisplay(live: Exchange[], older: Exchange[]): Exchange[] {
   if (older.length === 0) return live;
   const ids = new Set(live.map((e) => e.id));
@@ -39,19 +39,7 @@ export function mergeForDisplay(live: Exchange[], older: Exchange[]): Exchange[]
   return out;
 }
 
-// Decoded byte length of a base64 body.
-function b64Size(b?: string): number {
-  if (!b) return 0;
-  const pad = b.endsWith('==') ? 2 : b.endsWith('=') ? 1 : 0;
-  return (b.length * 3) / 4 - pad;
-}
-
-// A body-less copy, as the server sends with bodies=0.
-export function withoutBodies(e: Exchange): Exchange {
-  if (e.bodies_omitted) return e;
-  const { req_body, resp_body, resp_timing: _t, ...rest } = e;
-  return { ...rest, bodies_omitted: true, req_size: b64Size(req_body), resp_size: b64Size(resp_body) };
-}
+export { withoutBodies };
 
 export interface OlderPages {
   items: Exchange[]; // newest first, all below `anchor`
