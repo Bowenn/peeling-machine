@@ -96,6 +96,13 @@ var publicAPIPaths = map[string]bool{
 	"/api/health": true,
 }
 
+// publicPagePaths are pages outside /api that other devices may open
+// without a token: /setup, the phone's side of pairing (pair.go), which
+// shows only what /api/ca and the open proxy port already give away.
+var publicPagePaths = map[string]bool{
+	"/setup": true,
+}
+
 // guard wraps every request on the API port:
 //
 //  1. The Host header must be a loopback name, an IP literal, or the host of
@@ -107,6 +114,7 @@ var publicAPIPaths = map[string]bool{
 //     session cookie, so the embedded GUI works with no pasting. Non-loopback
 //     clients (a phone after the LAN opt-in) must first open
 //     `/?token=<token>`, which swaps the token for the same cookie.
+//     Hashed assets and publicPagePaths (/setup) are served to anyone.
 //
 // The cookie never carries the token: its value is a random per-process
 // secret (see sessionSecret), so whoever picks it up (any local process can
@@ -137,7 +145,7 @@ func (s *Server) guard(h http.Handler) http.Handler {
 		}
 
 		// GUI paths. Hashed assets are public build output.
-		if strings.HasPrefix(p, "/assets/") {
+		if strings.HasPrefix(p, "/assets/") || publicPagePaths[p] {
 			h.ServeHTTP(w, r)
 			return
 		}

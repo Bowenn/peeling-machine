@@ -201,6 +201,7 @@ func startInstance(cfg config.Config, o headlessOpts, logger *slog.Logger) (in *
 	if !o.noAPI {
 		in.api = api.New(in.cfg.APIAddr, store, in.ca)
 		in.api.Token = in.token
+		in.api.ProxyAddr = in.cfg.ProxyAddr
 		in.api.BodyCap = in.cfg.BodyCap
 		in.api.MessageCap = in.cfg.MessageCap
 		in.api.Replayer = in.proxy

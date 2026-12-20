@@ -220,6 +220,8 @@ func warnNonLoopback(w io.Writer, cfg config.Config, token string) {
 	}
 	if cfg.APIAddr != "" && !config.IsLoopbackAddr(cfg.APIAddr) {
 		fmt.Fprintf(w, "WARN: API listening on %s, beyond loopback. It serves decrypted traffic; other devices need the API token.\n", cfg.APIAddr)
+		// No token in it: safe for logs. /pair is free from this machine.
+		fmt.Fprintf(w, "      to pair a phone, open on this machine: http://%s/pair\n", displayAddr(cfg.APIAddr))
 		if !isTerminal(w) {
 			// A log file, `docker logs` or a CI log would keep the token.
 			fmt.Fprintf(w, "      for a link with the token: peeling-machine api url --ca-dir %s --api-addr <this machine's address>:<port>\n", cfg.CADir)
