@@ -48,6 +48,7 @@ export class ExchangesProvider implements vscode.TreeDataProvider<ExchangeItem> 
   private timer: NodeJS.Timeout | undefined;
   private inFlight: Promise<void> | undefined;
   private again = false;
+  private forceList = false;
   view: vscode.TreeView<ExchangeItem> | undefined;
   /** total: every exchange of the instance; matched: what the filter matches. */
   counts: { total?: number; matched?: number } = {};
@@ -97,7 +98,9 @@ export class ExchangesProvider implements vscode.TreeDataProvider<ExchangeItem> 
     }, ms);
   }
 
-  async refresh(): Promise<void> {
+  /** refresh reloads now; force also loads the list while the view is hidden (the Refresh command). */
+  async refresh(force = false): Promise<void> {
+    if (force) this.forceList = true;
     if (this.inFlight) {
       this.again = true;
       return this.inFlight;
@@ -119,7 +122,9 @@ export class ExchangesProvider implements vscode.TreeDataProvider<ExchangeItem> 
       const all = await c.json<Page>('GET', '/api/exchanges', { limit: 1, bodies: 0 });
       let page: Page = all;
       // The list is only fetched while someone can see it; the count always.
-      if (this.view?.visible !== false) {
+      const listIt = this.forceList || this.view?.visible !== false;
+      this.forceList = false;
+      if (listIt) {
         page = await c.json<Page>('GET', '/api/exchanges', { limit: this.limit(), bodies: 0, query: this.query || undefined });
         if (c !== this.client) return;
         this.items = page.exchanges.map((e) => new ExchangeItem(e));
