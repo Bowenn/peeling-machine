@@ -53,7 +53,7 @@ func TestEnvShells(t *testing.T) {
 	for _, want := range []string{
 		"export HTTPS_PROXY='" + a.ProxyURL + "'\n",
 		"export https_proxy='" + a.ProxyURL + "'\n",
-		"export ALL_PROXY='" + a.SOCKS5URL + "'\n",
+		"export ALL_PROXY='" + a.ProxyURL + "'\n",
 		"export NO_PROXY='corp.internal,localhost,127.0.0.1,::1'\n",
 		"export NODE_EXTRA_CA_CERTS='" + a.CACert + "'\n",
 		"export SSL_CERT_FILE='" + a.CABundle + "'\n",

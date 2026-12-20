@@ -61,17 +61,16 @@ func Vars(a Addrs, environ []string, o Options) []Var {
 	var vs []Var
 	add := func(name, value string) { vs = append(vs, Var{name, value}) }
 	noProxy := mergeNoProxy(environ, o.ProxyLoopback)
-	for _, n := range []string{"HTTP_PROXY", "HTTPS_PROXY"} {
+	// ALL_PROXY is the HTTP proxy too, not the port's SOCKS5: some clients
+	// set up every proxy variable they find when they start (Python's
+	// httpx), and fail on a socks5h:// one without a SOCKS package.
+	for _, n := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"} {
 		add(n, a.ProxyURL)
 	}
-	// The port speaks SOCKS5 too: a tool that falls back to ALL_PROXY for
-	// other protocols has them captured as raw streams.
-	add("ALL_PROXY", a.SOCKS5URL)
 	add("NO_PROXY", noProxy)
-	for _, n := range []string{"http_proxy", "https_proxy"} {
+	for _, n := range []string{"http_proxy", "https_proxy", "all_proxy"} {
 		add(n, a.ProxyURL)
 	}
-	add("all_proxy", a.SOCKS5URL)
 	add("no_proxy", noProxy)
 	// Node's own http and fetch read the proxy variables only with this
 	// (Node 22.21+, 24+); older versions ignore it.

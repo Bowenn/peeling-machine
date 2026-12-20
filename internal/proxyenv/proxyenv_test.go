@@ -65,7 +65,7 @@ func TestVars(t *testing.T) {
 			t.Errorf("%s = %q", n, m[n])
 		}
 	}
-	if m["ALL_PROXY"] != "socks5h://127.0.0.1:18080" || m["all_proxy"] != m["ALL_PROXY"] {
+	if m["ALL_PROXY"] != "http://127.0.0.1:18080" || m["all_proxy"] != m["ALL_PROXY"] {
 		t.Errorf("ALL_PROXY = %q", m["ALL_PROXY"])
 	}
 	// The environment's entries first (once each, case aside), then the
