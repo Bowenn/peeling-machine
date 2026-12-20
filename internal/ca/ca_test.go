@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -101,5 +102,50 @@ func TestModes(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, ".tmp*")); len(left) != 0 {
 		t.Errorf("temp files left: %v", left)
+	}
+}
+
+// A key that is not the certificate's (two first runs racing, or a hand
+// edit) is refused with a clear error instead of signing leaves nobody
+// trusts.
+func TestMismatchedKeyRefused(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	if _, err := LoadOrCreate(a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreate(b); err != nil {
+		t.Fatal(err)
+	}
+	key, _ := os.ReadFile(filepath.Join(b, rootKeyName))
+	os.WriteFile(filepath.Join(a, rootKeyName), key, 0o600)
+	if _, err := LoadOrCreate(a); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("mismatched key: %v", err)
+	}
+}
+
+// The key is written first, so an interrupted first run leaves at most a
+// key without a certificate: nothing was trusted yet, and the next start
+// generates a new CA.
+func TestKeyWithoutCertRegenerates(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := LoadOrCreate(dir); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(dir, rootCertName))
+	c, err := LoadOrCreate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreate(dir); err != nil {
+		t.Fatalf("reload after regenerating: %v", err)
+	}
+	if !c.Cert.IsCA {
+		t.Fatal("not a CA")
+	}
+
+	// A certificate without its key is an error: it may be installed.
+	os.Remove(filepath.Join(dir, rootKeyName))
+	if _, err := LoadOrCreate(dir); err == nil {
+		t.Fatal("cert without key loaded")
 	}
 }
