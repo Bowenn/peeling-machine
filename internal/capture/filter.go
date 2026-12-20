@@ -177,13 +177,15 @@ func (f Filter) Compile(now time.Time) (*Matcher, error) {
 			c.states = append(c.states, st)
 		}
 	}
+	// Upper-cased as in the query (since:), so a lowercase 't' / 'z' works
+	// here too.
 	if f.Since != "" {
-		if c.since, err = time.Parse(time.RFC3339, f.Since); err != nil {
+		if c.since, err = time.Parse(time.RFC3339, strings.ToUpper(f.Since)); err != nil {
 			return nil, fmt.Errorf("since: want RFC 3339, e.g. 2026-12-12T21:00:00Z: %v", err)
 		}
 	}
 	if f.Until != "" {
-		if c.until, err = time.Parse(time.RFC3339, f.Until); err != nil {
+		if c.until, err = time.Parse(time.RFC3339, strings.ToUpper(f.Until)); err != nil {
 			return nil, fmt.Errorf("until: want RFC 3339, e.g. 2026-12-12T21:00:00Z: %v", err)
 		}
 	}

@@ -33,6 +33,31 @@ func TestMatchHost(t *testing.T) {
 	}
 }
 
+// The GUI upper-cases since / until before sending them; a script may not.
+func TestFilterSinceUntilCase(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	ex := &Exchange{StartedAt: now.Add(-time.Hour), State: StateDone}
+	for _, f := range []Filter{
+		{Since: "2026-12-13t10:30:00z"},
+		{Until: "2026-12-13t11:30:00z"},
+		{Since: "2026-12-13t10:30:00+00:00", Until: "2026-12-13T11:30:00Z"},
+	} {
+		m, err := f.Compile(now)
+		if err != nil {
+			t.Errorf("%+v: %v", f, err)
+			continue
+		}
+		if !m.Match(ex) {
+			t.Errorf("%+v: no match", f)
+		}
+	}
+	for _, f := range []Filter{{Since: "2026-02-30T00:00:00Z"}, {Until: "2026-12-13T24:00:00Z"}} {
+		if _, err := f.Compile(now); err == nil {
+			t.Errorf("%+v: want an error", f)
+		}
+	}
+}
+
 // last_seconds past the bound would wrap time.Duration and match nothing.
 func TestFilterLastSecondsBound(t *testing.T) {
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)

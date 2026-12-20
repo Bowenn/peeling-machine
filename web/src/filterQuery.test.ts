@@ -5,6 +5,7 @@ import {
   compileGlob,
   parseDuration,
   parseQuery,
+  parseRFC3339,
   serializeQuery,
   tokenize,
   toServerFilter,
@@ -160,6 +161,50 @@ describe('serializeQuery', () => {
     expect(serializeQuery(model({ last_seconds: 7200 }))).toBe('last:2h');
     expect(parseDuration('2d')).toBe(172800);
     expect(parseDuration('x')).toBeNull();
+  });
+});
+
+describe('parseRFC3339 (Go time.Parse with time.RFC3339)', () => {
+  it('reads what Go reads', () => {
+    expect(parseRFC3339('2026-12-12T21:00:00Z')).toBe(Date.UTC(2026, 11, 12, 21));
+    expect(parseRFC3339('2026-12-12T22:00:00+01:00')).toBe(Date.UTC(2026, 11, 12, 21));
+    expect(parseRFC3339('2026-12-12T21:00:00.123456789Z')).toBe(Date.UTC(2026, 11, 12, 21, 0, 0, 123));
+    expect(parseRFC3339('2026-12-12T21:00:00.5-00:30')).toBe(Date.UTC(2026, 11, 12, 21, 30, 0, 500));
+    expect(parseRFC3339('2024-02-29T00:00:00Z')).toBe(Date.UTC(2024, 1, 29));
+    expect(parseRFC3339('2000-02-29T00:00:00Z')).toBe(Date.UTC(2000, 1, 29));
+    // Go takes offsets up to 24:60; Date.parse does not.
+    expect(parseRFC3339('2026-12-13T21:00:00+24:00')).toBe(Date.UTC(2026, 11, 12, 21));
+    expect(parseRFC3339('2026-12-12T21:00:00-23:60')).toBe(Date.UTC(2026, 11, 13, 21));
+    // Years below 100 stay themselves (Date.UTC would add 1900).
+    expect(new Date(parseRFC3339('0050-01-01T00:00:00Z')!).getUTCFullYear()).toBe(50);
+  });
+  it('refuses what Go refuses, where Date.parse is lenient', () => {
+    for (const s of [
+      '2026-12-12t21:00:00z', // parseQuery upper-cases first
+      '2026-02-30T00:00:00Z',
+      '2026-04-31T00:00:00Z',
+      '2100-02-29T00:00:00Z',
+      '2026-13-01T00:00:00Z',
+      '2026-00-01T00:00:00Z',
+      '2026-01-00T00:00:00Z',
+      '2026-12-12T24:00:00Z',
+      '2026-12-12T21:60:00Z',
+      '2026-12-12T21:00:60Z',
+      '2026-12-12T21:00:00+25:00',
+      '2026-12-12T21:00:00+23:61',
+      '2026-12-12T21:00:00.Z',
+      '2026-12-12T21:00:00',
+    ]) {
+      expect(parseRFC3339(s), s).toBeNull();
+    }
+  });
+  it('since / until keep the upper-cased value, which the server is sent', () => {
+    const { model: m, errors } = parseQuery('since:2026-12-12t21:00:00z until:2026-12-12t22:00:00+01:00');
+    expect(errors).toEqual([]);
+    expect(m.since).toBe('2026-12-12T21:00:00Z');
+    expect(m.until).toBe('2026-12-12T22:00:00+01:00');
+    expect(toServerFilter(m).filter).toEqual({ since: '2026-12-12T21:00:00Z', until: '2026-12-12T22:00:00+01:00' });
+    expect(parseQuery('since:2026-02-30T00:00:00Z').errors).toHaveLength(1);
   });
 });
 
@@ -374,6 +419,8 @@ describe('shared query cases', () => {
         return;
       }
       expect(errors).toEqual([]);
+      // The fields the history paging and HAR export send; the Go side runs them too.
+      if ('server' in c && c.server) expect(toServerFilter(model).filter).toEqual(c.server);
       const match = compileFilter(model, now);
       const got = all.filter(match).map((e) => e.id).sort((a, b) => a - b);
       expect(got).toEqual([...(c.ids ?? [])].sort((a, b) => a - b));

@@ -193,7 +193,34 @@ export function formatDuration(sec: number): string {
 }
 
 // Same shape as Go's time.RFC3339 (what the MCP Filter accepts).
-const RFC3339_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
+const RFC3339_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):(\d{2}))$/;
+
+// Parses an RFC 3339 time (upper-case T and Z) to ms since the epoch, or
+// null where Go's time.Parse(time.RFC3339, s) fails: the server must accept
+// whatever the GUI sends. Not Date.parse, which takes a lowercase 't', rolls
+// Feb 30 over to March and reads 24:00 as the next day, yet refuses the
+// +24:00 offset Go accepts. The fraction is cut to ms.
+export function parseRFC3339(s: string): number | null {
+  const m = RFC3339_RE.exec(s);
+  if (!m) return null;
+  const [y, mo, d, h, mi, sec] = m.slice(1, 7).map(Number);
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  const daysIn = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];
+  if (daysIn === undefined || d < 1 || d > daysIn) return null;
+  if (h > 23 || mi > 59 || sec > 59) return null;
+  let off = 0;
+  if (m[8]) {
+    // Go allows offsets up to 24:60 ("some people do write offsets of 24 hours").
+    const oh = Number(m[9]);
+    const om = Number(m[10]);
+    if (oh > 24 || om > 60) return null;
+    off = (m[8] === '-' ? -1 : 1) * (oh * 60 + om) * 60000;
+  }
+  const t = new Date(0);
+  t.setUTCFullYear(y, mo - 1, d); // not Date.UTC, which reads years 0–99 as 1900–1999
+  t.setUTCHours(h, mi, sec, Number((m[7] ?? '').slice(0, 3).padEnd(3, '0')));
+  return t.getTime() - off;
+}
 
 function parseBool(v: string): boolean | null {
   const l = v.toLowerCase();
@@ -323,10 +350,11 @@ function applyToken(m: FilterModel, raw: string): string | null {
     }
     case 'since':
     case 'until': {
-      if (!RFC3339_RE.test(value) || Number.isNaN(Date.parse(value))) {
-        return `${keyIn}: want RFC 3339, e.g. 2026-12-12T21:00:00Z`;
-      }
-      m[key] = value;
+      // Upper-cased as the Go parser does, and kept that way: toServerFilter
+      // sends it as a field, which the server parses with time.RFC3339.
+      const v = value.toUpperCase();
+      if (parseRFC3339(v) === null) return `${keyIn}: want RFC 3339, e.g. 2026-12-12T21:00:00Z`;
+      m[key] = v;
       return null;
     }
   }
@@ -566,9 +594,9 @@ export function compileFilter(m: FilterModel, now: number = Date.now()): Matcher
   // A body-less snapshot (bodies=0) carries the captured size instead.
   if (m.has_body) checks.push((ex) => (ex.bodies_omitted ? (ex.resp_size ?? 0) > 0 : !!ex.resp_body));
   if (m.errored_only) checks.push((ex) => !!ex.error);
-  let since = m.since ? Date.parse(m.since) : -Infinity;
+  let since = (m.since ? parseRFC3339(m.since) : null) ?? -Infinity;
   if (m.last_seconds > 0) since = Math.max(since, now - m.last_seconds * 1000);
-  const until = m.until ? Date.parse(m.until) : Infinity;
+  const until = (m.until ? parseRFC3339(m.until) : null) ?? Infinity;
   if (since !== -Infinity || until !== Infinity) {
     checks.push((ex) => {
       const t = Date.parse(ex.started_at);
