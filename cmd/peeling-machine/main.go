@@ -87,6 +87,9 @@ func run(args []string) error {
 		// ignore every flag after the stray word.
 		return fmt.Errorf("unexpected argument %q (subcommands: run, ca export, api token, api url, mcp)", fs.Arg(0))
 	}
+	if cfg.BodyCap < 0 {
+		return errors.New("--body-cap must not be negative")
+	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)

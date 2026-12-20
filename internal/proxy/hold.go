@@ -300,8 +300,12 @@ type readAhead struct {
 	onDrain func()
 }
 
+// minReadAhead is the least a readAhead buffers, so a tiny capture cap
+// (--body-cap 0) doesn't make it stream the body a byte per read.
+const minReadAhead = 32 << 10
+
 func newReadAhead(src io.ReadCloser, limit int64) *readAhead {
-	r := &readAhead{src: src, limit: int(limit)}
+	r := &readAhead{src: src, limit: int(max(limit, minReadAhead))}
 	r.cond = sync.NewCond(&r.mu)
 	return r
 }

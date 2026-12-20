@@ -301,3 +301,27 @@ func TestRequestEditURLToAnotherHost(t *testing.T) {
 		}
 	})
 }
+
+// readAhead reads in sizeable chunks even when the capture cap is tiny.
+func TestReadAheadMinimumChunk(t *testing.T) {
+	src := &countingReader{r: strings.NewReader(strings.Repeat("x", 256<<10))}
+	ra := newReadAhead(io.NopCloser(src), captureLimit(0))
+	go ra.pump()
+	b, err := io.ReadAll(ra)
+	if err != nil || len(b) != 256<<10 {
+		t.Fatalf("read %d bytes: %v", len(b), err)
+	}
+	if src.reads > 64 {
+		t.Fatalf("%d reads for 256 KiB", src.reads)
+	}
+}
+
+type countingReader struct {
+	r     io.Reader
+	reads int // only the pump reads
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	c.reads++
+	return c.r.Read(p)
+}
