@@ -235,25 +235,7 @@ func BenchmarkRecord(b *testing.B) {
 // in place: its rows read as http and new streams are stored next to them.
 func TestSQLiteMigratesV1(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "c.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v1 := `CREATE TABLE exchanges (id INTEGER PRIMARY KEY, started_ns INTEGER NOT NULL, method TEXT NOT NULL,
-		host TEXT NOT NULL, path TEXT NOT NULL, status INTEGER NOT NULL, error TEXT NOT NULL, resp_ctype TEXT NOT NULL,
-		doc BLOB NOT NULL, req_body BLOB, resp_body BLOB);
-	CREATE INDEX exchanges_started ON exchanges(started_ns);
-	CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
-	PRAGMA user_version = 1;`
-	if _, err := db.Exec(v1); err != nil {
-		t.Fatal(err)
-	}
-	doc := `{"id":7,"started_at":"2026-12-01T10:00:00Z","scheme":"http","method":"GET","host":"old.example","path":"/","req_headers":[],"status":200,"state":"done","rev":3}`
-	if _, err := db.Exec(`INSERT INTO exchanges VALUES (7, ?, 'GET', 'old.example', '/', 200, '', 'text/plain', ?, NULL, 'hi')`,
-		time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC).UnixNano(), doc); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
+	writeV1(t, path)
 
 	s := openTestSQLite(t, path, SQLiteOptions{})
 	old, ok := s.Get(7)
@@ -326,6 +308,56 @@ func TestSQLiteFinishRacingClose(t *testing.T) {
 		s.mu.RUnlock()
 		if left != 0 {
 			t.Fatalf("round %d: %d finished exchanges queued after Close, never to be written", i, left)
+		}
+	}
+}
+
+// writeV1 creates a schema v1 database (before A5) at path with one row, id 7.
+func writeV1(t *testing.T, path string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1 := `CREATE TABLE exchanges (id INTEGER PRIMARY KEY, started_ns INTEGER NOT NULL, method TEXT NOT NULL,
+		host TEXT NOT NULL, path TEXT NOT NULL, status INTEGER NOT NULL, error TEXT NOT NULL, resp_ctype TEXT NOT NULL,
+		doc BLOB NOT NULL, req_body BLOB, resp_body BLOB);
+	CREATE INDEX exchanges_started ON exchanges(started_ns);
+	CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+	PRAGMA user_version = 1;
+	PRAGMA journal_mode = WAL; -- as v1 binaries opened it`
+	if _, err := db.Exec(v1); err != nil {
+		t.Fatal(err)
+	}
+	doc := `{"id":7,"started_at":"2026-12-01T10:00:00Z","scheme":"http","method":"GET","host":"old.example","path":"/","req_headers":[],"status":200,"state":"done","rev":3}`
+	if _, err := db.Exec(`INSERT INTO exchanges VALUES (7, ?, 'GET', 'old.example', '/', 200, '', 'text/plain', ?, NULL, 'hi')`,
+		time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC).UnixNano(), doc); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+}
+
+// Two processes starting on one old database at once: the migration runs
+// once, and both open.
+func TestSQLiteConcurrentMigration(t *testing.T) {
+	for i := range 10 {
+		path := filepath.Join(t.TempDir(), fmt.Sprintf("c%d.db", i))
+		writeV1(t, path)
+		errs := make(chan error, 2)
+		for range 2 {
+			go func() {
+				s, err := OpenSQLite(path, SQLiteOptions{})
+				if err == nil {
+					s.Close()
+				}
+				errs <- err
+			}()
+		}
+		for range 2 {
+			if err := <-errs; err != nil {
+				t.Fatalf("round %d: %v", i, err)
+			}
 		}
 	}
 }
