@@ -57,8 +57,9 @@ to an instance of yours running on other ports) would pass. There, turn
 Note that a running instance already lets every local process in through
 the GUI's loopback session cookie (main README, *Security*).
 
-A new window attaches by itself to an instance another window started.
-`peelingMachine.autoStart` starts or attaches when VS Code starts.
+A new window attaches by itself to an instance another window started
+(only that one: the others wait for Start). `peelingMachine.autoStart`
+starts or attaches when VS Code starts.
 
 **Stop** sends `SIGTERM` to an instance the extension started (in any
 window), so it shuts down like `run` does on a terminal: requests in flight
@@ -75,7 +76,8 @@ HAR from the GUI first if you need one.
 The newest exchanges (`peelingMachine.listLimit`, default 200), updated live
 from `/api/stream`. Click one to open it as a read-only document: request
 and response with headers and bodies (compressed bodies decoded, JSON
-pretty-printed, binary as a hex dump), or a stream's messages.
+pretty-printed, binary as a hex dump), or a stream's messages. A document of an exchange still in flight
+updates as it goes on.
 
 - **Filter** (funnel icon, or *Peeling Machine: Filter Exchanges…*) takes
   the GUI's typed query (`host:*.example.com status:4xx,5xx method:POST
@@ -110,8 +112,10 @@ while an instance runs, merged into its environment, not replacing it:
 - `env` (Node, Python, Go, Java, …) is created or added to; `environment`
   (the C++ debuggers' list of `{name, value}`) is added to;
 - a variable the configuration sets itself keeps its value (the output
-  channel says which), except `NO_PROXY` / `no_proxy`, whose entries are
-  merged;
+  channel says which); for the proxy variables either case counts, so a
+  configuration's own `https_proxy` keeps both of ours out. `NO_PROXY` /
+  `no_proxy` are merged instead: the configuration's entries (from either
+  case) first, then ours, into both;
 - `attach` configurations are left alone, and so is a configuration with
   `"peelingMachine": false`.
 
