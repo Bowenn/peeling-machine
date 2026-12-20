@@ -40,6 +40,7 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request) {
 	// expect anything published from then on, so nothing may fall in between.
 	ch, cancel := s.Store.SubscribeEvents()
 	defer cancel()
+	stop := s.stopChan()
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -50,6 +51,8 @@ func (s *Server) streamLive(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-stop:
 			return
 		case ev, ok := <-ch:
 			if !ok {

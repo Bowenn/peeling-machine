@@ -44,7 +44,11 @@ type Server struct {
 	// proxy's --message-cap; 0 means capture.DefaultMaxMessages.
 	MessageCap int
 
-	http *http.Server
+	// mu guards http and stopping: ListenAndServe and Shutdown run on
+	// different goroutines, and a signal may arrive before serving starts.
+	mu       sync.Mutex
+	http     *http.Server
+	stopping chan struct{} // closed by Shutdown; ends open streams
 
 	// session is the GUI cookie's value; see sessionSecret in auth.go.
 	sessionOnce sync.Once
@@ -86,16 +90,61 @@ func (s *Server) Handler() http.Handler {
 	return s.guard(withCORS(mux))
 }
 
+// ListenAndServe serves the API on Addr until Shutdown; after Shutdown
+// (even one that came first) it returns http.ErrServerClosed.
 func (s *Server) ListenAndServe() error {
-	s.http = &http.Server{Addr: s.Addr, Handler: s.Handler()}
-	return s.http.ListenAndServe()
+	s.mu.Lock()
+	if s.http == nil {
+		s.http = &http.Server{Addr: s.Addr, Handler: s.Handler()}
+		if s.stopped() {
+			s.http.Close() // ListenAndServe then returns ErrServerClosed
+		}
+	}
+	srv := s.http
+	s.mu.Unlock()
+	return srv.ListenAndServe()
 }
 
+// Shutdown stops the server gracefully. Open /api/stream responses never
+// finish on their own, so they are ended first; otherwise a GUI tab would
+// hold Shutdown until ctx expires.
 func (s *Server) Shutdown(ctx context.Context) error {
+	s.mu.Lock()
+	if !s.stopped() {
+		close(s.stopChanLocked())
+	}
 	if s.http == nil {
+		// Not serving yet: ListenAndServe will see stopping and not start.
+		s.mu.Unlock()
 		return nil
 	}
-	return s.http.Shutdown(ctx)
+	srv := s.http
+	s.mu.Unlock()
+	return srv.Shutdown(ctx)
+}
+
+// stopChan is closed when Shutdown starts.
+func (s *Server) stopChan() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stopChanLocked()
+}
+
+func (s *Server) stopChanLocked() chan struct{} {
+	if s.stopping == nil {
+		s.stopping = make(chan struct{})
+	}
+	return s.stopping
+}
+
+// stopped reports whether Shutdown has started; s.mu is held.
+func (s *Server) stopped() bool {
+	select {
+	case <-s.stopChanLocked():
+		return true
+	default:
+		return false
+	}
 }
 
 // listExchanges is the listing and the server-side search: the filter
@@ -226,6 +275,7 @@ func (s *Server) streamExchanges(w http.ResponseWriter, r *http.Request) {
 	// expect anything published from then on, so nothing may fall in between.
 	ch, cancel := s.Store.Subscribe()
 	defer cancel()
+	stop := s.stopChan()
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -236,6 +286,8 @@ func (s *Server) streamExchanges(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-stop:
 			return
 		case ex, ok := <-ch:
 			if !ok {
