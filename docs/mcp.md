@@ -98,14 +98,16 @@ binary as `command` if the client can't find it.
 
 | Flag | Env | Default | Purpose |
 | --- | --- | --- | --- |
-| `--api-url` | `PEELING_MACHINE_API_URL` | `http://127.0.0.1:9090` | the running instance's API (`--api-addr` there); a bare `host:port` works too |
+| `--api-url` | `PEELING_MACHINE_API_URL` | `http://127.0.0.1:9090` | the running instance's API (`--api-addr` there); a bare `host:port` works too. The MCP server talks to it directly, ignoring `HTTP_PROXY` / `HTTPS_PROXY` |
 | `--ca-dir` | `PEELING_MACHINE_CA_DIR` | `~/.peeling-machine` | where to read `api-token`: the `--ca-dir` the running instance uses |
 | | `PEELING_MACHINE_API_TOKEN` | *(none)* | the token itself, instead of reading the file |
 | `--mcp-allow-write` | | off | also list the [write tools](#write-tools---mcp-allow-write): the agent can send requests and change breakpoints, held requests and rewrite rules. Logs a warning on start |
 | `--mcp-show-secrets` | | off | show sensitive header values instead of redacting them (see [Security](#security)) |
 | `--mcp-redact-header` | | *(none)* | another header to redact; repeat it or comma-separate names |
 
-The flag wins over its environment variable. The token file is read on every
+The flag wins over its environment variable. `PEELING_MACHINE_API_TOKEN`, when
+set, wins over the token file, also over the file of an explicit `--ca-dir`
+(unset it when pointing at a second instance). The token file is read on every
 request, so rotating the token (delete the file, restart Peeling Machine) needs
 no restart of the MCP server.
 
@@ -147,7 +149,7 @@ filters. Every filter that is set must match.
 | `has_body` | boolean | only exchanges with a non-empty captured response body |
 | `errored_only` | boolean | only exchanges whose upstream round trip failed (`error` set, status 0) |
 | `since`, `until` | string | RFC 3339 times; started at or after `since`, before `until` |
-| `last_seconds` | integer | started within the last N seconds |
+| `last_seconds` | integer | started within the last N seconds (at most 100 years) |
 | `query` | string | a filter in the GUI's query syntax, ANDed with the rest: `kind:ws host:*.api.dev method:POST status:4xx,5xx path:/users type:json state:live is:error has:body last:5m` plus bare words (substring of host, path or status). A search typed in the GUI's filter bar can be passed verbatim. A term that doesn't parse is a tool error. A `last:` inside `query` is evaluated on the instance's clock |
 
 These are the API's search parameters ([`api.md`](api.md#get-apiexchanges))
@@ -238,8 +240,10 @@ tell why a request is stuck or answered by a mock:
 
 - `list_breakpoints`: the breakpoint rules and the default hold timeout.
 - `list_held`: exchanges paused at a breakpoint right now, oldest first:
-  hold id, exchange id (for `get_exchange`), phase, method, URL, status,
-  the headers as they will be forwarded (redacted), body size, expiry.
+  hold id, exchange id (for `get_exchange`), the rule that made it, phase,
+  method, URL, status, the headers as they will be forwarded (redacted), body
+  size and whether the body is complete, truncated or not allowed for the
+  status, when it was held and when it expires.
 - `get_rewrite_rules`: the rewrite rules (see [`rewrites.md`](rewrites.md))
   and their `version`. Values of redacted headers in `set-header` actions
   and header matches are masked.
@@ -253,7 +257,7 @@ agent. They call the same API endpoints as the GUI
 | Tool | Arguments | What it does |
 | --- | --- | --- |
 | `replay_exchange` | `id`, `allow_truncated` | send a captured request again, unchanged (except redacted headers a redirecting rewrite rule would carry elsewhere, see below); shows the new exchange's response |
-| `resend_exchange` | `id`, `method`, `url`, `set_headers`, `remove_headers`, `body` / `body_base64`, `allow_truncated` | edit and resend: only what you give changes |
+| `resend_exchange` | `id`, `method`, `url`, `set_headers`, `remove_headers`, `body` / `body_base64`, `allow_truncated` | edit and resend: only what you give changes. Both tools refuse `tcp` / `udp` exchanges |
 | `create_breakpoint` | `phase`, `host`, `path`, `method`, `timeout_ms`, `name`, `enabled` | add a breakpoint rule |
 | `update_breakpoint` | `id` + any rule field | change only the given fields |
 | `delete_breakpoint` | `id` | remove a rule (its holds stay held) |
@@ -263,8 +267,8 @@ agent. They call the same API endpoints as the GUI
 | `put_rewrite_rules` | `rules`, `version` | replace the whole rule list; fails if the rules changed since `version` |
 
 Write results are redacted like reads: a replay shows its response as
-`get_exchange` would, `release_held` and `put_rewrite_rules` mask the same
-headers.
+`get_exchange` would, and `put_rewrite_rules` masks the same headers as
+`get_rewrite_rules` (`release_held` returns no headers).
 
 **Edits keep secrets the agent never saw.** Header edits are merged on the
 MCP server against the real captured or held headers, so a header the agent
@@ -275,6 +279,11 @@ sent literally. Two limits keep this from becoming a way to read secrets:
 - When `url` moves a resend or a held request to **another origin** (scheme,
   host or port), the redacted headers are left out unless the agent sets
   them itself; the result says which (`dropped_headers` for `release_held`).
+  A `Host` in `set_headers` that names another host counts the same: the
+  request still goes to the URL's address, but another site there would
+  answer it. With a `url` on another origin, the captured or held `Host`
+  header is left out too (unless the agent sets `Host`), so it can't keep
+  the old site.
 - A **rewrite rule** can move a request just as well, so before
   `replay_exchange` and `resend_exchange` send anything the MCP server reads
   the rules (`GET /api/rewrites`). If an enabled rule may match the request
@@ -283,11 +292,13 @@ sent literally. Two limits keep this from becoming a way to read secrets:
   type this side does not know), the redacted headers are left out the same
   way and the result names the rule. The check leans to leaving them out:
   only a rule's method and host are compared, not its path or header match.
-  Neither tool sends while `put_rewrite_rules` is running, so a rule cannot
-  change between the check and the send. (`replay_exchange` therefore sends
+  Neither tool sends while this MCP server's `put_rewrite_rules` is running,
+  so the agent cannot change a rule between the check and the send. The GUI,
+  another MCP server or an edit of the `--rewrites` file still can: the check
+  only covers this server's own calls. (`replay_exchange` therefore sends
   through `POST /api/replay` when redaction is on.)
 - `put_rewrite_rules` puts a masked value back only for an existing rule
-  (same id, header name and mask) whose match is unchanged, and only when no
+  (same id, header name, phase and mask) whose match is unchanged, and only when no
   rule's `rewrite-url` or `Host` actions changed. Otherwise the agent must
   give the real value.
 

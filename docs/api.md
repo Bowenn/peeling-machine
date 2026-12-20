@@ -11,6 +11,10 @@ file together with `internal/api` and `internal/capture.Exchange`.
   `--api-addr 0.0.0.0:9090` for a phone) is an explicit opt-in that prints a
   `WARN:` at startup.
 - Content type: `application/json; charset=utf-8` unless noted.
+- Errors: the replay, breakpoint, hold-queue, rewrite and import endpoints
+  answer `{"error": "…"}` JSON. The others (`/api/exchanges*`,
+  `/api/export.har`, and the `401` / `403` from the token and Host checks)
+  answer with a plain-text message.
 
 ## Authentication
 
@@ -70,7 +74,8 @@ cat ~/.peeling-machine/api-token   # same thing
   cookie gets a `401` "Token required" HTML page instead of the GUI. Opening
   `/?token=<token>` once (from any peer) exchanges the token for the session
   cookie and answers `303 See Other` to the
-  same path without the `token` parameter. A wrong token gets the `401` page
+  same path without the `token` parameter (cleaned; a path that starts with
+  `//` goes to `/`, so the link can't redirect off the site). A wrong token gets the `401` page
   again. `peeling-machine api url` prints this link, and startup prints one
   per LAN address when the API is bound beyond loopback.
 - `/assets/*` (hashed build output) is never gated.
@@ -124,7 +129,9 @@ Lookalikes such as `http://localhost.evil.com` or
 `http://localhost@evil.com` are not allowed. Credentials are never allowed
 cross-origin (`Access-Control-Allow-Credentials` is not sent), so a
 cross-origin page must send the bearer token itself. The bundled GUI is
-same-origin and doesn't use CORS at all.
+same-origin and doesn't use CORS at all. The `401` and `403` answers of the
+token and Host checks carry no CORS headers, so a cross-origin page sees them
+as an opaque network error.
 
 ## Data model
 
@@ -133,7 +140,7 @@ same-origin and doesn't use CORS at all.
 ```jsonc
 {
   "id": 42,                         // monotonically increasing, unique per process
-  "kind": "http",                   // "http" | "ws" | "tcp" | "udp" — see Stream exchanges; absent (old captures) = "http"
+  "kind": "http",                   // "http" | "ws" | "tcp" | "udp" — see Stream exchanges; "" (old captures) = "http"
   "started_at": "2026-04-22T18:03:12Z",
   "duration_ms": 184,                // see below
   "scheme": "https",                // "http" | "https"; "tcp" / "udp" for those kinds
@@ -158,7 +165,9 @@ same-origin and doesn't use CORS at all.
   "messages": [ /* Message */ ],    // ws / tcp / udp only: frames, chunks or datagrams, oldest first
   "messages_truncated": false,      // the message caps cut the list or some data
   "stream": { /* StreamInfo */ },   // ws / tcp / udp only: traffic counts
-  "rev": 7                          // change counter: of two snapshots, the higher rev is newer
+  "rev": 7,                         // change counter: of two snapshots, the higher rev is newer
+  "bodies_omitted": true,           // only in lists asked for with bodies=0: bodies and messages left out
+  "req_size": 512, "resp_size": 2048 // with bodies_omitted: the captured body sizes in bytes (omitted when 0)
 }
 ```
 
@@ -341,8 +350,8 @@ Since B2b the GUI's whole query fits: status lists, `state`, `has_body`, and
 | `state` | lifecycle state, comma-separated, any matches: `pending`, `receiving`, `held`, `done`, or `live` (anything not `done`). Exchanges saved by `--store=sqlite` are always `done`; in-flight ones are in memory |
 | `has_body` | `1` / `true`: only exchanges with a non-empty captured response body |
 | `errored_only` | `1` / `true`: only exchanges whose upstream round trip failed (non-empty `error`) |
-| `since`, `until` | RFC 3339 start time bounds; `since` inclusive, `until` exclusive |
-| `last_seconds` | only exchanges started in the last N seconds (combines with `since` / `until`) |
+| `since`, `until` | RFC 3339 start time bounds (`T` / `Z` in either case); `since` inclusive, `until` exclusive |
+| `last_seconds` | only exchanges started in the last N seconds (combines with `since` / `until`); at most 3153600000 (100 years) |
 | `query` | a filter in the GUI's typed query syntax, ANDed with the other parameters: `kind:ws,tcp host:*.api.dev method:POST status:4xx,5xx path:/users type:json state:live is:error has:body last:5m since:… until:…` and bare words (each must be a substring of the host, the path or the status). Repeated `path:` / `type:` terms and bare words all must match. Parsed by `internal/capture/query.go`, the same grammar as `web/src/filterQuery.ts`; `internal/capture/testdata/query_cases.json` holds the cases both run. A term that doesn't parse is a `400` (the GUI ignores it instead) |
 
 A malformed value (a bad glob, a non-integer, a time that isn't RFC 3339,
@@ -373,7 +382,8 @@ filter parameters and answer without `total`; a client that sees no
 ### `GET /api/exchanges/{id}`
 
 Full detail for one exchange. `404` if it was never captured, was evicted
-from the ring, removed by SQLite retention, or cleared.
+from the ring, removed by SQLite retention, or cleared; `400` if `{id}` is not
+a number.
 
 #### `?decode=1` — bodies with `Content-Encoding` undone
 
@@ -450,7 +460,8 @@ records it as a new exchange.
 
 - Unknown fields are rejected. The JSON body may be at most 64 MiB.
 - A `Host` header sets the Host line (the URL still decides where the request
-  is sent). `Content-Length` and `Transfer-Encoding` headers are ignored; the
+  is sent), except a `Host` equal to the `replay_of` exchange's host when `url`
+  points to another host: that stale one is ignored. `Content-Length` and `Transfer-Encoding` headers are ignored; the
   body decides them. An empty body is sent as no body at all.
 - Responses: `200` with the new `Exchange` (upstream failures included, as
   above), `400` for invalid JSON / URL / method / header name or value, `503`
@@ -499,7 +510,12 @@ held at the response phase.
 `default_timeout_ms`). At the deadline the hold is released unchanged
 (`outcome: "timeout"`), so a forgotten breakpoint can't hang a client. A
 client that disconnects while held ends the hold too (`client_gone`; noticed on
-plain HTTP and replays, not inside HTTPS tunnels, which wait for the timeout).
+plain HTTP and replays, not inside a CONNECT tunnel — HTTPS or plain HTTP —
+or a SOCKS5 connection, which wait for the timeout; a request-phase hold
+that times out there is then still sent upstream).
+
+When the server runs without a breakpoint manager, every breakpoint and
+hold-queue endpoint answers `503`.
 
 **Ordering, and its limit.** Releasing holds one after another in a chosen
 order is how you reproduce a race: `POST /api/held/release` lets each go only
@@ -517,7 +533,7 @@ connections.
 ```jsonc
 {
   "id": 2,                // assigned by the server
-  "enabled": true,        // disabled rules match nothing
+  "enabled": true,        // disabled rules match nothing; false when left out of a POST
   "phase": "response",    // required: "request" | "response"
   "host": "*.example.com",// optional glob on the hostname (no port), case-insensitive; "*" stops at "/"
   "path": "/api/*",       // optional glob on the URL path (no query); "*" also matches "/"
@@ -601,7 +617,7 @@ Releases one hold. No body (or `{}`) releases it unchanged
   "method": "PUT",                          // request phase only; CONNECT refused
   "url": "https://example.com/other?y=2",   // request phase only; absolute http(s); also sets Host
   "status": 503,                            // response phase only; 200-599
-  "headers": [["X-Debug","1"]],             // both: replaces ALL headers (a Host pair sets the Host line)
+  "headers": [["X-Debug","1"]],             // both: replaces ALL headers (a Host pair sets the Host line, unless it is the held host and url moved the request to another host)
   "body": "eyJvayI6ZmFsc2V9"                // both: base64; replaces the body ("" = empty)
 }
 ```
@@ -668,7 +684,7 @@ and replaced at once.
 ```jsonc
 {
   "rules": [ /* Rule, as in rewrites.md, normalized: ids assigned, phases defaulted, "enabled" explicit */ ],
-  "version": 4,                       // changes on every change (PUT or file reload)
+  "version": 4,                       // opaque; changes on every change (PUT or file reload) and starts at a random point per process
   "path": "/Users/me/rewrites.json"   // the --rewrites file; omitted when rules live in memory only
 }
 ```
@@ -704,10 +720,13 @@ token.
 
 Downloads the matching exchanges as one HAR file
 (`Content-Disposition: attachment; filename="peeling-machine-<time>.har"`,
-`X-Total-Count`: the number of entries). It takes **the same search
+`X-Total-Count`: the number of matching exchanges, counted before the file is
+written, so an eviction or a Clear during a long export can leave fewer
+entries). It takes **the same search
 parameters as [`GET /api/exchanges`](#get-apiexchanges)**: every filter
 field, `before_id` / `after_id`, and `limit`, which here defaults to *all*
-(with a limit, the newest that many). A bad value is `400`.
+(with a limit, the newest that many). `bodies` is ignored: the file always
+has bodies. A bad value is `400`.
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" -o api.har \
@@ -766,8 +785,8 @@ the next pass).
   writes them, and the export above) becomes a `ws` exchange with those
   messages, capped by `--message-cap` / `--body-cap`.
 - Skipped, and listed in `errors` (the first 20): URLs that are not
-  `http(s)` (`data:`, `blob:`, a `ws:` entry without messages), entries without a host, bad dates or
-  undecodable bodies. Not JSON, or no `log.entries` array: `400`, nothing
+  `http(s)` (`data:`, `blob:`, a `ws:` entry without messages), entries without a host, invalid
+  methods, bad dates (also years outside 1678–2262) or undecodable bodies. Not JSON, or no `log.entries` array: `400`, nothing
   imported.
 - Kept: method, URL, headers (HTTP/2 pseudo-headers such as `:authority` and
   invalid header lines are left out), bodies (`postData.params` become a

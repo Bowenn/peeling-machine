@@ -63,7 +63,7 @@ The repo ships a placeholder `web/dist/index.html` (a page that says to build th
 | `--store-path` | `<ca-dir>/captures.db` | the SQLite database for `--store=sqlite`. It holds decrypted traffic |
 | `--store-max-rows` | `100000` | `--store=sqlite`: keep at most this many exchanges, dropping the oldest (`0`: no limit) |
 | `--store-max-age` | `168h` | `--store=sqlite`: drop exchanges older than this (`0`: keep forever) |
-| `--body-cap` | `1048576` | per-body byte cap for captures; also the byte cap of a stream's messages |
+| `--body-cap` | `1048576` | per-body byte cap for captures; also the byte cap of a stream's messages (must not be negative) |
 | `--message-cap` | `10000` | messages kept per WebSocket / TCP / UDP exchange (the rest are counted) |
 | `--tls-passthrough` | *(none)* | comma-separated host globs whose TLS is tunneled without decryption (apps that pin certificates), e.g. `*.apple.com,pinned.example.com` |
 | `--tls-passthrough-file` | *(none)* | a file of such globs, one per line (`#` comments), reloaded when it changes; adds to `--tls-passthrough` |
@@ -291,7 +291,7 @@ The bar under the toolbar filters the exchange list. Click chips (method, `2xx`�
 
 | Query | Matches |
 | --- | --- |
-| `host:*.api.dev,localhost:3000` | host glob, case-insensitive: `*.api.dev` is subdomains only, `*api.dev` includes `api.dev`; a pattern with a port matches `host:port` |
+| `host:*.api.dev,localhost:3000` | host glob, case-insensitive: `*.api.dev` is subdomains only, `*api.dev` includes `api.dev`; a pattern with a port matches `host:port`; `[...]` classes follow Go's `path.Match` (only `^` negates) |
 | `method:POST,PUT` | any of these methods |
 | `status:5xx,404,400-403` | a class, an exact code or a range; an exchange with no response yet never matches |
 | `path:/users` | path and query string contain this (case-insensitive) |
@@ -299,7 +299,8 @@ The bar under the toolbar filters the exchange list. Click chips (method, `2xx`�
 | `state:live,held,done` (or `is:held`) | `live` is anything not finished yet: pending, receiving or held at a breakpoint |
 | `is:error` | the upstream round trip failed |
 | `has:body` | a response body was captured |
-| `last:5m`, `since:2026-12-12T21:00:00Z`, `until:…` | time window (`s`, `m`, `h`, `d`; RFC 3339, `until` exclusive) |
+| `kind:ws,tcp` | exchange kind: `http`, `ws`, `tcp`, `udp` |
+| `last:5m`, `since:2026-12-12T21:00:00Z`, `until:…` | time window (`s`, `m`, `h`, `d`, at most `36500d`; RFC 3339, `until` exclusive) |
 | any other word | host, path or status contains it |
 
 Commas inside one term mean OR; separate terms mean AND. Quote values with spaces: `path:"a b"`. A term that doesn't parse is underlined in red and ignored. The field names and meanings are the MCP server's (`path_contains:`, `content_type:`, `errored_only:true`, `last_seconds:300` work too), so a filter you build here describes the same exchanges to an agent.
@@ -343,7 +344,7 @@ peeling-machine --store=sqlite --store-max-age 24h --store-max-rows 0
 
 **HAR** ([1.2](http://www.softwareishard.com/blog/har-12-spec/), what browser devtools read and write):
 
-- **⤓ HAR** in the toolbar downloads the exchanges matching the current filter. The server applies the filter; terms it can't express yet (bare words, `state:`, `has:body`, several status / path / type terms) are skipped, and the button then reads **⤓ HAR\*** with a tooltip saying the file may hold more than the list shows. Large SQLite histories are streamed, not loaded at once.
+- **⤓ HAR** in the toolbar downloads the exchanges matching the current filter. The server applies the whole filter, the query syntax included, so the file holds what the list shows (plus older matches the list hasn't loaded). Large SQLite histories are streamed, not loaded at once.
 - **⤒ Import** adds a HAR file's entries as new exchanges, marked `imported`, with fresh ids. They show up live, and with `--store=sqlite` they are saved like captures (and retention applies to their original dates). Limits: 256 MiB, 100 000 entries; non-HTTP entries (`data:`, a `ws:` entry without frames) are skipped and reported.
 - WebSockets are written (and read back) the way Chrome's devtools write them: a `wss://` entry with its frames in `_webSocketMessages`. Raw TCP and UDP exchanges have no HTTP to describe and are left out of the file; the response's `X-Skipped-Count` and the file's comment say how many.
 - Bodies are decoded in the file (gzip and friends undone), binary ones are base64, and truncated captures are marked (`_truncated` plus a comment). Details in [`docs/api.md`](docs/api.md#har).
@@ -399,7 +400,7 @@ Peeling Machine's root CA is an **attack primitive**. Any device that trusts it 
 Before you install the CA, understand:
 
 - **Install only on devices you own.** Installing this CA on a machine you don't own is indistinguishable from an attacker planting a MITM certificate.
-- **Uninstall when finished.** Treat the CA like a debug-only backstage pass, not a permanent trust anchor. The private key lives in `~/.peeling-machine/ca.key` — anyone with access to that file and to your machine's network can decrypt TLS from any device that trusts the CA.
+- **Uninstall when finished.** Treat the CA like a debug-only backstage pass, not a permanent trust anchor. The private key lives in `~/.peeling-machine/ca.key` — anyone with access to that file and to your machine's network can decrypt TLS from any device that trusts the CA. On start, a `ca.key` or `api-token` readable by others is tightened to `0600` and the CA directory to `0700`; a `ca.key` that doesn't belong to `ca.crt` is refused (delete both to generate a new root CA, then install the new `ca.crt`).
 - **The capture database is decrypted traffic.** With `--store=sqlite`, every captured request and response (bodies up to `--body-cap`, cookies and `Authorization` headers included) is written in the clear to `~/.peeling-machine/captures.db` and kept until retention removes it (a week by default). The file (and its `-wal` / `-shm` companions) is created `0600` and a directory it creates `0700`; an existing directory such as `/tmp` is left as it is, so keep `--store-path` in a private one. Delete the file (or press **Clear**) when you are done, and don't put it in synced or backed-up folders you don't control.
 - **The GUI enforces this with a two-checkbox interstitial** before the browser download; the `ca export` CLI prints a `WARN:` banner on stderr. `/api/ca` itself stays an unauthenticated raw PEM so scripted flows like `curl --cacert "$(peeling-machine ca export)" ...` keep working — the friction lives in the UX, not the endpoint.
 
@@ -434,7 +435,7 @@ The contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 
 | Method | Path | Token | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/api/exchanges?limit=100` | yes | newest-first list of captured exchanges, with `total`; filter fields (`host`, `method`, `status` list, `status_min`/`max`, `path_contains`, `content_type`, `state`, `has_body`, `errored_only`, `since`/`until`/`last_seconds`, `query`) search on the server, `before_id` / `after_id` page, `bodies=0` leaves bodies out (with their sizes) |
+| `GET` | `/api/exchanges?limit=100` | yes | newest-first list of captured exchanges, with `total`; filter fields (`host`, `method`, `status` list, `status_min`/`max`, `path_contains`, `content_type`, `kind`, `state`, `has_body`, `errored_only`, `since`/`until`/`last_seconds`, `query`) search on the server, `before_id` / `after_id` page, `bodies=0` leaves bodies out (with their sizes) |
 | `GET` | `/api/exchanges/{id}` | yes | full detail for one exchange; `?decode=1` adds bodies with `Content-Encoding` undone |
 | `DELETE` | `/api/exchanges` | yes | clear every capture (the SQLite database too, with `--store=sqlite`) |
 | `POST` | `/api/exchanges/{id}/replay` | yes | re-send a captured request; returns the new exchange (`replay_of` set) |
@@ -486,6 +487,7 @@ web/                  Vite + React + TypeScript GUI; web/dist is //go:embed-ed
 docs/api.md           frozen GUI contract
 docs/mcp.md           MCP server setup and tool reference
 docs/rewrites.md      rewrite rules schema and semantics
+docs/proxies.md       per-host upstream rules schema (--proxies-config)
 docs/plan.md          build plan / roadmap
 CLAUDE.md             architecture notes & invariants for future work
 ```
@@ -504,7 +506,7 @@ cd web && pnpm run dev
 cd web && pnpm test                                    # GUI unit tests (Vitest)
 ```
 
-The Vite dev server proxies `/api/*` (REST + SSE) to `127.0.0.1:9090` and adds the API token from `~/.peeling-machine/api-token` as a bearer header, so you run the Go binary and `pnpm run dev` side by side with nothing to paste. If you run Go with a non-default `--ca-dir` or `--api-addr`, set `PEELING_MACHINE_CA_DIR` / `PEELING_MACHINE_API_URL` (e.g. `http://127.0.0.1:19090`) for Vite. For production, `pnpm run build` writes `web/dist`, which the Go binary picks up on its next `go build`. Restore the placeholder with `git checkout web/dist/index.html` before committing.
+The Vite dev server proxies `/api/*` (REST + SSE) to `127.0.0.1:9090` and adds the API token from `~/.peeling-machine/api-token` as a bearer header, so you run the Go binary and `pnpm run dev` side by side with nothing to paste. If you run Go with a non-default `--ca-dir` or `--api-addr`, set `PEELING_MACHINE_CA_DIR` / `PEELING_MACHINE_API_URL` (e.g. `http://127.0.0.1:19090`) for Vite. Only Vite and `peeling-machine mcp` read these variables; the binary's other commands take `--ca-dir` / `--api-addr`. For production, `pnpm run build` writes `web/dist`, which the Go binary picks up on its next `go build`. Restore the placeholder with `git checkout web/dist/index.html` before committing.
 
 ## License
 
