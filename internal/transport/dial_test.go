@@ -262,3 +262,94 @@ func TestGuardSelfDial(t *testing.T) {
 		}
 	}
 }
+
+// silentServer accepts TCP connections and never answers.
+func silentServer(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var conns []net.Conn
+	t.Cleanup(func() {
+		ln.Close()
+		mu.Lock()
+		for _, c := range conns {
+			c.Close()
+		}
+		mu.Unlock()
+	})
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, c)
+			mu.Unlock()
+		}
+	}()
+	return ln.Addr().String()
+}
+
+// An upstream that accepts and never answers fails the dial after the
+// handshake timeout, even with a context that never ends (tunnels have
+// none).
+func TestDialUpstreamHandshakeTimeout(t *testing.T) {
+	silent := silentServer(t)
+	h, err := newHTTP("http://"+silent, 200*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs, err := newHTTP("https://"+silent, 200*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := newSOCKS5(silent, 200*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, rt := range map[string]RoundTripper{"http": h, "https": hs, "socks5": s} {
+		done := make(chan error, 1)
+		go func() {
+			c, err := Dial(context.Background(), rt, "tcp", "192.0.2.1:80")
+			if c != nil {
+				c.Close()
+			}
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("%s: dial through a silent upstream succeeded", name)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: dial through a silent upstream still blocked after 5 s", name)
+		}
+	}
+}
+
+// The handshake timeout leaves no deadline on the conn it returns.
+func TestDialUpstreamNoDeadlineLeft(t *testing.T) {
+	addr := echoServer(t, "")
+	p := &connectProxy{}
+	rt, err := newHTTP("http://"+p.start(t), 200*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Dial(context.Background(), rt, "tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	time.Sleep(300 * time.Millisecond)
+	if _, err := c.Write([]byte("ping")); err != nil {
+		t.Fatalf("write after the handshake timeout: %v", err)
+	}
+	got := make([]byte, 4)
+	if _, err := io.ReadFull(c, got); err != nil || string(got) != "ping" {
+		t.Fatalf("read after the handshake timeout: %q %v", got, err)
+	}
+}

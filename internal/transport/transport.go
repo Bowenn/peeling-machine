@@ -74,6 +74,17 @@ func refuseLoopbackDial(_ context.Context, _, address string, _ syscall.RawConn)
 // "https://host:port". Basic auth credentials in the URL are forwarded via
 // Proxy-Authorization by the stdlib.
 func HTTP(upstreamURL string) (RoundTripper, error) {
+	return newHTTP(upstreamURL, upstreamHandshakeTimeout)
+}
+
+// upstreamHandshakeTimeout bounds opening a raw connection through an HTTP
+// or SOCKS5 upstream: TCP connect, TLS to an https upstream, and the
+// CONNECT exchange or SOCKS5 handshake. Tunnel contexts have no deadline,
+// so without it an upstream that accepts and never answers would hold the
+// client's tunnel forever. One minute, like net/http's own CONNECT.
+const upstreamHandshakeTimeout = time.Minute
+
+func newHTTP(upstreamURL string, handshake time.Duration) (RoundTripper, error) {
 	if strings.TrimSpace(upstreamURL) == "" {
 		return nil, errors.New("upstream URL is empty")
 	}
@@ -91,13 +102,17 @@ func HTTP(upstreamURL string) (RoundTripper, error) {
 	}
 	tr := baseTransport()
 	tr.Proxy = http.ProxyURL(u)
-	return &httpUpstream{Transport: tr, proxy: u}, nil
+	return &httpUpstream{Transport: tr, proxy: u, handshake: handshake}, nil
 }
 
 // SOCKS5 returns a RoundTripper that dials all upstream connections through a
 // SOCKS5 proxy. addr accepts either a bare "host:port" or a full
 // "socks5://[user:pass@]host:port" URL; basic auth in the URL form is honored.
 func SOCKS5(addr string) (RoundTripper, error) {
+	return newSOCKS5(addr, upstreamHandshakeTimeout)
+}
+
+func newSOCKS5(addr string, handshake time.Duration) (RoundTripper, error) {
 	if strings.TrimSpace(addr) == "" {
 		return nil, errors.New("socks5 address is empty")
 	}
@@ -105,14 +120,21 @@ func SOCKS5(addr string) (RoundTripper, error) {
 	if err != nil {
 		return nil, err
 	}
-	d, err := xproxy.FromURL(u, xproxy.Direct)
+	forward := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	d, err := xproxy.FromURL(u, forward)
 	if err != nil {
 		return nil, fmt.Errorf("build socks5 dialer: %w", err)
 	}
 
 	var dialContext func(ctx context.Context, network, address string) (net.Conn, error)
 	if cd, ok := d.(xproxy.ContextDialer); ok {
-		dialContext = cd.DialContext
+		// The SOCKS5 dialer bounds its handshake by the context's
+		// deadline and clears the deadline on the conn it returns.
+		dialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			ctx, cancel := context.WithTimeout(ctx, handshake)
+			defer cancel()
+			return cd.DialContext(ctx, network, address)
+		}
 	} else {
 		// Fallback for dialers without native context support: ignore the
 		// context's deadline/cancel. The SOCKS5 dialer in x/net/proxy does
