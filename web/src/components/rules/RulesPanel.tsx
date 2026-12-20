@@ -16,6 +16,7 @@ import {
   type RulePhase,
 } from './rulesApi';
 import { PinButton } from '../shortcuts/PinButton';
+import { escapeCloses, mayDiscard } from '../modalKeys';
 import './rules.css';
 
 interface Props {
@@ -93,14 +94,15 @@ export function RulesPanel({ open, onClose, selected }: Props) {
     if (open) void load();
   }, [open, load]);
 
+  const dirty = saved !== null && !same(draft, saved.rules);
+
+  // Esc blurs a field first and asks before dropping unsaved table edits.
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => escapeCloses(e, dirty) && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
-  const dirty = saved !== null && !same(draft, saved.rules);
+  }, [open, onClose, dirty]);
 
   // put saves rules; on success the server's copy (ids assigned, phases
   // defaulted) becomes the saved state. keepDraft carries unsaved edits on.
@@ -188,7 +190,7 @@ export function RulesPanel({ open, onClose, selected }: Props) {
               : 'in memory only — start with --rewrites <file> to keep them'}
           </span>
           <span className="spacer" />
-          <button className="icon-btn" onClick={onClose} title="Close">
+          <button className="icon-btn" onClick={() => mayDiscard(dirty) && onClose()} title="Close" aria-label="Close">
             ×
           </button>
         </div>
