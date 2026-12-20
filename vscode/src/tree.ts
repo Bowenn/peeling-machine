@@ -161,19 +161,55 @@ export function exchangeUri(id: number, title: string): vscode.Uri {
   return vscode.Uri.from({ scheme: exchangeScheme, path: `/${id} ${safe}`, query: `id=${id}` });
 }
 
-/** Read-only documents of single exchanges (GET /api/exchanges/{id}?decode=1). */
+/**
+ * Read-only documents of single exchanges (GET /api/exchanges/{id}?decode=1).
+ * A document of an exchange still in flight is re-read as the view
+ * refreshes; every open one is re-read when the instance changes (ids
+ * start again at 1 in a new ring store).
+ */
 export class ExchangeDocuments implements vscode.TextDocumentContentProvider {
+  private readonly changed = new vscode.EventEmitter<vscode.Uri>();
+  readonly onDidChange = this.changed.event;
+  /** Open documents whose exchange was not done when last rendered. */
+  private readonly live = new Map<string, vscode.Uri>();
+
   constructor(private readonly client: () => ApiClient | undefined) {}
 
   async provideTextDocumentContent(uri: vscode.Uri): Promise<string> {
     const id = Number(new URLSearchParams(uri.query).get('id'));
     const c = this.client();
+    this.live.delete(uri.toString());
     if (!c) return 'Peeling Machine is not running.\n';
     if (!Number.isInteger(id) || id <= 0) return `Not an exchange: ${uri.toString()}\n`;
     try {
-      return render(await c.json<Exchange>('GET', `/api/exchanges/${id}`, { decode: 1 }));
+      const e = await c.json<Exchange>('GET', `/api/exchanges/${id}`, { decode: 1 });
+      if (e.state && e.state !== 'done') this.live.set(uri.toString(), uri);
+      return render(e);
     } catch (e) {
       return `Exchange #${id}: ${(e as Error).message}\n`;
     }
+  }
+
+  private open(uri: vscode.Uri): boolean {
+    return vscode.workspace.textDocuments.some((d) => d.uri.toString() === uri.toString());
+  }
+
+  /** refreshLive re-reads the open documents of exchanges in flight. */
+  refreshLive(): void {
+    for (const [k, uri] of this.live) {
+      if (this.open(uri)) this.changed.fire(uri);
+      else this.live.delete(k);
+    }
+  }
+
+  /** instanceChanged re-reads every open exchange document. */
+  instanceChanged(): void {
+    for (const d of vscode.workspace.textDocuments) {
+      if (d.uri.scheme === exchangeScheme) this.changed.fire(d.uri);
+    }
+  }
+
+  dispose(): void {
+    this.changed.dispose();
   }
 }

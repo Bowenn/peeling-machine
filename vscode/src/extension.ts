@@ -10,7 +10,7 @@
 import * as os from 'node:os';
 import * as vscode from 'vscode';
 import { guiUrl, portOf } from './addrs';
-import { ApiError, Stream } from './api';
+import { ApiClient, ApiError, Stream } from './api';
 import { Shell, shells } from './args';
 import { Exchange, label } from './exchange';
 import { describe } from './instance';
@@ -48,6 +48,10 @@ export function activate(context: vscode.ExtensionContext): Exports {
     proxyLoopback: cfg().get('proxyLoopback', false),
   });
 
+  const docs = new ExchangeDocuments(() => {
+    const st = sup.current();
+    return st.status === 'running' ? st.client : undefined;
+  });
   const exchanges = new ExchangesProvider(() => Math.min(2000, Math.max(10, cfg().get('listLimit', 200))));
   const view = vscode.window.createTreeView('peelingMachine.exchanges', { treeDataProvider: exchanges });
   exchanges.view = view;
@@ -58,37 +62,48 @@ export function activate(context: vscode.ExtensionContext): Exports {
 
   context.subscriptions.push(
     out,
+    docs,
     view,
     exchanges,
     status,
-    vscode.workspace.registerTextDocumentContentProvider(
-      exchangeScheme,
-      new ExchangeDocuments(() => {
-        const st = sup.current();
-        return st.status === 'running' ? st.client : undefined;
-      }),
-    ),
+    vscode.workspace.registerTextDocumentContentProvider(exchangeScheme, docs),
     vscode.debug.registerDebugConfigurationProvider('*', new DebugRouting(sup, log)),
     view.onDidChangeVisibility((e) => e.visible && exchanges.schedule(0)),
   );
 
   // --- the live stream: counts, the tree, noticing that the instance went away
+  // Reconnects back off from 1 s to 30 s (reset by an event); a 401 / 403
+  // (the token changed under a running instance) is not retried.
   let live: Stream | undefined;
   let liveGen = 0;
-  const openLive = async (st: State) => {
+  let backoff = 1000;
+  const openLive = async (st: State, retry = false) => {
     const gen = ++liveGen;
     live?.close();
     live = undefined;
     if (st.status !== 'running') return;
+    if (!retry) backoff = 1000;
+    const again = () => {
+      const wait = backoff;
+      backoff = Math.min(backoff * 2, 30_000);
+      setTimeout(() => gen === liveGen && void openLive(sup.current(), true), wait);
+    };
     try {
       const s = await st.client.stream(
         '/api/stream?live=1',
-        () => exchanges.schedule(),
+        () => {
+          backoff = 1000;
+          exchanges.schedule();
+        },
         (err) => {
           if (gen !== liveGen) return;
           if (err) log(`live stream ended: ${err.message}`);
+          if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+            void vscode.window.showWarningMessage(`Peeling Machine: the API refused the token (${err.status}); the Exchanges view no longer updates live. Stop and start again.`);
+            return;
+          }
           void sup.checkAlive().then((alive) => {
-            if (alive && gen === liveGen) setTimeout(() => gen === liveGen && void openLive(sup.current()), 1000);
+            if (alive && gen === liveGen) again();
           });
         },
       );
@@ -96,6 +111,7 @@ export function activate(context: vscode.ExtensionContext): Exports {
       else s.close();
     } catch (e) {
       log(`live stream: ${(e as Error).message}`);
+      if (gen === liveGen) again();
     }
   };
   context.subscriptions.push({ dispose: () => (liveGen++, live?.close()) });
@@ -132,12 +148,21 @@ export function activate(context: vscode.ExtensionContext): Exports {
     }
     status.show();
   };
-  exchanges.onDidChangeCounts(updateStatus);
+  exchanges.onDidChangeCounts(() => {
+    updateStatus();
+    docs.refreshLive();
+  });
 
+  let shownClient: ApiClient | undefined;
   sup.onChange((st) => {
     void vscode.commands.executeCommand('setContext', 'peelingMachine.running', st.status === 'running');
-    if (st.status === 'running' || st.status === 'stopped') {
-      exchanges.setClient(st.status === 'running' ? st.client : undefined);
+    const client = st.status === 'running' ? st.client : undefined;
+    // Only a new instance (or none) resets the view and the stream; a
+    // change of the routing variables keeps them.
+    if ((st.status === 'running' || st.status === 'stopped') && client !== shownClient) {
+      shownClient = client;
+      exchanges.setClient(client);
+      docs.instanceChanged();
       void openLive(st);
     }
     terminals.update(st);
@@ -170,6 +195,11 @@ export function activate(context: vscode.ExtensionContext): Exports {
   };
 
   const start = async () => {
+    const now = sup.current().status;
+    if (now === 'starting' || now === 'stopping') {
+      void vscode.window.showInformationMessage(`Peeling Machine is ${now === 'starting' ? 'starting' : 'stopping'}; try again in a moment.`);
+      return;
+    }
     try {
       await vscode.window.withProgress(
         { location: vscode.ProgressLocation.Window, title: 'Peeling Machine: starting' },
