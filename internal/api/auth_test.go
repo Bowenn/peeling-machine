@@ -373,6 +373,18 @@ func TestLoadOrCreateToken(t *testing.T) {
 		t.Fatalf("reload: %q %v, want %q", again, err, tok)
 	}
 
+	// A token file or directory left too open is tightened when read.
+	os.Chmod(TokenPath(dir), 0o644)
+	os.Chmod(dir, 0o755)
+	if _, err := LoadOrCreateToken(dir); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]os.FileMode{TokenPath(dir): 0o600, dir: 0o700} {
+		if info, err := os.Stat(p); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s: mode %v %v, want %v", p, info.Mode().Perm(), err, want)
+		}
+	}
+
 	// A dangling symlink must fail, not recurse forever.
 	linkDir := t.TempDir()
 	if err := os.Symlink(filepath.Join(linkDir, "missing"), TokenPath(linkDir)); err != nil {

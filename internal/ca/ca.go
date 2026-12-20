@@ -45,6 +45,11 @@ func LoadOrCreate(dir string) (*CA, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("ca: mkdir %s: %w", dir, err)
 	}
+	// The directory also holds the API token: keep it private even when an
+	// older version (or the user) left it open.
+	if err := tighten(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("ca: %w", err)
+	}
 	certPath := filepath.Join(dir, rootCertName)
 	keyPath := filepath.Join(dir, rootKeyName)
 
@@ -64,6 +69,9 @@ func load(dir, certPath, keyPath string) (*CA, error) {
 	keyBytes, err := os.ReadFile(keyPath)
 	if err != nil {
 		return nil, fmt.Errorf("ca: read key: %w", err)
+	}
+	if err := tighten(keyPath, 0o600); err != nil {
+		return nil, fmt.Errorf("ca: %w", err)
 	}
 	certBlock, _ := pem.Decode(certBytes)
 	if certBlock == nil || certBlock.Type != "CERTIFICATE" {
@@ -144,6 +152,19 @@ func generate(dir, certPath, keyPath string) (*CA, error) {
 		leafKey: leafKey,
 		dir:     dir,
 	}, nil
+}
+
+// tighten sets mode on path when group or others have any access to it:
+// files from an older version, or made by hand, may be too open.
+func tighten(path string, mode os.FileMode) error {
+	st, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		return os.Chmod(path, mode)
+	}
+	return nil
 }
 
 // LeafFor returns a server TLS certificate chained to the root, valid for host.
