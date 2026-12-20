@@ -34,7 +34,7 @@ func TestParseFileAccepts(t *testing.T) {
 	if lp.Match.Host != "game.example.com:7000" || !lp.Enabled || lp.Framing.Endian != "little" {
 		t.Fatalf("normalization: %+v", lp)
 	}
-	if lp.Fields[0].Endian != "little" || lp.Fields[2].Endian != "big" {
+	if lp.Fields[0].Endian != "" || lp.Fields[1].Endian != "little" || lp.Fields[2].Endian != "big" {
 		t.Fatalf("field endian defaults: %+v", lp.Fields)
 	}
 	if ps[1].Enabled || ps[1].MaxFrame != DefaultMaxFrame || ps[1].Endian != BigEndian {

@@ -544,8 +544,12 @@ func (f *Field) validate(defEndian string, earlier map[string]string) error {
 		if has("size", f.Size != 0) || has("size_field", f.SizeField != "") {
 			return fmt.Errorf("%s has a fixed size; size and size_field do not apply", f.Type)
 		}
+		def := defEndian
+		if f.Type == TypeUint8 {
+			def = "" // one byte has no order
+		}
 		var err error
-		f.Endian, err = checkEndian(f.Endian, defEndian)
+		f.Endian, err = checkEndian(f.Endian, def)
 		return err
 	}
 	if has("endian", f.Endian != "") {
