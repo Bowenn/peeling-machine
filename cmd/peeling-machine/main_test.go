@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/bowen/peeling-machine/internal/config"
 )
 
 func TestNegativeBodyCapRefused(t *testing.T) {
@@ -39,5 +42,22 @@ func TestShutdownInParallel(t *testing.T) {
 	}
 	if !a.stopped.Load() || !b.stopped.Load() {
 		t.Fatal("returned before both stopped")
+	}
+}
+
+// Beyond loopback, the API warning names the token links only on a
+// terminal: a log (a file, docker logs, CI) would keep the token.
+func TestNonLoopbackWarningKeepsTokenOutOfLogs(t *testing.T) {
+	var buf bytes.Buffer
+	cfg := config.Config{ProxyAddr: "127.0.0.1:8080", APIAddr: "0.0.0.0:9090", CADir: "/data"}
+	warnNonLoopback(&buf, cfg, "s3cret-token")
+	out := buf.String()
+	if strings.Contains(out, "s3cret-token") || !strings.Contains(out, "WARN: API listening on 0.0.0.0:9090") || !strings.Contains(out, "peeling-machine api url --ca-dir /data") {
+		t.Fatalf("%s", out)
+	}
+	buf.Reset()
+	warnNonLoopback(&buf, config.Config{ProxyAddr: "0.0.0.0:8080"}, "s3cret-token")
+	if out := buf.String(); !strings.Contains(out, "WARN: proxy listening") || strings.Contains(out, "API") {
+		t.Fatalf("no API: %s", out)
 	}
 }

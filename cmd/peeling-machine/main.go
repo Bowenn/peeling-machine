@@ -220,10 +220,27 @@ func warnNonLoopback(w io.Writer, cfg config.Config, token string) {
 	}
 	if cfg.APIAddr != "" && !config.IsLoopbackAddr(cfg.APIAddr) {
 		fmt.Fprintf(w, "WARN: API listening on %s, beyond loopback. It serves decrypted traffic; other devices need the API token.\n", cfg.APIAddr)
+		if !isTerminal(w) {
+			// A log file, `docker logs` or a CI log would keep the token.
+			fmt.Fprintf(w, "      for a link with the token: peeling-machine api url --ca-dir %s --api-addr <this machine's address>:<port>\n", cfg.CADir)
+			return
+		}
 		for _, u := range lanGUIURLs(cfg.APIAddr, token) {
 			fmt.Fprintf(w, "      open on another device: %s\n", u)
 		}
 	}
+}
+
+// isTerminal reports whether w is a terminal, where the token links of
+// warnNonLoopback are shown to the person who started the proxy and kept
+// nowhere.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 // lanGUIURLs builds token links for a non-loopback API address. For a
