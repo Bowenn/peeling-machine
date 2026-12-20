@@ -72,7 +72,8 @@ cat ~/.peeling-machine/api-token   # same thing
   that send neither header (`curl`, older browsers) get the cookie.
 - A **non-loopback** peer (a phone after the LAN opt-in) without a valid
   cookie gets a `401` "Token required" HTML page instead of the GUI (and
-  instead of `/pair`). Opening
+  instead of `/pair`). Its form sends the pasted token back to `/pair` when
+  that was asked for, and to `/` otherwise. Opening
   `/?token=<token>` once (from any peer) exchanges the token for the session
   cookie and answers `303 See Other` to the
   same path without the `token` parameter (cleaned; a path that starts with

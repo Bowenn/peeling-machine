@@ -102,6 +102,25 @@ func TestPairAuth(t *testing.T) {
 	if strings.Contains(w.Body.String(), "<svg") {
 		t.Fatal("token page shows the QR")
 	}
+	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self'") {
+		t.Errorf("token page CSP: %q", csp)
+	}
+	// Its form sends the pasted token back to /pair, where the swap lands.
+	if !strings.Contains(w.Body.String(), `<form method="get" action="/pair">`) {
+		t.Errorf("token form doesn't return to /pair: %s", w.Body.String())
+	}
+	// Any other path goes to /, in particular ones browsers would read as
+	// another origin once they drop tabs and line breaks.
+	for _, p := range []string{"//evil.example/x", "/\\evil.example/x", "/\t/evil.example", "/\n/evil.example", "/pair/\t/x", "/exchanges"} {
+		r := httptest.NewRequest("GET", "http://x/", nil)
+		r.URL.Path = p
+		r.RemoteAddr, r.Host = lanPeer, lanHost
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if !strings.Contains(w.Body.String(), `action="/">`) {
+			t.Errorf("%q: form action not /: %s", p, w.Body.String())
+		}
+	}
 
 	// A wrong token stays out.
 	w = serve(t, s, pairReq{path: "/pair?token=nope", remote: lanPeer, host: lanHost})

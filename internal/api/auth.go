@@ -151,7 +151,7 @@ func (s *Server) guard(h http.Handler) http.Handler {
 		}
 		if q := r.URL.Query(); q.Has("token") {
 			if !s.tokenEqual(q.Get("token")) {
-				s.tokenRequired(w, "That token is not valid.")
+				s.tokenRequired(w, r, "That token is not valid.")
 				return
 			}
 			s.setSessionCookie(w, r)
@@ -171,7 +171,7 @@ func (s *Server) guard(h http.Handler) http.Handler {
 				s.setSessionCookie(w, r)
 			}
 		} else if !s.authorized(r, false) {
-			s.tokenRequired(w, "")
+			s.tokenRequired(w, r, "")
 			return
 		}
 		h.ServeHTTP(w, r)
@@ -308,17 +308,32 @@ func isLoopbackRemote(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// tokenFormTargets are the pages the token form may send the token back
+// to, so the swap lands there; any other path gets "/".
+var tokenFormTargets = map[string]bool{"/": true, "/pair": true}
+
 // tokenRequired is shown to non-loopback browsers that have no cookie yet.
-// It's plain server-rendered HTML so it works without the GUI bundle.
-func (s *Server) tokenRequired(w http.ResponseWriter, msg string) {
+// It's plain server-rendered HTML so it works without the GUI bundle. The
+// form submits to the page that was asked for when it is one of
+// tokenFormTargets (/pair), else to /.
+func (s *Server) tokenRequired(w http.ResponseWriter, r *http.Request, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	// The pasted token may only go to this origin.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	w.WriteHeader(http.StatusUnauthorized)
 	extra := ""
 	if msg != "" {
 		extra = `<p class="err">` + html.EscapeString(msg) + `</p>`
 	}
-	fmt.Fprintf(w, tokenPage, extra)
+	// A fixed list, never the request path: browsers drop tabs and line
+	// breaks from URLs, so a reflected "/%09/evil.example" would become
+	// "//evil.example" and send the pasted token to another host.
+	action := "/"
+	if tokenFormTargets[r.URL.Path] {
+		action = r.URL.Path
+	}
+	fmt.Fprintf(w, tokenPage, extra, action)
 }
 
 const tokenPage = `<!doctype html>
@@ -332,6 +347,6 @@ button{margin-top:.6em;font:inherit;padding:.4em 1em}.err{color:#c33}</style></h
 <p>This device is not on the same machine as Peeling Machine, so it needs the API token once.
 Open the link printed by <code>peeling-machine api url</code> on the host machine, or paste the
 output of <code>peeling-machine api token</code> here:</p>
-<form method="get" action="/"><input name="token" type="password" autocomplete="off" autofocus>
+<form method="get" action="%s"><input name="token" type="password" autocomplete="off" autofocus>
 <button type="submit">Continue</button></form></body></html>
 `
