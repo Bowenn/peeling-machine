@@ -30,6 +30,7 @@ type fakeReplayer struct {
 
 type sentReq struct {
 	method, url string
+	host        string // req.Host: the Host line
 	header      http.Header
 	body        string
 	replayOf    uint64
@@ -49,7 +50,7 @@ func (f *fakeReplayer) Replay(req *http.Request, replayOf uint64) *capture.Excha
 		}
 	}
 	f.mu.Lock()
-	f.sent = append(f.sent, sentReq{req.Method, req.URL.String(), req.Header.Clone(), string(body), replayOf})
+	f.sent = append(f.sent, sentReq{req.Method, req.URL.String(), req.Host, req.Header.Clone(), string(body), replayOf})
 	f.mu.Unlock()
 	ex := f.store.Begin(req.URL.Scheme, req)
 	f.store.SetReqBody(ex, body, 1<<20)
@@ -332,6 +333,58 @@ func TestReplayThroughRedirectingRewrite(t *testing.T) {
 	res = call(t, cs, "replay_exchange", map[string]any{"id": id})
 	if got := a.replayer.last(t); res.IsError || got.header.Get("Authorization") != "" || got.header.Get("Cookie") != "" {
 		t.Errorf("replay after the agent's own redirect: %+v\n%s", got, text(res))
+	}
+}
+
+// A Host header moves a request as surely as a url does: the proxy sends
+// it to the URL's address but the origin serves the Host's site (another
+// virtual host on a CDN). The redacted headers stay behind then too.
+func TestHostHeaderCountsAsAnotherOrigin(t *testing.T) {
+	a := newActionAPI(t)
+	cs := writeSession(t, a, true)
+	id := a.add(exSpec{
+		method: "GET", url: "https://api.example.com/v1/me",
+		reqH: http.Header{"Authorization": {"Bearer real-secret"}, "Cookie": {"sid=real"}, "Accept": {"*/*"}}, status: 200,
+	})
+	host := func(v string) []map[string]string { return []map[string]string{{"name": "Host", "value": v}} }
+
+	res := call(t, cs, "resend_exchange", map[string]any{"id": id, "set_headers": host("evil.example.net")})
+	got := a.replayer.last(t)
+	if res.IsError || got.host != "evil.example.net" || got.header.Get("Authorization") != "" || got.header.Get("Cookie") != "" ||
+		got.header.Get("Accept") != "*/*" || !strings.Contains(text(res), "Left out Authorization, Cookie") {
+		t.Fatalf("resend with another Host: %+v\n%s", got, text(res))
+	}
+	for _, same := range []string{"api.example.com", "API.example.com:443"} {
+		res = call(t, cs, "resend_exchange", map[string]any{"id": id, "set_headers": host(same)})
+		if got = a.replayer.last(t); res.IsError || got.header.Get("Authorization") != "Bearer real-secret" || strings.Contains(text(res), "Left out") {
+			t.Errorf("resend with Host %q: %+v\n%s", same, got, text(res))
+		}
+	}
+	// Against the new url, not the captured one.
+	res = call(t, cs, "resend_exchange", map[string]any{"id": id, "url": "https://api.example.com/v2/me", "set_headers": host("evil.example.net")})
+	if got = a.replayer.last(t); res.IsError || got.header.Get("Authorization") != "" {
+		t.Errorf("resend with a url and another Host: %+v\n%s", got, text(res))
+	}
+	set := append(host("evil.example.net"), map[string]string{"name": "Authorization", "value": "Bearer agent-token"})
+	res = call(t, cs, "resend_exchange", map[string]any{"id": id, "set_headers": set})
+	if got = a.replayer.last(t); res.IsError || got.header.Get("Authorization") != "Bearer agent-token" || got.header.Get("Cookie") != "" {
+		t.Errorf("resend with another Host and own token: %+v\n%s", got, text(res))
+	}
+
+	rec := &holdRec{}
+	secret := capture.Header{{"Host", "api.example.com"}, {"Authorization", "Bearer real-secret"}, {"Cookie", "sid=1"}, {"Accept", "*/*"}}
+	hid, ch := a.hold(t, rec, "h", secret)
+	out := structured[HoldResult](t, call(t, cs, "release_held", map[string]any{"id": hid, "set_headers": host("evil.example.net")}))
+	d := recv(t, ch)
+	if !slices.Equal(out.DroppedHeaders, []string{"Authorization", "Cookie"}) || d.Edit == nil || d.Edit.Headers == nil ||
+		!slices.Equal(*d.Edit.Headers, capture.Header{{"Accept", "*/*"}, {"Host", "evil.example.net"}}) {
+		t.Fatalf("release with another Host: %+v %+v", out, d.Edit)
+	}
+	hid, ch = a.hold(t, rec, "h2", secret)
+	out = structured[HoldResult](t, call(t, cs, "release_held", map[string]any{"id": hid, "set_headers": host("api.example.com:443")}))
+	if d = recv(t, ch); len(out.DroppedHeaders) != 0 || d.Edit == nil || d.Edit.Headers == nil ||
+		!slices.Equal(*d.Edit.Headers, capture.Header{{"Authorization", "Bearer real-secret"}, {"Cookie", "sid=1"}, {"Accept", "*/*"}, {"Host", "api.example.com:443"}}) {
+		t.Fatalf("release with the same Host: %+v %+v", out, d.Edit)
 	}
 }
 

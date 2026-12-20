@@ -92,7 +92,7 @@ func registerActionTools(s *mcp.Server, h *handlers, allowWrite bool) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "resend_exchange",
 		Annotations: write("Edit and resend an exchange", false, false, true),
-		Description: `Send an edited copy of a captured request and show the response: start from exchange id and change only what you give (method, absolute url, set_headers to add or replace headers, remove_headers, body as UTF-8 text or body_base64). Headers you leave alone keep their real captured values, including redacted ones, except when url or an enabled rewrite rule sends the request to another origin or Host: then the redacted headers you did not set are left out (the result says which). The result is captured as a new exchange with replay_of set to id.`,
+		Description: `Send an edited copy of a captured request and show the response: start from exchange id and change only what you give (method, absolute url, set_headers to add or replace headers, remove_headers, body as UTF-8 text or body_base64). Headers you leave alone keep their real captured values, including redacted ones, except when url, a Host in set_headers or an enabled rewrite rule sends the request to another origin or Host: then the redacted headers you did not set are left out (the result says which). The result is captured as a new exchange with replay_of set to id.`,
 		InputSchema: mustSchema[ResendInput](func(s *jsonschema.Schema) { limits(s, "id", 1, 0) }),
 	}, h.resend)
 
@@ -124,7 +124,7 @@ func registerActionTools(s *mcp.Server, h *handlers, allowWrite bool) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "release_held",
 		Annotations: write("Release a held exchange", false, false, true),
-		Description: `Let one held exchange continue (id from list_held), optionally edited: method and url (request phase), status (response phase), set_headers / remove_headers, body or body_base64 (both phases). Headers you leave alone keep their real values. Without a body edit a held response keeps streaming. Returns once the proxy has handed the exchange on (request written upstream / response written to the client), or after 10 s.`,
+		Description: `Let one held exchange continue (id from list_held), optionally edited: method and url (request phase), status (response phase), set_headers / remove_headers, body or body_base64 (both phases). Headers you leave alone keep their real values, except when url or a Host in set_headers sends the request to another origin or Host: then the redacted headers you did not set are left out (dropped_headers says which). Without a body edit a held response keeps streaming. Returns once the proxy has handed the exchange on (request written upstream / response written to the client), or after 10 s.`,
 		InputSchema: mustSchema[ReleaseInput](func(s *jsonschema.Schema) { limits(s, "id", 1, 0) }),
 	}, h.release)
 
@@ -271,9 +271,10 @@ type HoldResult struct {
 	Phase      string `json:"phase"`
 	Outcome    string `json:"outcome" jsonschema:"released, edited or aborted"`
 	HandedOff  bool   `json:"handed_off" jsonschema:"false when the proxy did not hand the exchange on within 10 s"`
-	// DroppedHeaders: release_held with a url on another origin leaves out
-	// the redacted headers the agent did not set itself.
-	DroppedHeaders []string `json:"dropped_headers,omitempty" jsonschema:"sensitive headers left out because the url moved the request to another origin; give them in set_headers to send them"`
+	// DroppedHeaders: release_held with a url on another origin, or a Host
+	// header for another host, leaves out the redacted headers the agent
+	// did not set itself.
+	DroppedHeaders []string `json:"dropped_headers,omitempty" jsonschema:"sensitive headers left out because url or a Host header moved the request to another origin or Host; give them in set_headers to send them"`
 }
 
 type OrderInput struct {
@@ -451,6 +452,10 @@ func (h *handlers) resend(ctx context.Context, _ *mcp.CallToolRequest, in Resend
 			why = "are not sent to another origin"
 		}
 	}
+	if len(dropped) == 0 && hostMoves(in.SetHeaders, rr.URL) {
+		rr.Headers, dropped = h.dropSensitive(rr.Headers, in.SetHeaders)
+		why = "are not sent to another Host"
+	}
 	if len(dropped) == 0 {
 		// A rewrite rule can move the request just as well as url can.
 		ids, err := h.redirectingRules(ctx, rr.Method, rr.URL)
@@ -580,6 +585,29 @@ func originOf(raw string) string {
 func sameOrigin(a, b string) bool {
 	oa := originOf(a)
 	return oa != "" && oa == originOf(b)
+}
+
+// hostMoves reports whether set gives a Host header naming another host
+// than rawURL's. The request then still goes to rawURL's address, but the
+// API and the proxy send that Host (buildReplayRequest, applyRequestEdit),
+// so another site on the same address answers it: another virtual host on
+// a CDN, say. A value that is not a plain host[:port] counts as another.
+func hostMoves(set []NameValue, rawURL string) bool {
+	for _, nv := range set {
+		if !strings.EqualFold(strings.TrimSpace(nv.Name), "Host") {
+			continue
+		}
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			return true
+		}
+		v := strings.TrimSpace(nv.Value)
+		hu, err := url.Parse(u.Scheme + "://" + v)
+		if err != nil || hu.Host != v || !sameOrigin(rawURL, hu.String()) {
+			return true
+		}
+	}
+	return false
 }
 
 // dropSensitive removes the headers the redactor hides, except those the
@@ -782,7 +810,11 @@ func (h *handlers) release(ctx context.Context, _ *mcp.CallToolRequest, in Relea
 				return nil, HoldResult{}, err
 			}
 			hd := editHeaders(it.Headers, in.SetHeaders, in.RemoveHeaders)
-			if newOrigin && !sameOrigin(it.URL, in.URL) {
+			target := it.URL
+			if in.URL != "" {
+				target = in.URL
+			}
+			if newOrigin && !sameOrigin(it.URL, in.URL) || hostMoves(in.SetHeaders, target) {
 				hd, dropped = h.dropSensitive(hd, in.SetHeaders)
 			}
 			if len(in.SetHeaders) > 0 || len(in.RemoveHeaders) > 0 || len(dropped) > 0 {
