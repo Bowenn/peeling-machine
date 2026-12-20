@@ -98,7 +98,7 @@ binary as `command` if the client can't find it.
 
 | Flag | Env | Default | Purpose |
 | --- | --- | --- | --- |
-| `--api-url` | `PEELING_MACHINE_API_URL` | `http://127.0.0.1:9090` | the running instance's API (`--api-addr` there); a bare `host:port` works too |
+| `--api-url` | `PEELING_MACHINE_API_URL` | `http://127.0.0.1:9090` | the running instance's API (`--api-addr` there); a bare `host:port` works too. The MCP server talks to it directly, ignoring `HTTP_PROXY` / `HTTPS_PROXY` |
 | `--ca-dir` | `PEELING_MACHINE_CA_DIR` | `~/.peeling-machine` | where to read `api-token`: the `--ca-dir` the running instance uses |
 | | `PEELING_MACHINE_API_TOKEN` | *(none)* | the token itself, instead of reading the file |
 | `--mcp-allow-write` | | off | also list the [write tools](#write-tools---mcp-allow-write): the agent can send requests and change breakpoints, held requests and rewrite rules. Logs a warning on start |
@@ -257,7 +257,7 @@ agent. They call the same API endpoints as the GUI
 | Tool | Arguments | What it does |
 | --- | --- | --- |
 | `replay_exchange` | `id`, `allow_truncated` | send a captured request again, unchanged (except redacted headers a redirecting rewrite rule would carry elsewhere, see below); shows the new exchange's response |
-| `resend_exchange` | `id`, `method`, `url`, `set_headers`, `remove_headers`, `body` / `body_base64`, `allow_truncated` | edit and resend: only what you give changes |
+| `resend_exchange` | `id`, `method`, `url`, `set_headers`, `remove_headers`, `body` / `body_base64`, `allow_truncated` | edit and resend: only what you give changes. Both tools refuse `tcp` / `udp` exchanges |
 | `create_breakpoint` | `phase`, `host`, `path`, `method`, `timeout_ms`, `name`, `enabled` | add a breakpoint rule |
 | `update_breakpoint` | `id` + any rule field | change only the given fields |
 | `delete_breakpoint` | `id` | remove a rule (its holds stay held) |
@@ -279,6 +279,11 @@ sent literally. Two limits keep this from becoming a way to read secrets:
 - When `url` moves a resend or a held request to **another origin** (scheme,
   host or port), the redacted headers are left out unless the agent sets
   them itself; the result says which (`dropped_headers` for `release_held`).
+  A `Host` in `set_headers` that names another host counts the same: the
+  request still goes to the URL's address, but another site there would
+  answer it. With a `url` on another origin, the captured or held `Host`
+  header is left out too (unless the agent sets `Host`), so it can't keep
+  the old site.
 - A **rewrite rule** can move a request just as well, so before
   `replay_exchange` and `resend_exchange` send anything the MCP server reads
   the rules (`GET /api/rewrites`). If an enabled rule may match the request
@@ -293,7 +298,7 @@ sent literally. Two limits keep this from becoming a way to read secrets:
   only covers this server's own calls. (`replay_exchange` therefore sends
   through `POST /api/replay` when redaction is on.)
 - `put_rewrite_rules` puts a masked value back only for an existing rule
-  (same id, header name and mask) whose match is unchanged, and only when no
+  (same id, header name, phase and mask) whose match is unchanged, and only when no
   rule's `rewrite-url` or `Host` actions changed. Otherwise the agent must
   give the real value.
 
