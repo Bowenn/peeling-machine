@@ -234,3 +234,33 @@ func TestTunnelExpectContinue(t *testing.T) {
 		}
 	})
 }
+
+// A held response edited to a status that cannot carry a body loses the
+// body and its Content-Length, and the connection stays usable.
+func TestResponseEditToBodilessStatus(t *testing.T) {
+	forBoth(t, func(t *testing.T, tlsOrigin bool) {
+		for _, status := range []int{http.StatusNoContent, http.StatusNotModified} {
+			o := newRecordingOrigin(t, tlsOrigin)
+			r := newHoldRig(t, o.Server, time.Minute)
+			r.rule(t, breakpoint.Rule{Phase: breakpoint.PhaseResponse, Path: "/r"})
+			c := openTunnelOrPlain(t, r, o.Server)
+			c.head("GET", "/r")
+			item := r.waitHeld(t, 1)[0]
+			if _, err := r.bp.Release(item.ID, &breakpoint.Edit{Status: status}); err != nil {
+				t.Fatal(err)
+			}
+			resp, _ := c.response(t)
+			if resp.StatusCode != status || resp.Header.Get("Content-Length") != "" {
+				t.Fatalf("%d: got %d, Content-Length %q", status, resp.StatusCode, resp.Header.Get("Content-Length"))
+			}
+			c.head("GET", "/next")
+			if resp, body := c.response(t); resp.StatusCode != 200 || body != "origin:/next" {
+				t.Fatalf("next: %d %q", resp.StatusCode, body)
+			}
+			ex := captured(t, r.store, item.ExchangeID)
+			if ex.Status != status || len(ex.RespBody) != 0 {
+				t.Fatalf("capture: %d %q", ex.Status, ex.RespBody)
+			}
+		}
+	})
+}

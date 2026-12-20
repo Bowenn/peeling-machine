@@ -220,7 +220,8 @@ func applyRequestEdit(req *http.Request, e *breakpoint.Edit, upgrade bool) (stri
 
 // applyResponseEdit applies a validated edit to resp. A replaced body drops
 // the upstream body (the read-ahead goroutine stops) and gets an exact
-// Content-Length; otherwise the original length (or chunking) is kept.
+// Content-Length; otherwise the original length (or chunking) is kept. A
+// status that cannot carry a body (1xx, 204, 304) gets none, and no length.
 func applyResponseEdit(resp *http.Response, e *breakpoint.Edit) {
 	if e.Status != 0 {
 		resp.StatusCode = e.Status
@@ -236,6 +237,14 @@ func applyResponseEdit(resp *http.Response, e *breakpoint.Edit) {
 			}
 		}
 		resp.Header = h
+	}
+	if !bodyAllowed(http.MethodGet, resp.StatusCode) {
+		resp.Body.Close()
+		resp.Body = http.NoBody
+		resp.ContentLength = 0
+		resp.TransferEncoding = nil
+		resp.Header.Del("Content-Length")
+		return
 	}
 	if e.Body != nil {
 		resp.Body.Close()
