@@ -471,7 +471,7 @@ function SearchMenu({
               <span className="fb-item-query mono">{s.query}</span>
             </button>
             <PinButton action={{ type: 'apply-filter', name: s.name }} />
-            <button className="fb-item-x" onClick={() => history.remove(s.name)} title={`Delete "${s.name}"`}>
+            <button className="fb-item-x" onClick={() => history.remove(s.name)} title={`Delete "${s.name}"`} aria-label={`Delete saved filter "${s.name}"`}>
               ×
             </button>
           </div>

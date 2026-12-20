@@ -26,7 +26,7 @@ function Modal({ title, right, onClose, width, children }: { title: string; righ
   }, [onClose]);
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal sc-modal" style={{ maxWidth: width }} role="dialog" aria-label={title}>
+      <div className="modal sc-modal" style={{ maxWidth: width }} role="dialog" aria-modal="true" aria-label={title}>
         <div className="sc-mhead">
           <span className="sc-mtitle">{title}</span>
           <span className="sc-sp" />

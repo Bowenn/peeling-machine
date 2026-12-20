@@ -181,7 +181,7 @@ export function RulesPanel({ open, onClose, selected }: Props) {
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !dirty && onClose()}>
-      <div className="modal rules-modal" role="dialog" aria-label="Rewrite rules">
+      <div className="modal rules-modal" role="dialog" aria-modal="true" aria-label="Rewrite rules">
         <div className="rules-head">
           <h2 className="modal-title">Rewrite rules</h2>
           <span className="dim rules-source" title={saved?.path}>
@@ -366,6 +366,7 @@ function RuleRow({
             disabled={busy}
             onChange={(e) => onToggle(e.target.checked)}
             title={rule.enabled ? 'Disable (saves now)' : 'Enable (saves now)'}
+            aria-label="Rule enabled (saves now)"
           />
         </td>
         <td>
@@ -417,22 +418,24 @@ function RuleRow({
           <button
             className="icon-btn"
             title={expanded ? 'Collapse' : 'Edit headers and actions'}
+            aria-label={expanded ? 'Collapse' : 'Edit headers and actions'}
             onClick={onExpand}
           >
             {expanded ? '▾' : '✎'}
           </button>
-          <button className="icon-btn" title="Move up" disabled={index === 0} onClick={() => onMove(-1)}>
+          <button className="icon-btn" title="Move up" aria-label="Move up" disabled={index === 0} onClick={() => onMove(-1)}>
             ↑
           </button>
           <button
             className="icon-btn"
             title="Move down"
+            aria-label="Move down"
             disabled={index === count - 1}
             onClick={() => onMove(1)}
           >
             ↓
           </button>
-          <button className="icon-btn" title="Delete" onClick={onRemove}>
+          <button className="icon-btn" title="Delete" aria-label="Delete rule" onClick={onRemove}>
             ×
           </button>
         </td>
@@ -481,6 +484,7 @@ function RuleDetail({ rule, onChange }: { rule: RewriteRule; onChange: (r: Rewri
             <button
               className="icon-btn"
               title="Remove"
+              aria-label="Remove header"
               onClick={() => setHeaders(headers.filter((_, j) => j !== i))}
             >
               ×
@@ -614,6 +618,7 @@ function ActionEditor({
       {a.type === 'return-status' && (
         <input
           className="rules-status"
+          aria-label="Status code"
           inputMode="numeric"
           value={a.status || ''}
           onChange={(e) => set({ status: num(e.target.value) })}
@@ -638,7 +643,7 @@ function ActionEditor({
       )}
       <span className="spacer" />
       {onRemove && (
-        <button className="icon-btn" title="Remove action" onClick={onRemove}>
+        <button className="icon-btn" title="Remove action" aria-label="Remove action" onClick={onRemove}>
           ×
         </button>
       )}
