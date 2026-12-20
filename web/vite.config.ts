@@ -75,11 +75,13 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         // React in its own chunk keeps the app chunk under Vite's 500 kB
         // warning, and it changes far less often than the app.
-        manualChunks: { react: ['react', 'react-dom', 'react-dom/client'] },
+        codeSplitting: {
+          groups: [{ name: 'react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ }],
+        },
       },
     },
   },
