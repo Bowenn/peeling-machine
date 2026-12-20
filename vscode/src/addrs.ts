@@ -159,3 +159,13 @@ export function nonLoopback(a: Addrs): string[] {
 export function portOf(addr: string): string {
   return splitHostPort(addr)?.port ?? '';
 }
+
+/**
+ * guiUrl is the GUI's address with a filter in ?q= (the GUI's own URL
+ * form, web/src/filterState.ts), percent-encoded so that &, #, + and %
+ * in the filter survive.
+ */
+export function guiUrl(base: string, filter: string): string {
+  const b = base.replace(/\/+$/, '') + '/';
+  return filter ? `${b}?q=${encodeURIComponent(filter)}` : b;
+}

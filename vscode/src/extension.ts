@@ -9,7 +9,7 @@
 
 import * as os from 'node:os';
 import * as vscode from 'vscode';
-import { portOf } from './addrs';
+import { guiUrl, portOf } from './addrs';
 import { ApiError, Stream } from './api';
 import { Shell, shells } from './args';
 import { Exchange, label } from './exchange';
@@ -278,8 +278,18 @@ export function activate(context: vscode.ExtensionContext): Exports {
     if (!st) return;
     // The GUI page needs no token from a loopback browser: a top-level
     // navigation gets the session cookie (internal/api/auth.go).
-    const ext = await vscode.env.asExternalUri(guiUri(st.candidate.addrs.api_url!, exchanges.filter));
-    await vscode.env.openExternal(ext);
+    // asExternalUri forwards the port when VS Code runs remotely. Only the
+    // base goes through vscode.Uri: its toString() encodes the "=" of a
+    // query and openExternal passes "&", "#" and "+" on raw, so the filter
+    // is added to the string. openExternal opens a string as it is (its
+    // implementation takes one); a Uri is the fallback.
+    const base = await vscode.env.asExternalUri(vscode.Uri.parse(st.candidate.addrs.api_url! + '/'));
+    const url = guiUrl(base.toString(true), exchanges.filter);
+    try {
+      await vscode.env.openExternal(url as unknown as vscode.Uri);
+    } catch {
+      await vscode.env.openExternal(vscode.Uri.parse(url));
+    }
   };
 
   const copyEnv = async () => {
@@ -364,7 +374,7 @@ export function activate(context: vscode.ExtensionContext): Exports {
   reg('peelingMachine.openGui', openGui);
   reg('peelingMachine.filter', filter);
   reg('peelingMachine.clearFilter', () => exchanges.setFilter(''));
-  reg('peelingMachine.refresh', () => exchanges.refresh());
+  reg('peelingMachine.refresh', () => exchanges.refresh(true));
   reg('peelingMachine.openExchange', openExchange);
   reg('peelingMachine.replay', replay);
   reg('peelingMachine.copyEnv', copyEnv);
@@ -383,12 +393,6 @@ export function activate(context: vscode.ExtensionContext): Exports {
 
 export async function deactivate(): Promise<void> {
   await supervisor?.dispose();
-}
-
-/** guiUri is the GUI's address with the filter in ?q= (the GUI's own URL form). */
-export function guiUri(apiUrl: string, filter: string): vscode.Uri {
-  const base = apiUrl.replace(/\/+$/, '') + '/';
-  return vscode.Uri.parse(filter ? `${base}?q=${encodeURIComponent(filter)}` : base, true);
 }
 
 function idOf(arg: unknown): number | undefined {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultAddrs, dialAddr, isLoopbackHost, nonLoopback, parseAddrs, portOf, splitHostPort } from '../src/addrs';
+import { defaultAddrs, dialAddr, guiUrl, isLoopbackHost, nonLoopback, parseAddrs, portOf, splitHostPort } from '../src/addrs';
 
 // What `run --addr-file` writes (docs/ci.md, "The address file").
 const file = {
@@ -90,5 +90,17 @@ describe('addresses', () => {
     expect(nonLoopback(file)).toEqual([]);
     expect(nonLoopback({ ...file, api_url: 'http://192.168.1.2:9090' })).toEqual(['http://192.168.1.2:9090']);
     expect(nonLoopback({ ...file, proxy_url: 'http://[::1]:1', api_url: 'http://localhost:2' })).toEqual([]);
+  });
+});
+
+describe('guiUrl', () => {
+  it.each(['host:*.example.com status:4xx,5xx', 'a&b=c #x 100%', 'path:/a+b', 'ünï'])('keeps %j intact in ?q=', (q) => {
+    const u = new URL(guiUrl('http://127.0.0.1:9090', q));
+    expect(u.pathname).toBe('/');
+    expect(u.searchParams.get('q')).toBe(q);
+  });
+
+  it('is the bare GUI address without a filter', () => {
+    expect(guiUrl('http://127.0.0.1:9090/', '')).toBe('http://127.0.0.1:9090/');
   });
 });
