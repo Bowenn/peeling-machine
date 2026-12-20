@@ -198,3 +198,39 @@ func TestMockedStalledUploadInTunnel(t *testing.T) {
 	}
 	c.closed(t)
 }
+
+// A tunneled request with Expect: 100-continue gets its 100 from the
+// proxy, which needs the body to go on; Expect is not sent upstream.
+func TestTunnelExpectContinue(t *testing.T) {
+	forBoth(t, func(t *testing.T, tlsOrigin bool) {
+		o := newRecordingOrigin(t, tlsOrigin)
+		r := newRewriteRig(t, o.Server, 1024, "")
+		c := openTunnel(t, r, o.Server)
+		c.head("POST", "/up", "Content-Length: 5", "Expect: 100-continue")
+		_ = c.conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		resp, err := http.ReadResponse(c.br, nil)
+		if err != nil || resp.StatusCode != http.StatusContinue {
+			t.Fatalf("want 100 Continue: %v %v", resp, err)
+		}
+		_, _ = io.WriteString(c.conn, "hello")
+		resp, body := c.response(t)
+		if resp.StatusCode != 200 || body != "origin:/up" {
+			t.Fatalf("response %d %q", resp.StatusCode, body)
+		}
+		o.mu.Lock()
+		got, expect := o.body, o.last.Header.Get("Expect")
+		o.mu.Unlock()
+		if got != "hello" || expect != "" {
+			t.Fatalf("origin saw body %q, Expect %q", got, expect)
+		}
+		ex := waitForCapture(t, r.store, 1)[0]
+		if string(ex.ReqBody) != "hello" {
+			t.Fatalf("captured body %q", ex.ReqBody)
+		}
+		// The tunnel goes on.
+		c.head("GET", "/next")
+		if resp, body := c.response(t); resp.StatusCode != 200 || body != "origin:/next" {
+			t.Fatalf("next: %d %q", resp.StatusCode, body)
+		}
+	})
+}

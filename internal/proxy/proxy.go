@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -252,6 +253,14 @@ func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authori
 		req.RequestURI = ""
 		var tb *tunnelBody // nil for a request without a body
 		if req.Body != http.NoBody {
+			if expectsContinue(req) {
+				// The client sends the body only after this, and the capture
+				// peek is about to read it (net/http's server answers the
+				// same on the plain path).
+				if _, err := io.WriteString(conn, "HTTP/1.1 100 Continue\r\n\r\n"); err != nil {
+					return
+				}
+			}
 			tb = &tunnelBody{rc: req.Body, length: req.ContentLength}
 			req.Body = tb
 		}
@@ -261,6 +270,8 @@ func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authori
 		if berr != nil {
 			return
 		}
+		// Answered above (or moot without a body); the capture keeps it.
+		req.Header.Del("Expect")
 		resp, plan, err := s.requestPhase(ex, req, upgrade)
 		if errors.Is(err, errHoldAborted) {
 			return // closing the conn is the abort
@@ -316,6 +327,12 @@ func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authori
 			return
 		}
 	}
+}
+
+// expectsContinue reports whether req waits for a 100 Continue before
+// sending its body.
+func expectsContinue(req *http.Request) bool {
+	return req.ProtoAtLeast(1, 1) && strings.EqualFold(strings.TrimSpace(req.Header.Get("Expect")), "100-continue")
 }
 
 // writeStreamedResponse relays resp to the decrypted client conn as HTTP/1.1,
