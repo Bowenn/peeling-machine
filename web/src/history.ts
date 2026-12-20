@@ -148,20 +148,34 @@ export function useHistoryPages(live: Exchange[], model: FilterModel): HistorySt
   // Count what is older than the live list, until a page is loaded. The
   // floor moves with every trim under heavy traffic, so re-counting is
   // throttled (PROBE_EVERY_MS); a new filter is counted after a short pause.
+  // A floor change only reschedules the timer (to the same instant): it
+  // must not abort a count in flight, or under steady traffic none would
+  // ever land. A newer count, a new filter or loading a page aborts it.
   const probing = p.anchor == null;
   const lastProbe = useRef(0);
   const keyChanged = useRef(0);
+  const probeCtl = useRef<AbortController | null>(null);
   useEffect(() => {
     keyChanged.current = Date.now();
   }, [key, epoch]);
+  useEffect(
+    () => () => {
+      probeCtl.current?.abort();
+      probeCtl.current = null;
+    },
+    [key, probing, epoch],
+  );
   useEffect(() => {
     if (!probing) return;
-    const ctl = new AbortController();
     const at = Math.max(lastProbe.current + PROBE_EVERY_MS, keyChanged.current + PROBE_DEBOUNCE_MS);
     const t = window.setTimeout(() => {
       lastProbe.current = Date.now();
-      searchExchanges(filter, { beforeId: floor ?? undefined, limit: 1 }, ctl.signal).then(
+      probeCtl.current?.abort();
+      const ctl = new AbortController();
+      probeCtl.current = ctl;
+      searchExchanges(filter, { beforeId: latest.current.floor ?? undefined, limit: 1 }, ctl.signal).then(
         (page) =>
+          !ctl.signal.aborted &&
           setPages((cur) =>
             cur.key === key && cur.p.anchor == null
               ? { key, p: { ...cur.p, remaining: page.total, store: page.store } }
@@ -172,10 +186,7 @@ export function useHistoryPages(live: Exchange[], model: FilterModel): HistorySt
         },
       );
     }, Math.max(0, at - Date.now()));
-    return () => {
-      window.clearTimeout(t);
-      ctl.abort();
-    };
+    return () => window.clearTimeout(t);
   }, [key, floor, probing, epoch]);
 
   const loadOlder = useCallback(() => {
