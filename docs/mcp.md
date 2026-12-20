@@ -105,7 +105,9 @@ binary as `command` if the client can't find it.
 | `--mcp-show-secrets` | | off | show sensitive header values instead of redacting them (see [Security](#security)) |
 | `--mcp-redact-header` | | *(none)* | another header to redact; repeat it or comma-separate names |
 
-The flag wins over its environment variable. The token file is read on every
+The flag wins over its environment variable. `PEELING_MACHINE_API_TOKEN`, when
+set, wins over the token file, also over the file of an explicit `--ca-dir`
+(unset it when pointing at a second instance). The token file is read on every
 request, so rotating the token (delete the file, restart Peeling Machine) needs
 no restart of the MCP server.
 
@@ -238,8 +240,10 @@ tell why a request is stuck or answered by a mock:
 
 - `list_breakpoints`: the breakpoint rules and the default hold timeout.
 - `list_held`: exchanges paused at a breakpoint right now, oldest first:
-  hold id, exchange id (for `get_exchange`), phase, method, URL, status,
-  the headers as they will be forwarded (redacted), body size, expiry.
+  hold id, exchange id (for `get_exchange`), the rule that made it, phase,
+  method, URL, status, the headers as they will be forwarded (redacted), body
+  size and whether the body is complete, truncated or not allowed for the
+  status, when it was held and when it expires.
 - `get_rewrite_rules`: the rewrite rules (see [`rewrites.md`](rewrites.md))
   and their `version`. Values of redacted headers in `set-header` actions
   and header matches are masked.
@@ -263,8 +267,8 @@ agent. They call the same API endpoints as the GUI
 | `put_rewrite_rules` | `rules`, `version` | replace the whole rule list; fails if the rules changed since `version` |
 
 Write results are redacted like reads: a replay shows its response as
-`get_exchange` would, `release_held` and `put_rewrite_rules` mask the same
-headers.
+`get_exchange` would, and `put_rewrite_rules` masks the same headers as
+`get_rewrite_rules` (`release_held` returns no headers).
 
 **Edits keep secrets the agent never saw.** Header edits are merged on the
 MCP server against the real captured or held headers, so a header the agent
@@ -283,8 +287,10 @@ sent literally. Two limits keep this from becoming a way to read secrets:
   type this side does not know), the redacted headers are left out the same
   way and the result names the rule. The check leans to leaving them out:
   only a rule's method and host are compared, not its path or header match.
-  Neither tool sends while `put_rewrite_rules` is running, so a rule cannot
-  change between the check and the send. (`replay_exchange` therefore sends
+  Neither tool sends while this MCP server's `put_rewrite_rules` is running,
+  so the agent cannot change a rule between the check and the send. The GUI,
+  another MCP server or an edit of the `--rewrites` file still can: the check
+  only covers this server's own calls. (`replay_exchange` therefore sends
   through `POST /api/replay` when redaction is on.)
 - `put_rewrite_rules` puts a masked value back only for an existing rule
   (same id, header name and mask) whose match is unchanged, and only when no
