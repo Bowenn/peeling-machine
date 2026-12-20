@@ -20,6 +20,7 @@ import (
 	"github.com/bowen/peeling-machine/internal/breakpoint"
 	"github.com/bowen/peeling-machine/internal/ca"
 	"github.com/bowen/peeling-machine/internal/capture"
+	"github.com/bowen/peeling-machine/internal/decode"
 	"github.com/bowen/peeling-machine/internal/rewrite"
 	"github.com/bowen/peeling-machine/web"
 )
@@ -37,6 +38,10 @@ type Server struct {
 	Replayer Replayer
 	// Rewrites backs /api/rewrites; nil makes it 503.
 	Rewrites *rewrite.Manager
+	// Protocols backs /api/protocols and decodes tcp exchanges on
+	// GET /api/exchanges/{id}?decode=1; nil makes /api/protocols 503 and
+	// decodes nothing.
+	Protocols *decode.Manager
 	// BodyCap caps each body of an imported HAR entry, like the proxy's
 	// --body-cap caps captures; 0 keeps imported bodies whole.
 	BodyCap int64
@@ -80,6 +85,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/held/{id}/abort", s.abortHeld)
 	mux.HandleFunc("GET /api/rewrites", s.getRewrites)
 	mux.HandleFunc("PUT /api/rewrites", s.putRewrites)
+	mux.HandleFunc("GET /api/protocols", s.getProtocols)
+	mux.HandleFunc("PUT /api/protocols", s.putProtocols)
 	mux.HandleFunc("GET /api/stream", s.streamExchanges)
 	mux.HandleFunc("GET /api/ca", s.downloadCA)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -249,7 +256,7 @@ func (s *Server) getExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if wantDecode(r) {
-		writeJSON(w, http.StatusOK, withDecoded(ex))
+		writeJSON(w, http.StatusOK, s.withDecoded(ex))
 		return
 	}
 	writeJSON(w, http.StatusOK, ex)

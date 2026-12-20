@@ -30,6 +30,7 @@ import (
 	"github.com/bowen/peeling-machine/internal/ca"
 	"github.com/bowen/peeling-machine/internal/capture"
 	"github.com/bowen/peeling-machine/internal/config"
+	"github.com/bowen/peeling-machine/internal/decode"
 	"github.com/bowen/peeling-machine/internal/mcp"
 	"github.com/bowen/peeling-machine/internal/proxy"
 	"github.com/bowen/peeling-machine/internal/rewrite"
@@ -76,6 +77,7 @@ func run(args []string) error {
 	fs.StringVar(&cfg.UpstreamHTTP, "upstream-http", cfg.UpstreamHTTP, "chain through an HTTP upstream proxy, e.g. http://user:pass@host:8080")
 	fs.StringVar(&cfg.UpstreamSOCKS5, "upstream-socks5", cfg.UpstreamSOCKS5, "chain through a SOCKS5 proxy, e.g. host:1080 or socks5://user:pass@host:1080")
 	fs.StringVar(&cfg.ProxiesConfig, "proxies-config", cfg.ProxiesConfig, "JSON rules file for per-host upstream dispatch (see docs/proxies.md); overrides --upstream-http/--upstream-socks5")
+	fs.StringVar(&cfg.Protocols, "protocols", cfg.Protocols, "JSON protocol decoders file for raw TCP streams, hot-reloaded and saved by PUT /api/protocols (see docs/protocols.md); created on first save. Empty keeps decoders in memory only")
 	fs.StringVar(&cfg.Rewrites, "rewrites", cfg.Rewrites, "JSON rewrite rules file, hot-reloaded and saved by the GUI / PUT /api/rewrites (see docs/rewrites.md); created on first save. Empty keeps rules in memory only")
 	fs.StringVar(&cfg.TLSPassthrough, "tls-passthrough", cfg.TLSPassthrough, "comma-separated host globs whose TLS is tunneled without decryption (apps that pin certificates), e.g. '*.apple.com,pinned.example.com'")
 	fs.StringVar(&cfg.TLSPassthroughFile, "tls-passthrough-file", cfg.TLSPassthroughFile, "file of host globs to tunnel without decryption, one per line ('#' comments), reloaded when it changes; adds to --tls-passthrough")
@@ -141,6 +143,14 @@ func run(args []string) error {
 	}
 	proxySrv.Rewrites = rewrites
 	apiSrv.Rewrites = rewrites
+	protocols := decode.NewManager()
+	if p := strings.TrimSpace(cfg.Protocols); p != "" {
+		if protocols, err = decode.FromFile(p, 0, logger); err != nil {
+			return fmt.Errorf("protocols: %w", err)
+		}
+		defer protocols.Stop()
+	}
+	apiSrv.Protocols = protocols
 	passthrough, err := openPassthrough(cfg, logger)
 	if err != nil {
 		return fmt.Errorf("tls passthrough: %w", err)
@@ -152,7 +162,7 @@ func run(args []string) error {
 	logger.Info("peeling-machine starting",
 		"proxy", cfg.ProxyAddr+" (http, socks5)", "api", cfg.APIAddr, "gui", "http://"+displayAddr(cfg.APIAddr)+"/",
 		"ca", rootCA.CertPath(), "token", api.TokenPath(cfg.CADir), "upstream", upstreamKind,
-		"rewrites", rewritesDesc(rewrites), "store", storeDesc, "tls_passthrough", passthroughDesc(cfg, passthrough))
+		"rewrites", rewritesDesc(rewrites), "protocols", protocolsDesc(protocols), "store", storeDesc, "tls_passthrough", passthroughDesc(cfg, passthrough))
 
 	errCh := make(chan error, 2)
 	go func() {
@@ -257,6 +267,16 @@ func rewritesDesc(m *rewrite.Manager) string {
 		where = m.Path()
 	}
 	return fmt.Sprintf("%s (%d rules)", where, len(rules))
+}
+
+// protocolsDesc says where protocol decoders come from, for the startup line.
+func protocolsDesc(m *decode.Manager) string {
+	ps, _ := m.Protocols()
+	where := "memory"
+	if m.Path() != "" {
+		where = m.Path()
+	}
+	return fmt.Sprintf("%s (%d protocols)", where, len(ps))
 }
 
 // warnNonLoopback prints a WARN: banner for every listener bound beyond

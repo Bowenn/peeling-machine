@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/bowen/peeling-machine/internal/capture"
+	"github.com/bowen/peeling-machine/internal/decode"
 )
 
 // decodeCap bounds the decoded output per body. A capture is at most BodyCap
@@ -18,6 +19,9 @@ type exchangeDetail struct {
 	*capture.Exchange
 	ReqDecoded  *capture.DecodedBody `json:"req_decoded,omitempty"`
 	RespDecoded *capture.DecodedBody `json:"resp_decoded,omitempty"`
+	// Decoded is a tcp exchange's frames, decoded with the protocol
+	// decoders that match it (docs/protocols.md); omitted when none does.
+	Decoded *decode.Result `json:"decoded,omitempty"`
 }
 
 func wantDecode(r *http.Request) bool {
@@ -28,11 +32,15 @@ func wantDecode(r *http.Request) bool {
 	return false
 }
 
-func withDecoded(ex *capture.Exchange) exchangeDetail {
+func (s *Server) withDecoded(ex *capture.Exchange) exchangeDetail {
 	return exchangeDetail{
 		Exchange:    ex,
 		ReqDecoded:  decodeSide(ex.ReqHeaders, ex.ReqBody),
 		RespDecoded: decodeSide(ex.RespHeaders, ex.RespBody),
+		// Decoded here, on read, from the captured messages: the proxy
+		// path never runs a decoder, and an edited protocols file applies
+		// to earlier captures too.
+		Decoded: s.Protocols.Decode(ex),
 	}
 }
 
