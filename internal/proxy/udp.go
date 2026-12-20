@@ -190,14 +190,22 @@ func (r *udpRelay) flow(dest string) *udpFlow {
 	return f
 }
 
-// readLoop relays dest's answers to the client until the flow idles out or
-// the association ends, then finishes the flow's exchange.
+// readLoop relays dest's answers to the client until the flow idles out,
+// fails or the association ends, then finishes the flow's exchange. A
+// failed flow (a closed port answers with ICMP unreachable) is replaced by
+// a failed entry that drops datagrams until the idle timeout, like a
+// failed dial, so a client retrying doesn't make one exchange per datagram.
 func (r *udpRelay) readLoop(dest string, f *udpFlow) {
 	defer r.wg.Done()
+	failed := false
 	defer func() {
 		r.mu.Lock()
 		if r.flows[dest] == f {
-			delete(r.flows, dest)
+			if failed {
+				r.flows[dest] = &udpFlow{ex: f.ex, expire: time.Now().Add(r.idle)}
+			} else {
+				delete(r.flows, dest)
+			}
 		}
 		r.mu.Unlock()
 		f.conn.Close()
@@ -217,6 +225,7 @@ func (r *udpRelay) readLoop(dest string, f *udpFlow) {
 			}
 			if !(errors.As(err, &ne) && ne.Timeout()) && r.ctx.Err() == nil {
 				r.s.Store.SetError(f.ex, err)
+				failed = true
 			}
 			return
 		}
