@@ -153,11 +153,10 @@ func (r *udpRelay) forward(dest string, payload []byte) {
 		return
 	}
 	f.last.Store(time.Now().UnixNano())
-	if _, err := f.conn.Write(payload); err != nil {
-		return // the read loop sees the failure too
-	}
+	// Recorded before it is sent, so the reply can't be recorded first.
 	r.s.Store.AddStreamData(f.ex, capture.FromClient, len(payload),
 		[]capture.Message{{Size: len(payload), Data: payload}}, r.s.messageLimit())
+	_, _ = f.conn.Write(payload) // on failure the read loop sees it too
 }
 
 // flow returns dest's flow, starting it on the first datagram.

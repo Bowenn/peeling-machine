@@ -107,11 +107,13 @@ func (s *Server) spliceWS(ex *capture.Exchange, client net.Conn, clientR io.Read
 		for {
 			n, err := src.Read(buf)
 			if n > 0 {
+				// Record first, so a reply is never recorded before the
+				// message it answers (see pipe).
+				s.Store.AddStreamData(ex, p.from, n, p.feed(buf[:n]), lim)
 				if _, werr := dst.Write(buf[:n]); werr != nil {
 					teardown(nil)
 					return
 				}
-				s.Store.AddStreamData(ex, p.from, n, p.feed(buf[:n]), lim)
 			}
 			if err != nil {
 				if err != io.EOF && p.from == capture.FromServer && !torn.Load() {

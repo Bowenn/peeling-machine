@@ -222,15 +222,18 @@ func (s *Server) pipe(ex *capture.Exchange, client, up net.Conn, record bool) {
 		for {
 			n, err := src.Read(buf)
 			if n > 0 {
-				if _, werr := dst.Write(buf[:n]); werr != nil {
-					teardown(nil)
-					return
-				}
+				// Record before forwarding: once dst has the bytes, the
+				// other side may answer, and its reply must not be
+				// recorded first.
 				var msgs []capture.Message
 				if record {
 					msgs = []capture.Message{{Size: n, Data: buf[:n]}}
 				}
 				s.Store.AddStreamData(ex, from, n, msgs, lim)
+				if _, werr := dst.Write(buf[:n]); werr != nil {
+					teardown(nil)
+					return
+				}
 			}
 			if err == io.EOF {
 				closeWrite(dst)
