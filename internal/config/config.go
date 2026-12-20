@@ -29,6 +29,9 @@ type Config struct {
 	// Rewrites is the rewrite rules file (docs/rewrites.md); empty keeps
 	// rules in memory only.
 	Rewrites string
+	// Protocols is the protocol decoders file (docs/protocols.md); empty
+	// keeps them in memory only.
+	Protocols string
 
 	// Store is "ring" (in memory, BufferSize exchanges) or "sqlite"
 	// (StorePath, kept across restarts).

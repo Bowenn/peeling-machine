@@ -171,3 +171,35 @@ func TestPollLoop(t *testing.T) {
 	r.w.Stop()
 	r.w.Stop() // idempotent
 }
+
+func TestWriteFile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "sub")
+	p := filepath.Join(dir, "f.json")
+	if err := WriteFile(p, []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("new file mode %v, want 0600", info.Mode().Perm())
+	}
+	if d, _ := os.Stat(dir); d.Mode().Perm() != 0o700 {
+		t.Fatalf("new dir mode %v, want 0700", d.Mode().Perm())
+	}
+	if err := os.Chmod(p, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFile(p, []byte("two")); err != nil {
+		t.Fatal(err)
+	}
+	info, _ = os.Stat(p)
+	b, _ := os.ReadFile(p)
+	if string(b) != "two" || info.Mode().Perm() != 0o644 {
+		t.Fatalf("got %q mode %v, want \"two\" 0644", b, info.Mode().Perm())
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".*.tmp")); len(left) != 0 {
+		t.Fatalf("temp files left: %v", left)
+	}
+}

@@ -206,6 +206,16 @@ says how many more there are. A TLS passthrough shows the SNI and byte
 counts only. Headers of a WebSocket handshake are redacted like any other;
 message payloads, like bodies, are not.
 
+A TCP stream that one of the instance's protocol decoders matches
+([`protocols.md`](protocols.md), `--protocols`) adds a **Decoded frames**
+section before the messages: which protocol decoded each direction, then
+`Frame n +time sender, size at offset (message #m)` with one line per field
+(`name (type) = value`: numbers as is, `uint64` exact, strings quoted, JSON
+compact, bytes as hex). A frame that failed to decode, or that the stream or
+the capture cut short, shows the error and its raw bytes. `body` and
+`max_body_bytes` apply to frames as to messages; the raw messages of a
+decoded direction are then left out (the frames show their bytes).
+
 ### `get_stats`
 
 A summary of what is captured, or of the exchanges matching the filters

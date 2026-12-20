@@ -415,11 +415,10 @@ related work; bigger ones become items.
 - **B4:** an editor opened from a pin or a broken button is anchored at the
   rail's left edge; very crowded Timeline bars show no A / B diff tag; shortcut
   targets changed elsewhere reach the buttons within about 4 s.
-- **Web tooling:** no ESLint (only `tsc -b`). vitest 3 → 4 and vite 6 → 8
-  (with `@vitejs/plugin-react`) go in a small chore PR after the review PRs
-  (#20, #21) land: `pnpm audit` reports 2 critical (`tinypool`) and 3 moderate
-  (`vitest`, `@vitest/mocker`) advisories, all dev-only through vitest 3.2.7;
-  none ship in the embedded bundle.
+- **Web tooling:** no ESLint (only `tsc -b`). Done 2026-12-20 in PR #24:
+  vitest 4.1.12, vite 8.4.4, `@vitejs/plugin-react` 6.3.1; `pnpm audit` clean;
+  Node 20.19+ / 22.12+ now required. vitest 5 is out (not needed for any
+  advisory).
 - **Go toolchain:** govulncheck (2026-12-19) reports six reachable
   standard-library advisories that remain until Go ≥ 1.27.5 (the machine has
   go1.27.2); no module advisories after `golang.org/x/net` v0.65.0.

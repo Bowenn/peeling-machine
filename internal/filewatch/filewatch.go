@@ -11,6 +11,7 @@ package filewatch
 import (
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -149,4 +150,42 @@ func (w *Watcher) run() {
 			w.Check()
 		}
 	}
+}
+
+// WriteFile replaces path with data atomically (temp file + rename), so a
+// watcher never reads a half-written file. An existing file keeps its mode;
+// a new one is created 0600, and a missing directory 0700. Use it inside
+// Update for a file the caller saves itself.
+func WriteFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // no-op after a successful rename
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	// Flushed before the rename: after a crash the rename may survive
+	// while unsynced data doesn't, leaving an empty file (a startup error)
+	// in place of the old one.
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
