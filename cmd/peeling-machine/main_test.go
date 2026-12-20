@@ -52,7 +52,8 @@ func TestNonLoopbackWarningKeepsTokenOutOfLogs(t *testing.T) {
 	cfg := config.Config{ProxyAddr: "127.0.0.1:8080", APIAddr: "0.0.0.0:9090", CADir: "/data"}
 	warnNonLoopback(&buf, cfg, "s3cret-token")
 	out := buf.String()
-	if strings.Contains(out, "s3cret-token") || !strings.Contains(out, "WARN: API listening on 0.0.0.0:9090") || !strings.Contains(out, "peeling-machine api url --ca-dir /data") {
+	if strings.Contains(out, "s3cret-token") || !strings.Contains(out, "WARN: API listening on 0.0.0.0:9090") || !strings.Contains(out, "peeling-machine api url --ca-dir /data") ||
+		!strings.Contains(out, "to pair a phone, open on this machine: http://127.0.0.1:9090/pair") {
 		t.Fatalf("%s", out)
 	}
 	buf.Reset()

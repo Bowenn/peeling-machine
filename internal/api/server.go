@@ -49,6 +49,14 @@ type Server struct {
 	// MessageCap caps the messages of an imported WebSocket, like the
 	// proxy's --message-cap; 0 means capture.DefaultMaxMessages.
 	MessageCap int
+	// ProxyAddr is the proxy's listen address, for the pairing pages
+	// (/pair, /setup): the address a phone enters and whether the proxy is
+	// on the LAN at all.
+	ProxyAddr string
+
+	// lanAddrs lists this machine's interface addresses for /pair; nil
+	// means interfaceAddrs. Tests set it before serving.
+	lanAddrs func() ([]LANAddr, error)
 
 	// mu guards http and stopping: ListenAndServe and Shutdown run on
 	// different goroutines, and a signal may arrive before serving starts.
@@ -93,6 +101,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	})
+	// Phone pairing (pair.go): server-rendered, so they work without the SPA.
+	mux.HandleFunc("GET /pair", s.pairPage)
+	mux.HandleFunc("GET /setup", s.setupPage)
 	// Everything not under /api/ is the embedded React SPA.
 	mux.Handle("/", spaHandler(web.DistFS()))
 	return s.guard(withCORS(mux))
@@ -272,8 +283,12 @@ func (s *Server) getExchange(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ex)
 }
 
+// downloadCA serves the root CA as PEM. application/x-x509-ca-cert is the
+// type iOS Safari offers to install as a profile (and Firefox to import);
+// Android installs the downloaded .crt from its settings. PEM is accepted by
+// both, and by curl --cacert.
 func (s *Server) downloadCA(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/x-pem-file")
+	w.Header().Set("Content-Type", "application/x-x509-ca-cert")
 	w.Header().Set("Content-Disposition", `attachment; filename="peeling-machine-ca.crt"`)
 	_, _ = w.Write(s.CA.CertPEM)
 }
