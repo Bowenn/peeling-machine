@@ -47,9 +47,15 @@ to a random `*.invalid` name with a certificate for that name signed by the
 CA in the instance's CA directory (nothing is dialed or recorded), and its
 API must serve the same CA. The key is `0600` in a `0700` directory, so a
 process of another user that took one of the ports when nothing ran there
-does not get the token. (Such a process could still take only the API port
-while your proxy runs on another; the API's loopback session cookie already
-trusts every local process, see the main README.)
+does not get the token.
+
+The proof is made on the proxy port and the token goes to the API port, so
+it is not airtight on a machine shared with other users: a process of
+another user holding the API port (and the proxy port, relaying the proof
+to an instance of yours running on other ports) would pass. There, turn
+`peelingMachine.attachDefault` off and attach through address files only.
+Note that a running instance already lets every local process in through
+the GUI's loopback session cookie (main README, *Security*).
 
 A new window attaches by itself to an instance another window started.
 `peelingMachine.autoStart` starts or attaches when VS Code starts.
