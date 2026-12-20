@@ -169,7 +169,12 @@ func parseSOCKS5URL(addr string) (*url.URL, error) {
 
 func baseTransport() *http.Transport {
 	return &http.Transport{
-		ForceAttemptHTTP2:     true,
+		ForceAttemptHTTP2: true,
+		// The proxy forwards bytes: no Accept-Encoding the client didn't
+		// send, and no transparent gunzip (it would forward a body that
+		// differs from the captured one, and turn an origin's corrupt gzip
+		// into a proxy read error).
+		DisableCompression:    true,
 		MaxIdleConns:          100,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
