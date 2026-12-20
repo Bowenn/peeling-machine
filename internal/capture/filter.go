@@ -120,6 +120,11 @@ type Matcher struct {
 	sub       *Matcher // Filter.Query, ANDed with the rest
 }
 
+// MaxLastSeconds bounds Filter.LastSeconds (and last: in a query) to 100
+// years: far beyond any capture, and well inside time.Duration, which wraps
+// past about 292 years.
+const MaxLastSeconds = 100 * 365 * 86400
+
 // Compile validates f. now anchors last_seconds.
 func (f Filter) Compile(now time.Time) (*Matcher, error) {
 	c := &Matcher{
@@ -184,6 +189,9 @@ func (f Filter) Compile(now time.Time) (*Matcher, error) {
 	}
 	if f.LastSeconds < 0 {
 		return nil, fmt.Errorf("last_seconds must not be negative")
+	}
+	if f.LastSeconds > MaxLastSeconds {
+		return nil, fmt.Errorf("last_seconds: at most %d (100 years)", MaxLastSeconds)
 	}
 	if f.LastSeconds > 0 {
 		if t := now.Add(-time.Duration(f.LastSeconds) * time.Second); t.After(c.since) {

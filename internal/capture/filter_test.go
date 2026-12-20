@@ -3,6 +3,7 @@ package capture
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMatchHost(t *testing.T) {
@@ -28,6 +29,23 @@ func TestMatchHost(t *testing.T) {
 	for _, c := range cases {
 		if got := matchHost([]string{strings.ToLower(c.pat)}, c.host); got != c.want {
 			t.Errorf("matchHost(%q, %q) = %v, want %v", c.pat, c.host, got, c.want)
+		}
+	}
+}
+
+// last_seconds past the bound would wrap time.Duration and match nothing.
+func TestFilterLastSecondsBound(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	m, err := Filter{LastSeconds: MaxLastSeconds}.Compile(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.Match(&Exchange{StartedAt: now.AddDate(-50, 0, 0)}) {
+		t.Error("100 years: an exchange from 50 years ago should match")
+	}
+	for _, n := range []int{MaxLastSeconds + 1, 107000 * 86400} {
+		if _, err := (Filter{LastSeconds: n}).Compile(now); err == nil {
+			t.Errorf("last_seconds %d: want an error", n)
 		}
 	}
 }

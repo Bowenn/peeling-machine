@@ -172,6 +172,10 @@ export function statusRange(t: string): [number, number] {
   return [n, n];
 }
 
+// The largest last: window, 100 years (MaxLastSeconds in
+// internal/capture/filter.go, where a longer one would wrap time.Duration).
+export const MAX_LAST_SECONDS = 100 * 365 * 86400;
+
 // '5m' → 300. Units s, m, h, d; a bare number is seconds.
 export function parseDuration(s: string): number | null {
   const m = /^(\d+)([smhd]?)$/.exec(trimSpace(s).toLowerCase());
@@ -313,6 +317,7 @@ function applyToken(m: FilterModel, raw: string): string | null {
     case 'last_seconds': {
       const sec = key === 'last' ? parseDuration(value) : /^\d+$/.test(value) ? Number(value) : null;
       if (sec === null) return `${keyIn}: want a duration like 30s, 5m, 1h or 2d`;
+      if (sec > MAX_LAST_SECONDS) return `${keyIn}: at most 36500d (100 years)`;
       m.last_seconds = sec;
       return null;
     }

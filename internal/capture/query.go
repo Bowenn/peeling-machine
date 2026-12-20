@@ -187,19 +187,23 @@ func (p *ParsedQuery) apply(raw string, hosts, methods, statuses, states, kinds 
 			p.Filter.ErroredOnly = b
 		}
 	case "last", "last_seconds":
-		sec := -1
+		digits, mult := "", 1
 		if key == "last" {
 			if m := queryDurRE.FindStringSubmatch(strings.ToLower(strings.TrimFunc(value, isQuerySpace))); m != nil {
-				n, _ := strconv.Atoi(m[1])
-				sec = n * map[string]int{"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]]
+				digits, mult = m[1], map[string]int{"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]]
 			}
 		} else if queryDigitsRE.MatchString(value) {
-			sec, _ = strconv.Atoi(value)
+			digits = value
 		}
-		if sec < 0 {
+		if digits == "" {
 			return fmt.Errorf("%s: want a duration like 30s, 5m, 1h or 2d", keyIn)
 		}
-		p.Filter.LastSeconds = sec
+		// Atoi fails only past the int range, which is over the bound too.
+		n, err := strconv.Atoi(digits)
+		if err != nil || n > MaxLastSeconds/mult {
+			return fmt.Errorf("%s: at most 36500d (100 years)", keyIn)
+		}
+		p.Filter.LastSeconds = n * mult
 	case "since", "until":
 		v := strings.ToUpper(value)
 		if _, err := time.Parse(time.RFC3339, v); err != nil || !queryRFC3339RE.MatchString(v) {
