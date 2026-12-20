@@ -57,8 +57,8 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 9 | ✅ **A4** SQLite persistence | Pays off once there is a lot of history to search |
 | 10 | ✅ **B2b** History search: server-side search + "load older" in the GUI | Finishes B2 now that A4 can search the whole history; the GUI still sees only the newest 500 |
 | 11 | ✅ **C2** HAR import/export, copy as cURL, MCP actions | |
-| 12 | **B4** Toolbox + custom shortcut buttons | Needs the actions from A1–A3 to exist |
-| 13 | **A5** Inbound SOCKS5 + raw TCP/UDP streams | |
+| 12 | ✅ **B4** Toolbox + custom shortcut buttons | Needs the actions from A1–A3 to exist |
+| 13 | ✅ **A5** Inbound SOCKS5 + raw TCP/UDP streams | |
 | 14 | **A6** JSON-defined protocol decoders | Builds on A5's raw streams |
 | 15 | **C3** Headless/CI mode, then VS Code extension | The extension mostly wraps the GUI and MCP, so it comes late |
 | 16 | **B5** Phone pairing page | Needs the LAN opt-in from item 0 |
@@ -389,7 +389,18 @@ related work; bigger ones become items.
   `docs/mcp.md`, no server-side limit.
 - **B3:** the 120 ms smooth-zoom animation; `domainTree`'s first-seen map
   grows for the session.
+- **A5:** breakpoints and rewrites don't act on raw streams (only on HTTP
+  inside them); no SOCKS5 username/password auth, no SOCKS `BIND`; UDP goes
+  direct only (fails with an HTTP / SOCKS5 upstream). Optional Claude Design
+  pass on the stream view: brief in the side-session notes, `a5-design/`.
+- **B4:** an editor opened from a pin or a broken button is anchored at the
+  rail's left edge; very crowded Timeline bars show no A / B diff tag; shortcut
+  targets changed elsewhere reach the buttons within about 4 s.
 - **Web tooling:** no ESLint (only `tsc -b`).
+- **CI:** none yet. Decided 2026-12-18: wait until there are other
+  contributors. Until then the manager session trial-merges parallel branches
+  and runs the full checks on `dev` (build, vet, gofmt, `go test -race`,
+  `pnpm test`, `pnpm run build`) before and after each merge.
 
 ## Parked ideas (unscheduled)
 
@@ -425,3 +436,5 @@ Details live in `CLAUDE.md` (architecture) and `docs/walkthrough/` (history).
 | Fix — SSE subscribe race + hygiene | PR #13 (`e87430f`) | Stream handlers subscribe before flushing headers; GUI backfill waits for the stream to open and merges in id order; gofmt; `*.tsbuildinfo` untracked. |
 | C2 — HAR, copy as cURL, MCP write tools | PR #15 (`7c005fc`) | `GET /api/export.har` (same filter params as the list) and `POST /api/import.har` (fresh ids through the store's queue, marked imported); Copy as cURL plus Export / Import HAR in the GUI; MCP write tools (replay, edit & resend, breakpoints, hold queue incl. ordered release, rewrite rules with the `version` check) listed only with `--mcp-allow-write`, results redacted like reads. |
 | B2b — History search | PR #16 (`c5caa5e`) | `capture.Filter` widened (status lists and ranges, `state`, `has_body`) in both stores and the MCP tools; "load older" in all three views pages the saved history with the current filter and shows `total`; list and paging use `bodies=0`, the detail pane loads bodies on demand. |
+| B4 — Toolbox + shortcut buttons | PR #18 (`33105f3`) | Tools tab in the drawer (codecs, JWT decode, timestamps, values found in the selected exchange, in-context decode chips); diff of two exchanges in the detail pane (split / unified, volatile headers ignored); shortcut buttons in the filter bar bound to replay, saved filters, throttle profiles, breakpoints and clear, with checked key bindings. GUI only. |
+| A5 — Inbound SOCKS5 + raw streams | PR #19 (`7a2232a`) | SOCKS5 sniffed on the proxy port (first byte `0x05`); CONNECT tunnels routed by their first bytes (TLS → MITM, HTTP → HTTP path, else raw `tcp`, also server-speaks-first); `UDP ASSOCIATE` flows; exchanges gain `kind` (`http` / `ws` / `tcp` / `udp`) and capped messages (`--message-cap`), incl. WebSocket frames (permessage-deflate inflated, bounded); `--tls-passthrough` / `--tls-passthrough-file`; SQLite schema v2 upgraded in place; HAR keeps WebSocket messages, skips tcp / udp; MCP and GUI message views, kind filter. |

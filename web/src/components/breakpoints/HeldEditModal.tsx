@@ -3,6 +3,7 @@ import type { HeldItem, HoldEdit } from '../../types';
 import { decodeBody, formatBytes } from '../../body';
 import { getHeld, releaseHeld } from '../../api';
 import { HeaderEditor, headerRow, rowsToPairs, type HeaderRow } from './HeaderEditor';
+import { escapeCloses, mayDiscard } from '../modalKeys';
 
 interface Props {
   holdId: number | null; // open while non-null
@@ -78,23 +79,12 @@ export function HeldEditModal({ holdId, onClose, onReleased }: Props) {
     void load(true);
   }, [load]);
 
-  useEffect(() => {
-    if (holdId === null) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [holdId, onClose]);
-
-  if (holdId === null) return null;
-
-  const decoded = decodeBody(item?.body);
   const isReq = item?.phase === 'request';
-
-  async function release() {
-    if (!item || busy) return;
+  // Only the fields that changed, so a header-only edit keeps the response
+  // streaming. Empty: nothing edited (Esc and backdrop clicks close at once).
+  const buildEdit = (): HoldEdit => {
     const edit: HoldEdit = {};
+    if (!item) return edit;
     if (isReq) {
       if (method.trim() && method.trim() !== item.method) edit.method = method.trim();
       if (url.trim() && url.trim() !== item.url) edit.url = url.trim();
@@ -104,6 +94,24 @@ export function HeldEditModal({ holdId, onClose, onReleased }: Props) {
     const pairs = rowsToPairs(rows);
     if (!samePairs(pairs, item.headers)) edit.headers = pairs;
     if (bodyDirty) edit.body = body ? encodeBody(body) : '';
+    return edit;
+  };
+  const dirty = Object.keys(buildEdit()).length > 0;
+
+  useEffect(() => {
+    if (holdId === null) return;
+    const onKey = (e: KeyboardEvent) => escapeCloses(e, dirty) && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [holdId, onClose, dirty]);
+
+  if (holdId === null) return null;
+
+  const decoded = decodeBody(item?.body);
+
+  async function release() {
+    if (!item || busy) return;
+    const edit = buildEdit();
     setBusy(true);
     setError(null);
     try {
@@ -117,7 +125,7 @@ export function HeldEditModal({ holdId, onClose, onReleased }: Props) {
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose} role="presentation">
+    <div className="modal-backdrop" onClick={() => mayDiscard(dirty) && onClose()} role="presentation">
       <div
         className="modal replay-modal"
         role="dialog"

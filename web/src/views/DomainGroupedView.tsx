@@ -4,7 +4,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { DiffTag } from './diffTags';
 import type * as React from 'react';
 import type { Exchange } from '../types';
-import { formatClock, formatMs, hasTrouble, methodTone, startMs, statusText, statusTone, type NodeStats } from './exchange';
+import { formatClock, formatMs, hasTrouble, labelTone, startMs, statusText, statusTone, type NodeStats } from './exchange';
+import { isStream, methodLabel, streamSummary } from '../stream';
 import {
   buildTree, flattenRows, newTreeOrder, openRule, pathNodeKey, type Row, type TNode, type TreeSort,
 } from './domainTree';
@@ -223,7 +224,8 @@ export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onCl
     } else setOpen(r.node, !r.open);
   };
   const onKeyDown = (ev: React.KeyboardEvent) => {
-    if (ev.metaKey || ev.ctrlKey) return;
+    // Alt combos belong to the shortcut buttons (⌥⇧8 is * on Windows / Linux).
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
     const r = rows[focusIdx];
     const k = ev.key;
     let handled = true;
@@ -457,11 +459,17 @@ const TreeRow = memo(function TreeRow({
         onClick={onClick}
       >
         <span className="chev sp0" />
-        <span className={`lm ${methodTone(e.method)}`}>{e.method}</span>
+        <span className={`lm ${labelTone(e)}`}>{methodLabel(e)}</span>
         <span className={`ls ${statusTone(e)}`}>{statusText(e)}</span>
         <DiffTag id={e.id} />
         <span className="lp" title={e.path}>
-          {n.single ? <PathName name={n.name} query={q >= 0 ? e.path.slice(q) : undefined} /> : e.path}
+          {isStream(e) && !e.path ? (
+            <span className="dim">{streamSummary(e)}</span>
+          ) : n.single ? (
+            <PathName name={n.name} query={q >= 0 ? e.path.slice(q) : undefined} />
+          ) : (
+            e.path
+          )}
         </span>
         <span className="ico">
           {e.state === 'held' && <HeldChip phase={e.hold?.phase} />}
@@ -491,7 +499,7 @@ const TreeRow = memo(function TreeRow({
   }
 
   const s = n.stats;
-  const methods = n.kind === 'path' && !compact ? [...new Set(n.list.map((e) => e.method))] : [];
+  const methods = n.kind === 'path' && !compact ? [...new Map(n.list.map((e) => [methodLabel(e), labelTone(e)])).entries()] : [];
   return (
     <div
       id={rowId(n.key)}
@@ -510,8 +518,8 @@ const TreeRow = memo(function TreeRow({
       </span>
       {methods.length > 0 && (
         <span className="mm">
-          {methods.map((m) => (
-            <span key={m} className={methodTone(m)}>
+          {methods.map(([m, tone]) => (
+            <span key={m} className={tone}>
               {m}
             </span>
           ))}

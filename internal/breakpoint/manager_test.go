@@ -3,6 +3,7 @@ package breakpoint
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 )
@@ -44,6 +45,10 @@ func TestRuleValidation(t *testing.T) {
 		{Phase: PhaseRequest, Host: "[bad"},
 		{Phase: PhaseRequest, TimeoutMS: -1},
 		{Phase: PhaseRequest, TimeoutMS: MaxTimeout.Milliseconds() + 1},
+		// Large enough that the value in nanoseconds overflows int64.
+		{Phase: PhaseRequest, TimeoutMS: 9223372036855},
+		{Phase: PhaseRequest, TimeoutMS: 1 << 62},
+		{Phase: PhaseRequest, TimeoutMS: math.MaxInt64},
 	} {
 		if err := r.Validate(); err == nil {
 			t.Errorf("%+v accepted", r)

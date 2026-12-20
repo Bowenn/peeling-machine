@@ -31,11 +31,44 @@ export interface RewriteHit {
   actions: string[];
 }
 
+// What an exchange carries: an HTTP request / response, or a stream whose
+// traffic is in `messages` (a WebSocket after its handshake, a raw TCP
+// stream, UDP datagrams). Absent on servers before A5: read it as 'http'.
+export type ExchangeKind = 'http' | 'ws' | 'tcp' | 'udp';
+export const EXCHANGE_KINDS: readonly ExchangeKind[] = ['http', 'ws', 'tcp', 'udp'];
+
+export function kindOf(ex: Pick<Exchange, 'kind'>): ExchangeKind {
+  return ex.kind ?? 'http';
+}
+
+// One WebSocket message or control frame, TCP chunk or UDP datagram.
+export interface StreamMessage {
+  from: 'client' | 'server';
+  t_us: number; // microseconds since started_at
+  type?: 'text' | 'binary' | 'close' | 'ping' | 'pong' | string; // WebSocket opcode name
+  size: number; // real payload length
+  data?: string; // captured payload, base64
+  truncated?: boolean; // data is shorter than size
+  compressed?: boolean; // permessage-deflate on the wire; data is inflated
+  error?: string;
+}
+
+// Traffic counts of a stream exchange (everything forwarded, captured or not).
+export interface StreamInfo {
+  client_bytes: number;
+  server_bytes: number;
+  client_messages: number;
+  server_messages: number;
+  sni?: string;
+  passthrough?: boolean; // TLS tunneled without decryption
+}
+
 export interface Exchange {
   id: number;
+  kind?: ExchangeKind;
   started_at: string;
   duration_ms: number;
-  scheme: 'http' | 'https';
+  scheme: 'http' | 'https' | 'tcp' | 'udp';
   method: string;
   host: string;
   path: string;
@@ -56,8 +89,13 @@ export interface Exchange {
   hold?: HoldInfo; // while state is 'held'
   holds?: HoldRecord[]; // finished holds, oldest first
   rewrites?: RewriteHit[]; // rewrite rules that changed this exchange
+  // Stream kinds (ws, tcp, udp): messages oldest first (left out with
+  // bodies_omitted), cut by the message caps; stream counts everything.
+  messages?: StreamMessage[];
+  messages_truncated?: boolean;
+  stream?: StreamInfo;
   // Set when the snapshot was fetched without bodies (?bodies=0): req_body,
-  // resp_body and resp_timing are absent and req_size / resp_size give the
+  // resp_body, resp_timing and messages are absent and req_size / resp_size give the
   // captured lengths. The detail pane fetches the full exchange.
   bodies_omitted?: boolean;
   req_size?: number;

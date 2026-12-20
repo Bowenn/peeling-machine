@@ -77,3 +77,14 @@ logged once per outage and tolerated — the previous ruleset still serves reque
 
 Setting both `--proxies-config` and one of the single-upstream flags emits
 a warning at startup and uses `--proxies-config`.
+
+## Raw streams and UDP
+
+The same routing applies to traffic that is not HTTP (A5): a raw TCP tunnel
+(SOCKS5 or `CONNECT` carrying neither TLS nor HTTP) and a TLS passthrough
+are dialled through the rule matching their host — `direct`, an
+`http[s]://` upstream (asked for a `CONNECT` tunnel, with the URL's basic
+auth) or a `socks5[h]://` upstream. UDP flows (SOCKS5 `UDP ASSOCIATE`) only
+go direct: a rule (or `--upstream-*` flag) that routes a UDP destination
+through an HTTP or SOCKS5 upstream makes that flow fail, and its `udp`
+exchange records why.

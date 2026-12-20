@@ -1,6 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Exchange, HeaderPair } from '../types';
-import { isDone } from '../types';
+import { isDone, kindOf } from '../types';
+import { kindLabel } from '../stream';
+import { StreamView } from './stream/StreamView';
 import { ApiError, replayExchange } from '../api';
 import { useDecodedBodies } from '../useDecodedBodies';
 import { useNow } from '../useNow';
@@ -25,7 +27,7 @@ interface Props {
   onDiffWithOriginal?: () => void; // B4: "Diff with #n" on a replay
 }
 
-type Tab = 'request' | 'response';
+type Tab = 'request' | 'response' | 'messages';
 
 export function ExchangeDetail({
   exchange,
@@ -41,6 +43,15 @@ export function ExchangeDetail({
   onDiffWithOriginal,
 }: Props) {
   const [tab, setTab] = useState<Tab>('request');
+  // Whether the user picked a tab on this WebSocket (else it opens on Messages).
+  const wsTabPicked = useRef(false);
+  useEffect(() => {
+    wsTabPicked.current = false;
+  }, [exchange?.id]);
+  const pickTab = (t: Tab) => {
+    wsTabPicked.current = true;
+    setTab(t);
+  };
   const [replaying, setReplaying] = useState(false);
   const [replayError, setReplayError] = useState<string | null>(null);
 
@@ -84,31 +95,53 @@ export function ExchangeDetail({
   ) : null;
 
   const elapsed = live ? Math.max(exchange.duration_ms, now - new Date(exchange.started_at).getTime()) : exchange.duration_ms;
+  const kind = kindOf(exchange);
+  if (kind === 'tcp' || kind === 'udp') {
+    return (
+      <StreamDetail
+        exchange={exchange}
+        elapsed={elapsed}
+        live={live}
+        hiddenByFilter={hiddenByFilter}
+        onClearFilter={onClearFilter}
+        bodiesLoading={bodiesLoading}
+        bodiesError={bodiesError}
+      />
+    );
+  }
+  const ws = kind === 'ws';
+  // A WebSocket opens on its messages; other exchanges have none.
+  const shown: Tab = ws ? (tab === 'request' && !wsTabPicked.current ? 'messages' : tab) : tab === 'messages' ? 'request' : tab;
 
   return (
     <div className="detail">
       <div className="detail-header">
         <div className="detail-actions">
-          <button
-            className="btn"
-            disabled={replaying}
-            onClick={() => void replay(exchange)}
-            title="Send this request again, unchanged"
-          >
-            {replaying ? 'Replaying…' : '↻ Replay'}
-          </button>
-          <button
-            className="btn"
-            disabled={!!exchange.bodies_omitted}
-            onClick={() => onEditReplay(exchange)}
-            title={exchange.bodies_omitted ? 'Loading the request body…' : 'Edit method, URL, headers or body, then send'}
-          >
-            Edit &amp; Replay
-          </button>
-          <CopyCurlButton exchange={exchange} />
-          {diffMenu}
+          {!ws && (
+            <>
+              <button
+                className="btn"
+                disabled={replaying}
+                onClick={() => void replay(exchange)}
+                title="Send this request again, unchanged"
+              >
+                {replaying ? 'Replaying…' : '↻ Replay'}
+              </button>
+              <button
+                className="btn"
+                disabled={!!exchange.bodies_omitted}
+                onClick={() => onEditReplay(exchange)}
+                title={exchange.bodies_omitted ? 'Loading the request body…' : 'Edit method, URL, headers or body, then send'}
+              >
+                Edit &amp; Replay
+              </button>
+              <CopyCurlButton exchange={exchange} />
+              {diffMenu}
+            </>
+          )}
         </div>
         <div className="url-line">
+          {ws && <span className="pill kind-ws" title="WebSocket">WS</span>}
           <span className={`pill method-${exchange.method}`}>{exchange.method}</span>
           <span className="scheme">{exchange.scheme}://</span>
           <span className="host">{exchange.host}</span>
@@ -135,7 +168,7 @@ export function ExchangeDetail({
           ) : (
             <span>status: {exchange.status}</span>
           )}
-          {exchange.state === 'receiving' && <span className="live-text">streaming…</span>}
+          {exchange.state === 'receiving' && <span className="live-text">{ws ? 'open' : 'streaming…'}</span>}
           {exchange.state === 'held' && exchange.hold && (
             <span className="held-text">⏸ held at {exchange.hold.phase} breakpoint</span>
           )}
@@ -176,20 +209,30 @@ export function ExchangeDetail({
 
       <div className="tabs">
         <button
-          className={`tab ${tab === 'request' ? 'active' : ''}`}
-          onClick={() => setTab('request')}
+          className={`tab ${shown === 'request' ? 'active' : ''}`}
+          onClick={() => pickTab('request')}
         >
           Request
         </button>
         <button
-          className={`tab ${tab === 'response' ? 'active' : ''}`}
-          onClick={() => setTab('response')}
+          className={`tab ${shown === 'response' ? 'active' : ''}`}
+          onClick={() => pickTab('response')}
         >
           Response
         </button>
+        {ws && (
+          <button className={`tab ${shown === 'messages' ? 'active' : ''}`} onClick={() => pickTab('messages')}>
+            Messages{' '}
+            <span className="dim">
+              {(exchange.stream?.client_messages ?? 0) + (exchange.stream?.server_messages ?? 0)}
+            </span>
+          </button>
+        )}
       </div>
 
-      {tab === 'request' ? (
+      {shown === 'messages' ? (
+        <StreamView key={exchange.id} exchange={exchange} live={live} loading={bodiesLoading} loadError={bodiesError} />
+      ) : shown === 'request' ? (
         <Side key={`${exchange.id}-req`} headers={exchange.req_headers} exchangeId={exchange.id} where="request">
           {noBodies ?? <BodyViewer
             headers={exchange.req_headers}
@@ -223,6 +266,71 @@ export function ExchangeDetail({
           )}
         </Side>
       )}
+    </div>
+  );
+}
+
+// The detail pane of a tcp / udp exchange: no request or response, just the
+// destination, the counts and the messages.
+function StreamDetail({
+  exchange,
+  elapsed,
+  live,
+  hiddenByFilter,
+  onClearFilter,
+  bodiesLoading,
+  bodiesError,
+}: {
+  exchange: Exchange;
+  elapsed: number;
+  live: boolean;
+  hiddenByFilter: boolean;
+  onClearFilter?: () => void;
+  bodiesLoading: boolean;
+  bodiesError?: string;
+}) {
+  const kind = kindOf(exchange);
+  const s = exchange.stream;
+  return (
+    <div className="detail">
+      <div className="detail-header">
+        <div className="url-line">
+          <span className={`pill kind-${kind}`}>{kindLabel(kind)}</span>
+          <span className="scheme">{kind}://</span>
+          <span className="host">{exchange.host}</span>
+          {s?.passthrough && (
+            <span className="pill" title="Tunneled without decryption (TLS passthrough list)">
+              TLS passthrough
+            </span>
+          )}
+        </div>
+        {hiddenByFilter && (
+          <div className="hidden-note">
+            Hidden by the current filter.{' '}
+            {onClearFilter && (
+              <button className="link-btn" onClick={onClearFilter}>
+                Clear filter
+              </button>
+            )}
+          </div>
+        )}
+        <div className="meta-line">
+          <span>#{exchange.id}</span>
+          <span>{new Date(exchange.started_at).toLocaleTimeString()}</span>
+          <span>{elapsed} ms</span>
+          {s?.sni && <span>SNI: {s.sni}</span>}
+          {exchange.error ? (
+            <span className="error">error: {exchange.error}</span>
+          ) : exchange.state === 'pending' ? (
+            <span className="live-text">connecting…</span>
+          ) : live ? (
+            <span className="live-text">open</span>
+          ) : (
+            <span>closed</span>
+          )}
+        </div>
+      </div>
+      <StreamView key={exchange.id} exchange={exchange} live={live} loading={bodiesLoading} loadError={bodiesError} />
     </div>
   );
 }

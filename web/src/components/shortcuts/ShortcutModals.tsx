@@ -5,6 +5,7 @@ import { Icon } from '../../views/icons';
 import { GLYPH } from './ShortcutRail';
 import { KeyCaps } from './ShortcutEditor';
 import { isMac } from './keys';
+import { escapeCloses } from '../modalKeys';
 import { MAX_SHORTCUTS } from './shortcuts';
 import type { Shortcuts } from './useShortcuts';
 
@@ -18,18 +19,14 @@ const KIND: Record<string, string> = {
 
 function Modal({ title, right, onClose, width, children }: { title: string; right?: ReactNode; onClose: () => void; width: number; children: ReactNode }) {
   useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
+    // Not when the shortcut editor over Manage took the Escape.
+    const on = (e: KeyboardEvent) => escapeCloses(e, false) && onClose();
     document.addEventListener('keydown', on);
     return () => document.removeEventListener('keydown', on);
   }, [onClose]);
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal sc-modal" style={{ maxWidth: width }} role="dialog" aria-label={title}>
+      <div className="modal sc-modal" style={{ maxWidth: width }} role="dialog" aria-modal="true" aria-label={title}>
         <div className="sc-mhead">
           <span className="sc-mtitle">{title}</span>
           <span className="sc-sp" />

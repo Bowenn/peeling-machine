@@ -42,7 +42,8 @@ func clientIsRemote(ctx context.Context) bool {
 	return ip == nil || !ip.IsLoopback()
 }
 
-// GuardSelf wraps rt so the proxy refuses two kinds of request:
+// GuardSelf wraps rt so the proxy refuses two kinds of request (and raw
+// connection: the result is a Dialer too, see DialContext):
 //
 //  1. Any request addressed to its own listeners on this machine: the given
 //     listen addresses ("host:port", e.g. the API and proxy addresses).
@@ -58,10 +59,14 @@ func clientIsRemote(ctx context.Context) bool {
 // session. It also stops the proxy from looping into itself.
 //
 // For rule 1 a destination is "this machine" when its host is loopback (see
-// isLoopbackHost) or the host part of one of addrs. Other names that happen
-// to resolve to loopback are left to the API's Host allowlist, which rejects
-// them. Local clients may still reach other loopback ports, so debugging a
-// local dev server through the proxy keeps working.
+// isLoopbackHost), the host part of one of addrs, or, on one of our ports, a
+// name the guard's own lookup resolves to a loopback or unspecified address:
+// the system resolver turns numeric shorthands like 127.1, 2130706433 or
+// 0x7f000001 into 127.0.0.1, and a request through our own proxy port would
+// loop. A lookup failure lets a local client through (a direct dial uses the
+// same resolver; remote clients are covered by rule 2). Local clients may
+// still reach other loopback ports, so debugging a local dev server through
+// the proxy keeps working.
 //
 // For rule 2 the guard also resolves the destination name itself (with the
 // request's context, capped at resolveTimeout) and refuses it if any
@@ -114,26 +119,38 @@ func (g *selfGuard) RoundTrip(r *http.Request) (*http.Response, error) {
 				port = "443"
 			}
 		}
-		host := normHost(r.URL.Hostname())
-		loopback := isLoopbackHost(host)
-		if g.ports[port] && (loopback || g.names[host]) {
-			return nil, ErrSelfRequest
-		}
-		if clientIsRemote(r.Context()) {
-			if loopback {
-				return nil, ErrLoopbackFromRemote
-			}
-			if err := g.refuseLoopbackName(r.Context(), host); err != nil {
-				return nil, err
-			}
+		if err := g.check(r.Context(), normHost(r.URL.Hostname()), port, true); err != nil {
+			return nil, err
 		}
 	}
 	return g.rt.RoundTrip(r)
 }
 
-// refuseLoopbackName resolves host and fails if any of its addresses is
-// loopback or unspecified. IP literals were already judged by isLoopbackHost.
-func (g *selfGuard) refuseLoopbackName(ctx context.Context, host string) error {
+// check applies both rules to a destination: rule 1 (our own listeners,
+// which are TCP: skipped for UDP) and rule 2 (a remote client to loopback).
+func (g *selfGuard) check(ctx context.Context, host, port string, tcp bool) error {
+	loopback := isLoopbackHost(host)
+	ownPort := tcp && g.ports[port]
+	if ownPort && (loopback || g.names[host]) {
+		return ErrSelfRequest
+	}
+	if clientIsRemote(ctx) {
+		if loopback {
+			return ErrLoopbackFromRemote
+		}
+		return g.refuseLoopbackName(ctx, host, ErrLoopbackFromRemote, false)
+	}
+	if ownPort {
+		return g.refuseLoopbackName(ctx, host, ErrSelfRequest, true)
+	}
+	return nil
+}
+
+// refuseLoopbackName resolves host and fails with refusal if any of its
+// addresses is loopback or unspecified. IP literals were already judged by
+// isLoopbackHost. A name our resolver reports as not found passes; any
+// other lookup failure refuses, unless passOnFailure.
+func (g *selfGuard) refuseLoopbackName(ctx context.Context, host string, refusal error, passOnFailure bool) error {
 	if host == "" || net.ParseIP(host) != nil {
 		return nil
 	}
@@ -142,14 +159,14 @@ func (g *selfGuard) refuseLoopbackName(ctx context.Context, host string) error {
 	ips, err := g.lookup(ctx, host)
 	if err != nil {
 		var dnsErr *net.DNSError
-		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+		if passOnFailure || errors.As(err, &dnsErr) && dnsErr.IsNotFound {
 			return nil
 		}
 		return fmt.Errorf("refusing to proxy a request from another machine: cannot resolve %s to check for loopback: %w", host, err)
 	}
 	for _, ip := range ips {
 		if ip.IP.IsLoopback() || ip.IP.IsUnspecified() {
-			return fmt.Errorf("%w (%s resolves to %s)", ErrLoopbackFromRemote, host, ip.IP)
+			return fmt.Errorf("%w (%s resolves to %s)", refusal, host, ip.IP)
 		}
 	}
 	return nil

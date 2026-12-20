@@ -43,7 +43,7 @@ func TestGuardSelf(t *testing.T) {
 	}
 	for _, c := range cases {
 		inner := &recordRT{}
-		g := GuardSelf(inner, "127.0.0.1:9090", "127.0.0.1:8080", "mybox.local:9090")
+		g := guardSelf(inner, newFakeDNS().lookup, "127.0.0.1:9090", "127.0.0.1:8080", "mybox.local:9090")
 		req, _ := http.NewRequest(http.MethodGet, c.url, nil)
 		resp, err := g.RoundTrip(req)
 		if c.blocked {
@@ -109,10 +109,78 @@ func newFakeDNS() *fakeDNS {
 		"mixed.test":       {"192.0.2.10", "127.0.0.1"},
 		"public.test":      {"192.0.2.10", "2001:db8::10"},
 		"lan.test":         {"192.168.1.5"},
+		// What the system resolver makes of inet_aton shorthands.
+		"127.1":      {"127.0.0.1"},
+		"2130706433": {"127.0.0.1"},
+		"0x7f000001": {"127.0.0.1"},
+		"0":          {"0.0.0.0"},
 	}}
 }
 
 const lanClient = "192.168.1.20:51000"
+
+// TestGuardSelfOwnPortByName: rule 1 resolves a name on one of our ports,
+// so numeric shorthands (127.1, 2130706433, 0x7f000001) and names that
+// resolve to this machine can't reach our listeners. Other ports, and
+// names that don't resolve to loopback, are not looked up or pass.
+func TestGuardSelfOwnPortByName(t *testing.T) {
+	dns := newFakeDNS()
+	inner := &recordRT{}
+	g := guardSelf(inner, dns.lookup, "127.0.0.1:9090", "127.0.0.1:8080")
+	try := func(url string) error {
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		req = req.WithContext(WithClientAddr(req.Context(), "127.0.0.1:50000"))
+		resp, err := g.RoundTrip(req)
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return err
+	}
+	for _, u := range []string{
+		"http://127.1:9090/",
+		"http://2130706433:9090/",
+		"http://0x7f000001:8080/",
+		"http://0:8080/",
+		"http://127.0.0.1.nip.io:9090/",
+		"http://mixed.test:8080/",
+	} {
+		if err := try(u); !errors.Is(err, ErrSelfRequest) {
+			t.Errorf("%s: err=%v, want ErrSelfRequest", u, err)
+		}
+	}
+	for _, addr := range []string{"127.1:9090", "0x7f000001:8080"} {
+		if _, err := Dial(context.Background(), g, "tcp", addr); !errors.Is(err, ErrSelfRequest) {
+			t.Errorf("dial %s: err=%v, want ErrSelfRequest", addr, err)
+		}
+	}
+	if inner.calls != 0 {
+		t.Fatalf("refused requests reached the upstream %d times", inner.calls)
+	}
+	before := dns.count()
+	for _, u := range []string{"http://127.1:3000/", "http://127.0.0.1.nip.io:5173/"} {
+		if err := try(u); err != nil {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	if got := dns.count(); got != before {
+		t.Errorf("lookup ran %d times for other ports", got-before)
+	}
+	for _, u := range []string{"http://public.test:8080/", "http://unknown.test:9090/"} {
+		if err := try(u); err != nil {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	// A lookup that fails (not "not found") lets a local client through:
+	// our resolver is the one a direct dial would use, so it can't reach
+	// us by that name either.
+	broken := guardSelf(&recordRT{}, func(context.Context, string) ([]net.IPAddr, error) {
+		return nil, &net.DNSError{Err: "server misbehaving", Name: "x"}
+	}, "127.0.0.1:9090")
+	req, _ := http.NewRequest(http.MethodGet, "http://intranet.corp:9090/", nil)
+	if _, err := broken.RoundTrip(req); err != nil {
+		t.Errorf("failed lookup for a local client: %v", err)
+	}
+}
 
 func TestGuardSelfRemoteClientToLoopback(t *testing.T) {
 	g := guardSelf(&recordRT{}, newFakeDNS().lookup, "127.0.0.1:9090")

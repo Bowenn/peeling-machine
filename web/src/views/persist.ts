@@ -61,6 +61,7 @@ export function useViewState(): [ViewName, (v: ViewName) => void] {
       if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.defaultPrevented) return;
       const t = ev.target as HTMLElement | null;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (document.querySelector('.modal-backdrop')) return; // not behind a dialog
       const v = ({ '1': 'list', '2': 'timeline', '3': 'domains' } as const)[ev.key as '1' | '2' | '3'];
       if (v) {
         ev.preventDefault();

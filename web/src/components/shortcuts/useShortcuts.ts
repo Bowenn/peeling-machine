@@ -7,7 +7,7 @@ import { ApiError, listBreakpoints, replayExchange, updateBreakpoint } from '../
 import { useSearchHistory } from '../../filterState';
 import type { BreakpointRule, Exchange } from '../../types';
 import { RulesError, getRewrites, putRewrites, setProfile, throttleProfiles } from '../rules/rulesApi';
-import { isEditableTarget, matchShortcut } from './keys';
+import { isEditableTarget, matchShortcut, modalOpen } from './keys';
 import {
   STORAGE_KEY,
   loadConfig,
@@ -231,7 +231,7 @@ export function useShortcuts(deps: Deps): Shortcuts {
         return;
       }
       const s = matchShortcut(e, latestConfig.current.shortcuts);
-      if (!s) return;
+      if (!s || modalOpen()) return;
       e.preventDefault();
       latestPress.current(s, 'key');
     };

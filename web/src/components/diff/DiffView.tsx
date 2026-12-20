@@ -634,7 +634,7 @@ function BodySection({ title, body, ctype, opts }: { title: string; body: BodyDi
     <div className="tb-warnband df-mb6">
       <Icon name="tri" size={12} />
       <span>
-        <b>{body.truncatedA && body.truncatedB ? 'A and B' : body.truncatedA ? 'A' : 'B'}: captured body is truncated</b> (the proxy keeps 1 MiB a body). Lines past the cut show as removed; read them as unknown, not deleted.
+        <b>{body.truncatedA && body.truncatedB ? 'A and B' : body.truncatedA ? 'A' : 'B'}: captured body is truncated</b> (the proxy keeps only the first part of each body, up to --body-cap). Lines past the cut show as removed; read them as unknown, not deleted.
       </span>
     </div>
   );

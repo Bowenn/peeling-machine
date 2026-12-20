@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Exchange } from './types';
-import { addPage, handOver, liveFloor, mergeForDisplay, NO_PAGES, withoutBodies, type OlderPages } from './history';
+import { addPage, beginLoad, handOver, liveFloor, mergeForDisplay, NO_PAGES, withoutBodies, type OlderPages } from './history';
 import { mergeAll, notOlder, trimKept } from './useLiveExchanges';
 
 function ex(id: number, over: Partial<Exchange> = {}): Exchange {
@@ -115,5 +115,31 @@ describe('bodies', () => {
     expect(notOlder(backfill, frame)).toBe(true);
     expect(notOlder(frame, { ...backfill, rev: 4 })).toBe(true);
     expect(mergeAll([frame], [backfill])[0]).toBe(frame);
+  });
+});
+
+describe('beginLoad', () => {
+  const all = () => true;
+  it('anchors the pages when the first request starts, so trims during it are kept', () => {
+    // Live holds 5 (cap). The first page is asked below its floor (6).
+    let live = range(10, 6);
+    const before = liveFloor(live, 5)!;
+    let p = beginLoad(NO_PAGES, before);
+    expect(p).toMatchObject({ anchor: 6, cursor: 6 });
+    // Traffic while the request is in flight trims 6 and 7 from live.
+    const prev = live;
+    live = trimKept([...range(12, 11), ...live], 5);
+    p = handOver(p, prev, liveFloor(live, 5), all);
+    // The page arrives: everything from 5 down plus the handed-over 7, 6.
+    p = addPage(p, before, { exchanges: range(5, 3), total: 3 });
+    expect(ids(mergeForDisplay(live, p.items))).toEqual(ids(range(12, 3)));
+    expect(p).toMatchObject({ anchor: 8, cursor: 3, remaining: 0 });
+  });
+  it('leaves loaded pages alone, and a failed first request retries from its before_id', () => {
+    const loaded: OlderPages = { items: [ex(4)], anchor: 5, cursor: 4, remaining: 1 };
+    expect(beginLoad(loaded, 4)).toBe(loaded);
+    const started = beginLoad(NO_PAGES, 9);
+    expect(started.cursor).toBe(9);
+    expect(beginLoad(NO_PAGES, null)).toBe(NO_PAGES);
   });
 });

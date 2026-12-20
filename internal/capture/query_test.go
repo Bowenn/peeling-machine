@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 	"time"
+	"unicode"
 )
 
 // queryFixture is testdata/query_cases.json, which web/src/filterQuery.test.ts
@@ -14,6 +15,7 @@ type queryFixture struct {
 	Now       time.Time `json:"now"`
 	Exchanges []struct {
 		ID          uint64 `json:"id"`
+		Kind        string `json:"kind"`
 		Method      string `json:"method"`
 		Host        string `json:"host"`
 		Path        string `json:"path"`
@@ -25,9 +27,10 @@ type queryFixture struct {
 		AgeS        int    `json:"age_s"`
 	} `json:"exchanges"`
 	Cases []struct {
-		Q     string   `json:"q"`
-		IDs   []uint64 `json:"ids"`
-		Error bool     `json:"error"`
+		Q      string   `json:"q"`
+		IDs    []uint64 `json:"ids"`
+		Error  bool     `json:"error"`
+		Server *Filter  `json:"server"`
 	} `json:"cases"`
 }
 
@@ -42,7 +45,7 @@ func TestQuerySharedCases(t *testing.T) {
 	}
 	var exs []*Exchange
 	for _, e := range fx.Exchanges {
-		ex := &Exchange{ID: e.ID, Method: e.Method, Host: e.Host, Path: e.Path, Status: e.Status, State: e.State,
+		ex := &Exchange{ID: e.ID, Kind: e.Kind, Method: e.Method, Host: e.Host, Path: e.Path, Status: e.Status, State: e.State,
 			Error: e.Error, StartedAt: fx.Now.Add(-time.Duration(e.AgeS) * time.Second)}
 		if e.ContentType != "" {
 			ex.RespHeaders = Header{{"Content-Type", e.ContentType}}
@@ -74,6 +77,23 @@ func TestQuerySharedCases(t *testing.T) {
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
 			t.Errorf("%q: got %v, want %v", c.Q, got, want)
+		}
+		// What the GUI sends as fields (toServerFilter) must mean the same.
+		if c.Server != nil {
+			m, err := c.Server.Compile(fx.Now)
+			if err != nil {
+				t.Errorf("%q: server filter %+v: %v", c.Q, *c.Server, err)
+				continue
+			}
+			got := []uint64{}
+			for _, ex := range exs {
+				if m.Match(ex) {
+					got = append(got, ex.ID)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%q: server filter %+v: got %v, want %v", c.Q, *c.Server, got, want)
+			}
 		}
 	}
 }
@@ -116,7 +136,7 @@ func TestStatusListJSON(t *testing.T) {
 }
 
 func TestFilterValuesRoundTrip(t *testing.T) {
-	f := Filter{Host: "*.x.dev", Method: "GET", Status: "404,5xx", StatusMin: 100, StatusMax: 599, PathContains: "/a",
+	f := Filter{Kind: "ws,tcp", Host: "*.x.dev", Method: "GET", Status: "404,5xx", StatusMin: 100, StatusMax: 599, PathContains: "/a",
 		ContentType: "json", State: "live,done", HasBody: true, ErroredOnly: true, Since: "2026-12-12T21:00:00Z",
 		Until: "2026-12-13T21:00:00Z", LastSeconds: 30, Query: "users is:error"}
 	got, err := ParseFilter(f.Values())
@@ -128,5 +148,15 @@ func TestFilterValuesRoundTrip(t *testing.T) {
 	}
 	if _, err := ParseFilter(map[string][]string{"has_body": {"maybe"}}); err == nil {
 		t.Error("has_body=maybe: want an error")
+	}
+}
+
+// The query's whitespace is spelled out (the GUI has the same list); it must
+// stay unicode.IsSpace.
+func TestQuerySpace(t *testing.T) {
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if isQuerySpace(r) != unicode.IsSpace(r) {
+			t.Errorf("U+%04X: isQuerySpace %v, unicode.IsSpace %v", r, isQuerySpace(r), unicode.IsSpace(r))
+		}
 	}
 }

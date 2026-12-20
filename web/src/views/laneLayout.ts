@@ -1,6 +1,7 @@
 // Timeline lane layout: exchanges grouped per host, bars placed on a scale,
 // packed into sub-rows. Pure, so it is unit-tested without a DOM.
 import type { Exchange } from '../types';
+import { methodLabel, streamSummary } from '../stream';
 import { barKind, endMs, startMs, stats, type NodeStats } from './exchange';
 import { pack } from './pack';
 import type { Scale } from './timeScale';
@@ -129,7 +130,7 @@ export function layoutLanes(
       const x = Math.max(0, x0);
       const w = Math.min(x0 + wRaw, W) - x;
       if (w <= 0) continue;
-      const label = `${e.method} ${shortPath(e.path)}`;
+      const label = `${methodLabel(e)} ${shortPath(e.path || streamSummary(e))}`;
       items.push({
         e, id: e.id, x, w, row: 0, inside: false, room: Infinity, label,
         labelW: label.length * TL.GLYPH_W, clipL: x0 < 0, clipR: x0 + wRaw > W,

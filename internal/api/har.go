@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,18 +55,25 @@ func (s *Server) exportHAR(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	ids, err := s.matchingIDs(q)
+	ids, streams, err := s.matchingIDs(q)
 	if err != nil {
 		http.Error(w, "search: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	slices.Reverse(ids) // oldest first
+	comment := ""
+	if streams > 0 {
+		comment = fmt.Sprintf("%d raw TCP / UDP exchanges matched and are not in this file: HAR describes HTTP", streams)
+	}
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition",
 		fmt.Sprintf(`attachment; filename="peeling-machine-%s.har"`, time.Now().Format("20060102-150405")))
 	w.Header().Set("X-Total-Count", fmt.Sprint(len(ids)))
-	hw, err := har.NewWriter(w, Creator, "")
+	if streams > 0 {
+		w.Header().Set("X-Skipped-Count", fmt.Sprint(streams))
+	}
+	hw, err := har.NewWriter(w, Creator, comment)
 	if err != nil {
 		return
 	}
@@ -102,9 +110,11 @@ func (s *Server) exportHAR(w http.ResponseWriter, r *http.Request) {
 }
 
 // matchingIDs is export's first pass: every id q matches (q.Limit caps
-// it to the newest), newest first.
-func (s *Server) matchingIDs(q capture.Query) ([]uint64, error) {
+// it to the newest), newest first, leaving out the exchanges HAR cannot
+// hold (tcp, udp), which it counts.
+func (s *Server) matchingIDs(q capture.Query) ([]uint64, int, error) {
 	var ids []uint64
+	streams := 0
 	before := q.BeforeID
 	for {
 		n := harIDPage
@@ -115,13 +125,17 @@ func (s *Server) matchingIDs(q capture.Query) ([]uint64, error) {
 			Filter: q.Filter, Now: q.Now, BeforeID: before, AfterID: q.AfterID, Limit: n, NoBodies: true,
 		})
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		for _, ex := range page.Exchanges {
-			ids = append(ids, ex.ID)
+			if har.Exportable(ex) {
+				ids = append(ids, ex.ID)
+			} else {
+				streams++
+			}
 		}
 		if len(page.Exchanges) < n || (q.Limit > 0 && len(ids) >= q.Limit) {
-			return ids, nil
+			return ids, streams, nil
 		}
 		before = page.Exchanges[len(page.Exchanges)-1].ID
 	}
@@ -145,44 +159,40 @@ type ImportError struct {
 
 // POST /api/import.har
 func (s *Server) importHAR(w http.ResponseWriter, r *http.Request) {
-	var f har.File
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxImportBytes))
-	if err := dec.Decode(&f); err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("HAR file is larger than %d MiB", maxImportBytes>>20))
-			return
-		}
-		writeError(w, http.StatusBadRequest, "not a HAR file: "+err.Error())
-		return
-	}
-	if f.Log.Entries == nil {
-		writeError(w, http.StatusBadRequest, `not a HAR file: no "log.entries"`)
-		return
-	}
-	if len(f.Log.Entries) > maxImportEntries {
-		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("HAR file has %d entries; at most %d are imported at once", len(f.Log.Entries), maxImportEntries))
-		return
-	}
-
 	type item struct {
 		ex   *capture.Exchange
 		orig uint64
 	}
 	var res ImportResult
-	items := make([]item, 0, len(f.Log.Entries))
-	for i := range f.Log.Entries {
-		ex, orig, err := har.ToExchange(&f.Log.Entries[i])
-		f.Log.Entries[i] = har.Entry{} // let the decoded bodies go as we convert
+	var items []item
+	// Entries are decoded and converted one at a time (their capped
+	// exchanges are kept, the decoded entries are not), and nothing is
+	// inserted until the whole file has been read: a bad file imports
+	// nothing.
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxImportBytes))
+	err := har.ReadEntries(dec, maxImportEntries, func(i int, e *har.Entry) {
+		ex, orig, err := har.ToExchange(e)
 		if err != nil {
 			res.Skipped++
 			if len(res.Errors) < maxImportErrors {
 				res.Errors = append(res.Errors, ImportError{Index: i, Error: err.Error()})
 			}
-			continue
+			return
 		}
 		s.capBodies(ex)
 		items = append(items, item{ex, orig})
+	})
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		switch {
+		case errors.As(err, &tooBig):
+			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("HAR file is larger than %d MiB", maxImportBytes>>20))
+		case errors.Is(err, har.ErrTooManyEntries):
+			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("HAR file has more than %d entries; at most %d are imported at once", maxImportEntries, maxImportEntries))
+		default:
+			writeError(w, http.StatusBadRequest, "not a HAR file: "+err.Error())
+		}
+		return
 	}
 	// Oldest first, so ids follow time as they do for captures.
 	slices.SortStableFunc(items, func(a, b item) int { return a.ex.StartedAt.Compare(b.ex.StartedAt) })
@@ -210,14 +220,44 @@ func (s *Server) importHAR(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// capBodies applies the body cap to an imported exchange. What is kept is
+// copied: a short slice of the decoded body would keep all of it in the
+// store.
 func (s *Server) capBodies(ex *capture.Exchange) {
+	s.capMessages(ex)
 	if s.BodyCap <= 0 {
 		return
 	}
 	if int64(len(ex.ReqBody)) > s.BodyCap {
-		ex.ReqBody, ex.ReqTruncated = ex.ReqBody[:s.BodyCap], true
+		ex.ReqBody, ex.ReqTruncated = bytes.Clone(ex.ReqBody[:s.BodyCap]), true
 	}
 	if int64(len(ex.RespBody)) > s.BodyCap {
-		ex.RespBody, ex.RespTruncated = ex.RespBody[:s.BodyCap], true
+		ex.RespBody, ex.RespTruncated = bytes.Clone(ex.RespBody[:s.BodyCap]), true
+	}
+}
+
+// capMessages applies the proxy's message caps to an imported WebSocket:
+// at most MessageCap messages, BodyCap bytes of data over all of them.
+func (s *Server) capMessages(ex *capture.Exchange) {
+	count := s.MessageCap
+	if count <= 0 {
+		count = capture.DefaultMaxMessages
+	}
+	if len(ex.Messages) > count {
+		ex.Messages, ex.MessagesTruncated = slices.Clone(ex.Messages[:count]), true
+	}
+	if s.BodyCap <= 0 {
+		return
+	}
+	room := s.BodyCap
+	for i := range ex.Messages {
+		m := &ex.Messages[i]
+		if int64(len(m.Data)) > room {
+			m.Data, m.Truncated, ex.MessagesTruncated = bytes.Clone(m.Data[:room]), true, true
+			if len(m.Data) == 0 {
+				m.Data = nil
+			}
+		}
+		room -= int64(len(m.Data))
 	}
 }

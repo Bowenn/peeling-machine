@@ -7,6 +7,7 @@
 // toServerFilter hands it to the server search without loss:
 //
 //   query                         model            server Filter
+//   kind:ws,tcp                   kind[]           kind (http, ws, tcp, udp)
 //   host:*.api.dev,localhost:3000 host[]           host (comma list, same globs)
 //   method:POST,PUT               method[]         method
 //   status:404,5xx,400-499        status[]         status (same list)
@@ -25,12 +26,13 @@
 //
 // Lists within one term (comma-separated) and repeated list keys are ORed;
 // different keys, repeated path/type terms and bare words are ANDed.
-import type { Exchange, ExchangeState } from './types';
+import { EXCHANGE_KINDS, kindOf, type Exchange, type ExchangeKind, type ExchangeState } from './types';
 
 export type StateTerm = ExchangeState | 'live';
 export const STATE_TERMS: readonly StateTerm[] = ['pending', 'receiving', 'held', 'done', 'live'];
 
 export interface FilterModel {
+  kind: ExchangeKind[];
   host: string[]; // globs, lowercased
   method: string[]; // uppercased
   status: string[]; // canonical tokens: '404', '4xx', '400-499'
@@ -53,6 +55,7 @@ export interface ParseError {
 
 export function emptyFilter(): FilterModel {
   return {
+    kind: [],
     host: [],
     method: [],
     status: [],
@@ -75,6 +78,18 @@ export function isEmptyFilter(m: FilterModel): boolean {
 
 // ---------- tokenizing ----------
 
+// The whitespace that separates terms: Go's unicode.IsSpace, spelled out
+// (isQuerySpace in internal/capture/query.go is the same list), because
+// JavaScript's \s differs (it has U+FEFF and not U+0085) and the two
+// parsers must split a query the same way. Also used for trimming.
+const QUERY_SPACE = '\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000';
+const SPACE_RE = new RegExp(`[${QUERY_SPACE}]`);
+const TRIM_RE = new RegExp(`^[${QUERY_SPACE}]+|[${QUERY_SPACE}]+$`, 'g');
+
+function trimSpace(s: string): string {
+  return s.replace(TRIM_RE, '');
+}
+
 // Splits on whitespace, keeping double-quoted runs together. A token's value
 // may be quoted (`path:"a b"`), or the whole token (`"a b"`); `\"` and `\\`
 // escape inside quotes. Returns raw tokens (quotes included) so invalid ones
@@ -89,7 +104,7 @@ export function tokenize(q: string): string[] {
       cur += c;
       if (c === '\\' && i + 1 < q.length) cur += q[++i];
       else if (c === '"') inQuote = false;
-    } else if (/\s/.test(c)) {
+    } else if (SPACE_RE.test(c)) {
       if (cur) out.push(cur);
       cur = '';
     } else {
@@ -110,20 +125,21 @@ function unquote(s: string): string {
 }
 
 function quoteIfNeeded(s: string): string {
-  if (s !== '' && !/[\s"\\]/.test(s)) return s;
+  if (s !== '' && !SPACE_RE.test(s) && !/["\\]/.test(s)) return s;
   return '"' + s.replace(/(["\\])/g, '\\$1') + '"';
 }
 
 function splitList(s: string): string[] {
   return s
     .split(',')
-    .map((p) => p.trim())
+    .map(trimSpace)
     .filter((p) => p !== '');
 }
 
 // ---------- parsing ----------
 
 const KEY_ALIASES: Record<string, string> = {
+  kind: 'kind',
   host: 'host',
   method: 'method',
   status: 'status',
@@ -156,9 +172,13 @@ export function statusRange(t: string): [number, number] {
   return [n, n];
 }
 
+// The largest last: window, 100 years (MaxLastSeconds in
+// internal/capture/filter.go, where a longer one would wrap time.Duration).
+export const MAX_LAST_SECONDS = 100 * 365 * 86400;
+
 // '5m' → 300. Units s, m, h, d; a bare number is seconds.
 export function parseDuration(s: string): number | null {
-  const m = /^(\d+)([smhd]?)$/.exec(s.trim().toLowerCase());
+  const m = /^(\d+)([smhd]?)$/.exec(trimSpace(s).toLowerCase());
   if (!m) return null;
   const n = Number(m[1]);
   const mult = { '': 1, s: 1, m: 60, h: 3600, d: 86400 }[m[2]]!;
@@ -173,7 +193,34 @@ export function formatDuration(sec: number): string {
 }
 
 // Same shape as Go's time.RFC3339 (what the MCP Filter accepts).
-const RFC3339_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
+const RFC3339_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):(\d{2}))$/;
+
+// Parses an RFC 3339 time (upper-case T and Z) to ms since the epoch, or
+// null where Go's time.Parse(time.RFC3339, s) fails: the server must accept
+// whatever the GUI sends. Not Date.parse, which takes a lowercase 't', rolls
+// Feb 30 over to March and reads 24:00 as the next day, yet refuses the
+// +24:00 offset Go accepts. The fraction is cut to ms.
+export function parseRFC3339(s: string): number | null {
+  const m = RFC3339_RE.exec(s);
+  if (!m) return null;
+  const [y, mo, d, h, mi, sec] = m.slice(1, 7).map(Number);
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  const daysIn = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];
+  if (daysIn === undefined || d < 1 || d > daysIn) return null;
+  if (h > 23 || mi > 59 || sec > 59) return null;
+  let off = 0;
+  if (m[8]) {
+    // Go allows offsets up to 24:60 ("some people do write offsets of 24 hours").
+    const oh = Number(m[9]);
+    const om = Number(m[10]);
+    if (oh > 24 || om > 60) return null;
+    off = (m[8] === '-' ? -1 : 1) * (oh * 60 + om) * 60000;
+  }
+  const t = new Date(0);
+  t.setUTCFullYear(y, mo - 1, d); // not Date.UTC, which reads years 0–99 as 1900–1999
+  t.setUTCHours(h, mi, sec, Number((m[7] ?? '').slice(0, 3).padEnd(3, '0')));
+  return t.getTime() - off;
+}
 
 function parseBool(v: string): boolean | null {
   const l = v.toLowerCase();
@@ -218,9 +265,19 @@ function applyToken(m: FilterModel, raw: string): string | null {
     }
     return `unknown field "${keyIn}"`;
   }
-  if (value.trim() === '') return `${keyIn}: needs a value`;
+  if (trimSpace(value) === '') return `${keyIn}: needs a value`;
 
   switch (key) {
+    case 'kind': {
+      const ks = splitList(value).map((k) => k.toLowerCase());
+      for (const k of ks) {
+        if (!EXCHANGE_KINDS.includes(k as ExchangeKind)) {
+          return `kind: want one of ${EXCHANGE_KINDS.join(', ')}, got "${k}"`;
+        }
+      }
+      addUnique(m.kind, ks as ExchangeKind[]);
+      return null;
+    }
     case 'host': {
       const globs = splitList(value).map((h) => h.toLowerCase());
       for (const g of globs) if (!validGlob(g)) return `host: invalid glob "${g}"`;
@@ -287,15 +344,17 @@ function applyToken(m: FilterModel, raw: string): string | null {
     case 'last_seconds': {
       const sec = key === 'last' ? parseDuration(value) : /^\d+$/.test(value) ? Number(value) : null;
       if (sec === null) return `${keyIn}: want a duration like 30s, 5m, 1h or 2d`;
+      if (sec > MAX_LAST_SECONDS) return `${keyIn}: at most 36500d (100 years)`;
       m.last_seconds = sec;
       return null;
     }
     case 'since':
     case 'until': {
-      if (!RFC3339_RE.test(value) || Number.isNaN(Date.parse(value))) {
-        return `${keyIn}: want RFC 3339, e.g. 2026-12-12T21:00:00Z`;
-      }
-      m[key] = value;
+      // Upper-cased as the Go parser does, and kept that way: toServerFilter
+      // sends it as a field, which the server parses with time.RFC3339.
+      const v = value.toUpperCase();
+      if (parseRFC3339(v) === null) return `${keyIn}: want RFC 3339, e.g. 2026-12-12T21:00:00Z`;
+      m[key] = v;
       return null;
     }
   }
@@ -310,6 +369,7 @@ export function serializeQuery(m: FilterModel): string {
   const list = (key: string, vals: string[]) => {
     if (vals.length) parts.push(`${key}:${quoteIfNeeded(vals.join(','))}`);
   };
+  list('kind', m.kind);
   list('host', m.host);
   list('method', m.method);
   list('status', m.status);
@@ -347,9 +407,14 @@ export interface Glob {
 }
 
 // Go's path.Match: '*' is any run of non-'/' characters (so it spans dots),
-// '?' one non-'/' character, '[...]' a class ('^' or '!' negates, 'a-z'
-// ranges), '\' escapes. Returns null for a malformed pattern
-// (path.ErrBadPattern).
+// '?' one non-'/' character, '[...]' a class ('^' negates, 'a-z' ranges),
+// '\' escapes. Returns null exactly where Go returns path.ErrBadPattern, so
+// a glob the live list takes never makes the server search answer 400: in a
+// class, '-' and ']' must be escaped wherever a character is expected
+// ('[-a]', '[a-]', '[a-b-c]', '[]a]' are bad), and a class may not end the
+// pattern unclosed. As in Go, '!' is a literal (no negation), a reversed
+// range ('[z-a]') is valid and matches nothing, a ']' outside a class is a
+// literal, and a class can match '/'.
 //
 // Not a RegExp on purpose: patterns arrive from shareable ?q= links, and a
 // backtracking regex for '*a*a*a…' can hang the tab. This matcher merges runs
@@ -367,33 +432,34 @@ export function compileGlob(g: string): Glob | null {
     } else if (c === '[') {
       let j = i + 1;
       let neg = false;
-      if (g[j] === '^' || g[j] === '!') {
+      if (g[j] === '^') {
         neg = true;
         j++;
       }
       const ranges: [string, string][] = [];
-      const readChar = (): string | null => {
-        if (j >= g.length) return null;
-        if (g[j] === '\\') j++;
-        return j < g.length ? g[j++] : null;
+      // Go's getEsc: one class character, which must not be '-' or ']'
+      // unescaped, nor the end of the pattern.
+      const getEsc = (): string | null => {
+        if (j >= g.length || g[j] === '-' || g[j] === ']') return null;
+        if (g[j] === '\\' && ++j >= g.length) return null;
+        const ch = g[j++];
+        return j < g.length ? ch : null;
       };
-      while (j < g.length && g[j] !== ']') {
-        const lo = readChar();
+      for (;;) {
+        if (g[j] === ']' && ranges.length > 0) break;
+        const lo = getEsc();
         if (lo === null) return null;
         let hi = lo;
-        if (g[j] === '-' && g[j + 1] !== ']' && j + 1 < g.length) {
+        if (g[j] === '-') {
           j++;
-          const h = readChar();
-          if (h === null || h < lo) return null;
+          const h = getEsc();
+          if (h === null) return null;
           hi = h;
         }
         ranges.push([lo, hi]);
       }
-      if (j >= g.length || ranges.length === 0) return null;
       toks.push({ k: 'class', neg, ranges });
-      i = j;
-    } else if (c === ']') {
-      return null;
+      i = j; // the closing ']'
     } else toks.push({ k: 'lit', c });
   }
   return { test: (s) => globMatch(toks, s) };
@@ -406,7 +472,7 @@ function matchOne(t: GlobToken, c: string): boolean {
     case 'any':
       return c !== '/';
     case 'class': {
-      if (c === '/') return false;
+      // Unlike '?' and '*', a class can match '/' (as in Go).
       const inside = t.ranges.some(([lo, hi]) => c >= lo && c <= hi);
       return inside !== t.neg;
     }
@@ -502,6 +568,10 @@ export function isTimeRelative(m: FilterModel): boolean {
 // Compiles a model into a predicate. `now` (ms) anchors last_seconds.
 export function compileFilter(m: FilterModel, now: number = Date.now()): Matcher {
   const checks: Matcher[] = [];
+  if (m.kind.length) {
+    const set = new Set<string>(m.kind);
+    checks.push((ex) => set.has(kindOf(ex)));
+  }
   if (m.host.length) {
     const hm = compileHosts(m.host);
     checks.push((ex) => matchHost(hm, ex.host));
@@ -530,9 +600,9 @@ export function compileFilter(m: FilterModel, now: number = Date.now()): Matcher
   // A body-less snapshot (bodies=0) carries the captured size instead.
   if (m.has_body) checks.push((ex) => (ex.bodies_omitted ? (ex.resp_size ?? 0) > 0 : !!ex.resp_body));
   if (m.errored_only) checks.push((ex) => !!ex.error);
-  let since = m.since ? Date.parse(m.since) : -Infinity;
+  let since = (m.since ? parseRFC3339(m.since) : null) ?? -Infinity;
   if (m.last_seconds > 0) since = Math.max(since, now - m.last_seconds * 1000);
-  const until = m.until ? Date.parse(m.until) : Infinity;
+  const until = (m.until ? parseRFC3339(m.until) : null) ?? Infinity;
   if (since !== -Infinity || until !== Infinity) {
     checks.push((ex) => {
       const t = Date.parse(ex.started_at);
@@ -555,6 +625,7 @@ export function compileFilter(m: FilterModel, now: number = Date.now()): Matcher
 
 // The server's Filter (internal/capture/filter.go), field for field.
 export interface ServerFilter {
+  kind?: string; // 'ws,tcp'
   host?: string;
   method?: string;
   status?: string; // '404,5xx,400-403'
@@ -580,6 +651,7 @@ export interface ServerFilter {
 // as compileFilter ignores them too.
 export function toServerFilter(m: FilterModel): { filter: ServerFilter; complete: boolean } {
   const f: ServerFilter = {};
+  if (m.kind.length) f.kind = m.kind.join(',');
   if (m.host.length) f.host = m.host.join(',');
   if (m.method.length) f.method = m.method.join(',');
   if (m.status.length) f.status = m.status.join(',');

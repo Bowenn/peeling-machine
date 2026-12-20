@@ -41,6 +41,14 @@ func loadOrCreateToken(dir string, retry bool) (string, error) {
 		if len(tok) < 32 {
 			return "", fmt.Errorf("api token in %s is too short; delete the file to regenerate it", p)
 		}
+		// Keep the token and its directory private even when an older
+		// version (or the user) left them open.
+		if err := tighten(p, 0o600); err != nil {
+			return "", err
+		}
+		if err := tighten(dir, 0o700); err != nil {
+			return "", err
+		}
 		return tok, nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
@@ -67,6 +75,18 @@ func loadOrCreateToken(dir string, retry bool) (string, error) {
 		return "", err
 	}
 	return tok, f.Close()
+}
+
+// tighten sets mode on path when group or others have any access to it.
+func tighten(path string, mode os.FileMode) error {
+	st, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		return os.Chmod(path, mode)
+	}
+	return nil
 }
 
 // publicAPIPaths answer without a token: the CA download (so

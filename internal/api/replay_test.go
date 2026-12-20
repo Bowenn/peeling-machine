@@ -252,6 +252,34 @@ func TestReplayAdHoc(t *testing.T) {
 	}
 }
 
+// An edited resend moved to another host keeps the new host even when the
+// headers carry the original's Host (as a HAR import's do); a different
+// Host is still an explicit override.
+func TestReplayAdHocToAnotherHost(t *testing.T) {
+	origin := newEchoOrigin(t)
+	s, ts := newReplayAPI(t, 1<<20)
+	src := recordSource(s, "GET", "http://old.example.test/x", "", nil, false)
+	ou := strings.TrimPrefix(origin.URL, "http://")
+
+	for _, c := range []struct{ host, want string }{
+		{"old.example.test", ou},
+		{"OLD.example.test", ou},
+		{"other.example.test", "other.example.test"},
+	} {
+		resp, b := post(t, ts.URL+"/api/replay", map[string]any{
+			"url":       origin.URL + "/x",
+			"headers":   [][2]string{{"Host", c.host}},
+			"replay_of": src.ID,
+		})
+		if resp.StatusCode != 200 {
+			t.Fatalf("status %d: %s", resp.StatusCode, b)
+		}
+		if seen := origin.last(t); seen.Host != c.want {
+			t.Fatalf("Host %q: origin saw %q, want %q", c.host, seen.Host, c.want)
+		}
+	}
+}
+
 // A replay records the API caller as the client, so transport.GuardSelf
 // refuses a remote caller's replay into this machine's loopback, exactly as
 // it would refuse the same request sent through the proxy.

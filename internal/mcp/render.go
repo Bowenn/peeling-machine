@@ -17,6 +17,7 @@ import (
 // Summary is one exchange in a list: enough to pick one for get_exchange.
 type Summary struct {
 	ID            uint64    `json:"id"`
+	Kind          string    `json:"kind" jsonschema:"http (request / response), ws (WebSocket: handshake plus frames), tcp (raw TCP stream or TLS passthrough) or udp (datagrams to one destination)"`
 	StartedAt     time.Time `json:"started_at"`
 	Method        string    `json:"method"`
 	URL           string    `json:"url"`
@@ -30,6 +31,9 @@ type Summary struct {
 	RespTruncated bool      `json:"resp_truncated,omitempty" jsonschema:"response body was longer than the capture cap"`
 	Error         string    `json:"error,omitempty" jsonschema:"upstream failure, if any"`
 	ReplayOf      uint64    `json:"replay_of,omitempty" jsonschema:"id of the exchange this one replays"`
+	Messages      int       `json:"messages,omitempty" jsonschema:"ws / tcp / udp: messages (frames, chunks or datagrams) both ways, captured or not"`
+	StreamBytes   int64     `json:"stream_bytes,omitempty" jsonschema:"ws / tcp / udp: bytes forwarded both ways"`
+	Passthrough   bool      `json:"passthrough,omitempty" jsonschema:"tcp: TLS tunneled without decryption (the passthrough list)"`
 }
 
 func exchangeURL(ex *Exchange) string {
@@ -56,6 +60,10 @@ func summarize(ex *Exchange) Summary {
 		RespTruncated: ex.RespTruncated,
 		Error:         ex.Error,
 		ReplayOf:      ex.ReplayOf,
+		Kind:          capture.KindOf(ex),
+		Messages:      ex.Stream.ClientMessages + ex.Stream.ServerMessages,
+		StreamBytes:   ex.Stream.ClientBytes + ex.Stream.ServerBytes,
+		Passthrough:   ex.Stream.Passthrough,
 	}
 }
 
@@ -76,8 +84,16 @@ type renderOptions struct {
 // renderDetail is the text an agent gets from get_exchange.
 func renderDetail(d *Detail, o renderOptions) string {
 	ex := &d.Exchange
+	kind := capture.KindOf(ex)
+	if kind == capture.KindTCP || kind == capture.KindUDP {
+		return renderStream(ex, o)
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Exchange %d: %s %s\n", ex.ID, ex.Method, exchangeURL(ex))
+	if kind == capture.KindWS {
+		fmt.Fprintf(&b, "Exchange %d: WebSocket %s %s\n", ex.ID, ex.Method, exchangeURL(ex))
+	} else {
+		fmt.Fprintf(&b, "Exchange %d: %s %s\n", ex.ID, ex.Method, exchangeURL(ex))
+	}
 	status := "no response"
 	if ex.Status != 0 {
 		status = fmt.Sprintf("%d %s", ex.Status, http.StatusText(ex.Status))
@@ -129,10 +145,103 @@ func renderDetail(d *Detail, o renderOptions) string {
 		}
 		b.WriteString(")\n")
 	}
+	if kind == capture.KindWS {
+		renderMessages(&b, ex, o)
+	}
 	if anyRedacted {
 		b.WriteString("\nNote: sensitive header values are shown as [redacted]. The user can restart the MCP server with --mcp-show-secrets to reveal them.\n")
 	}
 	return b.String()
+}
+
+// maxShownMessages bounds the messages get_exchange lists.
+const maxShownMessages = 200
+
+// renderStream is get_exchange for a tcp / udp exchange: no HTTP, just the
+// destination, counts and messages.
+func renderStream(ex *Exchange, o renderOptions) string {
+	var b strings.Builder
+	what := "TCP stream"
+	if capture.KindOf(ex) == capture.KindUDP {
+		what = "UDP flow"
+	}
+	fmt.Fprintf(&b, "Exchange %d: %s to %s\n", ex.ID, what, ex.Host)
+	fmt.Fprintf(&b, "State: %s | duration: %d ms | started: %s\n",
+		ex.State, ex.DurationMS, ex.StartedAt.UTC().Format(time.RFC3339Nano))
+	if ex.Error != "" {
+		fmt.Fprintf(&b, "Error: %s\n", ex.Error)
+	}
+	if ex.Stream.Passthrough {
+		sni := ex.Stream.SNI
+		if sni == "" {
+			sni = "none sent"
+		}
+		fmt.Fprintf(&b, "TLS passthrough (on the passthrough list, not decrypted); SNI: %s\n", sni)
+	}
+	renderMessages(&b, ex, o)
+	return b.String()
+}
+
+// renderMessages lists a stream's messages: client ones for body
+// "request", server ones for "response", none for "none". Each payload is
+// rendered like a body; together they stay within max_body_bytes.
+func renderMessages(b *strings.Builder, ex *Exchange, o renderOptions) {
+	st := ex.Stream
+	fmt.Fprintf(b, "\n=== Messages ===\nclient → server: %d messages, %d bytes | server → client: %d messages, %d bytes\n",
+		st.ClientMessages, st.ClientBytes, st.ServerMessages, st.ServerBytes)
+	if ex.MessagesTruncated {
+		b.WriteString("[only the first messages / bytes were captured (--message-cap, --body-cap); the counts above cover everything]\n")
+	}
+	if st.Passthrough || o.part == "none" {
+		return
+	}
+	budget := o.maxBody
+	shown := 0
+	skip := func(m capture.Message) bool {
+		return o.part == "request" && m.From != capture.FromClient || o.part == "response" && m.From != capture.FromServer
+	}
+	for i, m := range ex.Messages {
+		if skip(m) {
+			continue
+		}
+		if shown == maxShownMessages || budget <= 0 {
+			// Count only what body would have listed, not the other direction.
+			more := 0
+			for _, r := range ex.Messages[i:] {
+				if !skip(r) {
+					more++
+				}
+			}
+			fmt.Fprintf(b, "[%d more captured messages not shown; raise max_body_bytes or narrow body to request / response]\n", more)
+			break
+		}
+		shown++
+		arrow := "client → server"
+		if m.From == capture.FromServer {
+			arrow = "server → client"
+		}
+		typ := ""
+		if m.Type != "" {
+			typ = " " + m.Type
+		}
+		flags := ""
+		if m.Compressed {
+			flags += ", inflated"
+		}
+		if m.Truncated || len(m.Data) < m.Size {
+			flags += fmt.Sprintf(", %d bytes captured", len(m.Data))
+		}
+		fmt.Fprintf(b, "\n#%d +%.3f ms %s%s, %d bytes%s\n", i+1, float64(m.TUS)/1000, arrow, typ, m.Size, flags)
+		if m.Error != "" {
+			fmt.Fprintf(b, "[%s]\n", m.Error)
+		}
+		if len(m.Data) == 0 {
+			continue
+		}
+		text := renderBody(m.Data, false, nil, "", budget)
+		budget -= len(m.Data)
+		b.WriteString(text)
+	}
 }
 
 func writeHeaders(b *strings.Builder, h capture.Header) {

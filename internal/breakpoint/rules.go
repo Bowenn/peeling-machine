@@ -73,7 +73,9 @@ func (r *Rule) Validate() error {
 	if _, err := path.Match(r.Path, ""); err != nil {
 		return fmt.Errorf("invalid path glob %q: %v", r.Path, err)
 	}
-	if r.TimeoutMS < 0 || time.Duration(r.TimeoutMS)*time.Millisecond > MaxTimeout {
+	// Compared in milliseconds: converting a huge value to a Duration
+	// first would overflow and could pass the check.
+	if r.TimeoutMS < 0 || r.TimeoutMS > MaxTimeout.Milliseconds() {
 		return fmt.Errorf("timeout_ms must be between 0 and %d", MaxTimeout.Milliseconds())
 	}
 	if len(r.Name) > 200 {

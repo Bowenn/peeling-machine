@@ -102,7 +102,7 @@ func TestToolsUseServerSearch(t *testing.T) {
 	if !w.Matched || w.Exchange.ID != api[29] {
 		t.Fatalf("wait backfill: %+v", w)
 	}
-	if qs := log.take(); len(qs) != 1 || !strings.Contains(qs[0], "after_id="+itoa(api[28])) {
+	if qs := log.take(); len(qs) != 1 || !strings.Contains(qs[0], "after_id="+itoa(api[28])) || !strings.Contains(qs[0], "bodies=0") {
 		t.Fatalf("wait backfill query %v", qs)
 	}
 }

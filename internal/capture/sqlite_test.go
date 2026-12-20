@@ -230,3 +230,134 @@ func BenchmarkRecord(b *testing.B) {
 		run(b, s)
 	})
 }
+
+// A database from before A5 (schema v1: no kind, no messages) is migrated
+// in place: its rows read as http and new streams are stored next to them.
+func TestSQLiteMigratesV1(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.db")
+	writeV1(t, path)
+
+	s := openTestSQLite(t, path, SQLiteOptions{})
+	old, ok := s.Get(7)
+	if !ok || old.Kind != KindHTTP || string(old.RespBody) != "hi" {
+		t.Fatalf("v1 row after migration: %+v %v", old, ok)
+	}
+	ex := s.BeginStream(KindTCP, "tcp", "a:1", StreamInfo{})
+	s.OpenStream(ex, KindTCP)
+	s.AddStreamData(ex, FromClient, 2, []Message{{Size: 2, Data: []byte("hi")}}, MessageLimit{})
+	s.Finish(ex)
+	s.Flush()
+	if ex.ID <= 7 {
+		t.Fatalf("id %d after a v1 database with id 7", ex.ID)
+	}
+	for _, c := range []struct {
+		kind string
+		want []uint64
+	}{{"http", []uint64{7}}, {"tcp", []uint64{ex.ID}}} {
+		p, err := s.Search(Query{Filter: Filter{Kind: c.kind}})
+		if err != nil || !slices.Equal(ids(p.Exchanges), c.want) {
+			t.Fatalf("kind %s after migration: %v %v", c.kind, ids(p.Exchanges), err)
+		}
+	}
+	var v int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != schemaVersion {
+		t.Fatalf("user_version %d (%v), want %d", v, err, schemaVersion)
+	}
+}
+
+// An exchange that finishes while Close runs is either written or
+// discarded, never left in the queue after the writer has stopped; and
+// Close returns under traffic instead of draining a queue that keeps
+// filling.
+func TestSQLiteFinishRacingClose(t *testing.T) {
+	for i := range 50 {
+		s, err := OpenSQLite(filepath.Join(t.TempDir(), fmt.Sprintf("c%d.db", i)), SQLiteOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop := make(chan struct{})
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				ex := s.Begin("http", fakeReq("GET", "http://example.com/"))
+				s.SetReqBody(ex, nil, 0)
+				s.Finish(ex)
+				if i%2 == 1 {
+					time.Sleep(50 * time.Microsecond) // let the writer catch up: the queue empties while Close runs
+				}
+			}
+		}()
+		time.Sleep(time.Millisecond)
+		closed := make(chan struct{})
+		go func() { s.Close(); close(closed) }()
+		select {
+		case <-closed:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("round %d: Close still draining under traffic", i)
+		}
+		close(stop)
+		<-finished
+		s.mu.RLock()
+		left := len(s.pending)
+		s.mu.RUnlock()
+		if left != 0 {
+			t.Fatalf("round %d: %d finished exchanges queued after Close, never to be written", i, left)
+		}
+	}
+}
+
+// writeV1 creates a schema v1 database (before A5) at path with one row, id 7.
+func writeV1(t *testing.T, path string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1 := `CREATE TABLE exchanges (id INTEGER PRIMARY KEY, started_ns INTEGER NOT NULL, method TEXT NOT NULL,
+		host TEXT NOT NULL, path TEXT NOT NULL, status INTEGER NOT NULL, error TEXT NOT NULL, resp_ctype TEXT NOT NULL,
+		doc BLOB NOT NULL, req_body BLOB, resp_body BLOB);
+	CREATE INDEX exchanges_started ON exchanges(started_ns);
+	CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+	PRAGMA user_version = 1;
+	PRAGMA journal_mode = WAL; -- as v1 binaries opened it`
+	if _, err := db.Exec(v1); err != nil {
+		t.Fatal(err)
+	}
+	doc := `{"id":7,"started_at":"2026-12-01T10:00:00Z","scheme":"http","method":"GET","host":"old.example","path":"/","req_headers":[],"status":200,"state":"done","rev":3}`
+	if _, err := db.Exec(`INSERT INTO exchanges VALUES (7, ?, 'GET', 'old.example', '/', 200, '', 'text/plain', ?, NULL, 'hi')`,
+		time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC).UnixNano(), doc); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+}
+
+// Two processes starting on one old database at once: the migration runs
+// once, and both open.
+func TestSQLiteConcurrentMigration(t *testing.T) {
+	for i := range 10 {
+		path := filepath.Join(t.TempDir(), fmt.Sprintf("c%d.db", i))
+		writeV1(t, path)
+		errs := make(chan error, 2)
+		for range 2 {
+			go func() {
+				s, err := OpenSQLite(path, SQLiteOptions{})
+				if err == nil {
+					s.Close()
+				}
+				errs <- err
+			}()
+		}
+		for range 2 {
+			if err := <-errs; err != nil {
+				t.Fatalf("round %d: %v", i, err)
+			}
+		}
+	}
+}

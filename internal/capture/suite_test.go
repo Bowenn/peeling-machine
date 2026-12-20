@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -358,10 +359,58 @@ func TestSuiteSearch(t *testing.T) {
 
 		// Bad filters are errors, not empty results.
 		for _, f := range []Filter{{Host: "["}, {Since: "yesterday"}, {StatusMin: 500, StatusMax: 400}, {LastSeconds: -1},
-			{Status: "4x"}, {Status: "500-400"}, {Status: "abc"}, {Status: "-1"}, {Status: "0-5"}, {State: "running"}, {Query: "hots:x"}, {Query: "status:4x"}} {
+			{Status: "4x"}, {Status: "500-400"}, {Status: "abc"}, {Status: "-1"}, {Status: "0-5"}, {State: "running"}, {Query: "hots:x"}, {Query: "status:4x"},
+			{Kind: "smtp"}, {Query: "kind:smtp"}} {
 			if _, err := s.Search(Query{Filter: f}); err == nil {
 				t.Errorf("filter %+v: want error", f)
 			}
 		}
+	})
+}
+
+// Readers JSON-encode snapshots outside the store lock while the proxy keeps
+// writing the same exchange: a write must never touch memory a published
+// snapshot shares (RespTiming's last mark is replaced when two reads land in
+// the same millisecond).
+func TestSuiteSnapshotsDontShareTiming(t *testing.T) {
+	forEachStore(t, func(t *testing.T, newStore newStoreFunc) {
+		s := newStore(t, 0)
+		switch c := s.(type) {
+		case *RingStore:
+			c.UpdateInterval = 0
+		case *SQLiteStore:
+			c.UpdateInterval = 0
+		}
+		events, cancel := s.SubscribeEvents()
+		defer cancel()
+
+		ex := s.Begin("http", fakeReq("GET", "http://example.com/events"))
+		s.SetReqBody(ex, nil, 1<<20)
+		s.SetResponseHead(ex, 200, sseHeader())
+
+		done := make(chan struct{})
+		readers := make(chan struct{})
+		go func() {
+			defer close(readers)
+			for {
+				select {
+				case ev := <-events:
+					json.Marshal(ev.Exchange)
+				case <-done:
+					return
+				}
+				if got, ok := s.Get(ex.ID); ok {
+					json.Marshal(got)
+				}
+			}
+		}()
+		body := make([]byte, 0, 2000)
+		for i := 0; i < 2000; i++ {
+			body = append(body, 'x')
+			s.UpdateRespBody(ex, body, 1<<20)
+		}
+		close(done)
+		<-readers
+		s.Finish(ex)
 	})
 }

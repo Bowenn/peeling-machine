@@ -9,13 +9,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 )
 
 // The GUI's typed filter query (web/src/filterQuery.ts, parseQuery), ported
 // so Filter.Query means the same on the server: a GUI search can be sent
 // verbatim. Both sides run the cases in testdata/query_cases.json.
 //
+//	kind:ws,tcp                     exchange kinds: http, ws, tcp, udp (any)
 //	host:*.api.dev,localhost:3000   host globs (any)
 //	method:POST,PUT                 methods (any)
 //	status:404,5xx,400-499          codes, classes, ranges (any)
@@ -42,7 +42,7 @@ type ParsedQuery struct {
 }
 
 var queryKeys = map[string]string{
-	"host": "host", "method": "method", "status": "status",
+	"kind": "kind", "host": "host", "method": "method", "status": "status",
 	"path": "path", "path_contains": "path", "type": "type", "content_type": "type",
 	"state": "state", "is": "is", "has": "has", "has_body": "has_body",
 	"errored_only": "errored_only", "last": "last", "last_seconds": "last_seconds",
@@ -62,10 +62,10 @@ var (
 // does not parse, it fails, naming every bad term.
 func ParseQuery(q string) (ParsedQuery, error) {
 	var p ParsedQuery
-	var hosts, methods, statuses, states []string
+	var hosts, methods, statuses, states, kinds []string
 	var errs []error
 	for _, raw := range tokenizeQuery(q) {
-		if err := p.apply(raw, &hosts, &methods, &statuses, &states); err != nil {
+		if err := p.apply(raw, &hosts, &methods, &statuses, &states, &kinds); err != nil {
 			errs = append(errs, fmt.Errorf("query: %s (in %q)", err, raw))
 		}
 	}
@@ -76,10 +76,11 @@ func ParseQuery(q string) (ParsedQuery, error) {
 	p.Filter.Method = strings.Join(methods, ",")
 	p.Filter.Status = StatusList(strings.Join(statuses, ","))
 	p.Filter.State = strings.Join(states, ",")
+	p.Filter.Kind = strings.Join(kinds, ",")
 	return p, nil
 }
 
-func (p *ParsedQuery) apply(raw string, hosts, methods, statuses, states *[]string) error {
+func (p *ParsedQuery) apply(raw string, hosts, methods, statuses, states, kinds *[]string) error {
 	colon := strings.IndexByte(raw, ':')
 	if strings.HasPrefix(raw, `"`) {
 		colon = -1
@@ -101,10 +102,20 @@ func (p *ParsedQuery) apply(raw string, hosts, methods, statuses, states *[]stri
 		}
 		return fmt.Errorf("unknown field %q", keyIn)
 	}
-	if strings.TrimSpace(value) == "" {
+	if strings.TrimFunc(value, isQuerySpace) == "" {
 		return fmt.Errorf("%s: needs a value", keyIn)
 	}
 	switch key {
+	case "kind":
+		ks := splitList(strings.ToLower(value))
+		for _, k := range ks {
+			if !slices.Contains(Kinds, k) {
+				return fmt.Errorf("kind: want one of %s, got %q", strings.Join(Kinds, ", "), k)
+			}
+		}
+		for _, k := range ks {
+			*kinds = addUnique(*kinds, k)
+		}
 	case "host":
 		for _, g := range splitList(strings.ToLower(value)) {
 			if _, err := path.Match(g, ""); err != nil {
@@ -176,19 +187,23 @@ func (p *ParsedQuery) apply(raw string, hosts, methods, statuses, states *[]stri
 			p.Filter.ErroredOnly = b
 		}
 	case "last", "last_seconds":
-		sec := -1
+		digits, mult := "", 1
 		if key == "last" {
-			if m := queryDurRE.FindStringSubmatch(strings.ToLower(strings.TrimSpace(value))); m != nil {
-				n, _ := strconv.Atoi(m[1])
-				sec = n * map[string]int{"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]]
+			if m := queryDurRE.FindStringSubmatch(strings.ToLower(strings.TrimFunc(value, isQuerySpace))); m != nil {
+				digits, mult = m[1], map[string]int{"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]]
 			}
 		} else if queryDigitsRE.MatchString(value) {
-			sec, _ = strconv.Atoi(value)
+			digits = value
 		}
-		if sec < 0 {
+		if digits == "" {
 			return fmt.Errorf("%s: want a duration like 30s, 5m, 1h or 2d", keyIn)
 		}
-		p.Filter.LastSeconds = sec
+		// Atoi fails only past the int range, which is over the bound too.
+		n, err := strconv.Atoi(digits)
+		if err != nil || n > MaxLastSeconds/mult {
+			return fmt.Errorf("%s: at most 36500d (100 years)", keyIn)
+		}
+		p.Filter.LastSeconds = n * mult
 	case "since", "until":
 		v := strings.ToUpper(value)
 		if _, err := time.Parse(time.RFC3339, v); err != nil || !queryRFC3339RE.MatchString(v) {
@@ -210,8 +225,20 @@ func addUnique(list []string, v string) []string {
 	return append(list, v)
 }
 
-// tokenizeQuery splits on whitespace, keeping double-quoted runs together;
-// tokens keep their quotes.
+// isQuerySpace reports whether r separates query terms. The set is spelled
+// out because each language's own class differs (JavaScript's \s has U+FEFF
+// and not U+0085): it is unicode.IsSpace, pinned by TestQuerySpace, and
+// QUERY_SPACE in web/src/filterQuery.ts is the same list.
+func isQuerySpace(r rune) bool {
+	switch r {
+	case '\t', '\n', '\v', '\f', '\r', ' ', 0x85, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000:
+		return true
+	}
+	return r >= 0x2000 && r <= 0x200A
+}
+
+// tokenizeQuery splits on whitespace (isQuerySpace), keeping double-quoted
+// runs together; tokens keep their quotes.
 func tokenizeQuery(q string) []string {
 	var out []string
 	var cur strings.Builder
@@ -228,7 +255,7 @@ func tokenizeQuery(q string) []string {
 			} else if c == '"' {
 				inQuote = false
 			}
-		case unicode.IsSpace(c):
+		case isQuerySpace(c):
 			if cur.Len() > 0 {
 				out = append(out, cur.String())
 			}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -45,7 +46,7 @@ type ruleState struct {
 // NewManager returns a manager with no rules and no file: Put changes the
 // rules in memory only.
 func NewManager() *Manager {
-	m := &Manager{}
+	m := newManager("")
 	m.set(nil)
 	return m
 }
@@ -55,7 +56,7 @@ func NewManager() *Manager {
 // exist yet means no rules; Put creates it. A broken file fails here, and a
 // broken edit later keeps the previous rules (warned about once).
 func FromFile(path string, interval time.Duration, log *slog.Logger) (*Manager, error) {
-	m := &Manager{path: path}
+	m := newManager(path)
 	m.fw = filewatch.New(path, "rewrites", interval, log, func() error {
 		raw, err := os.ReadFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -77,6 +78,16 @@ func FromFile(path string, interval time.Duration, log *slog.Logger) (*Manager, 
 	}
 	m.fw.Start()
 	return m, nil
+}
+
+// newManager starts the version counter at a random point, so versions
+// from before a restart don't match this process's by chance (a client
+// holding one gets ErrConflict instead of overwriting). Below 2^52, so
+// versions stay exact as JSON numbers in JavaScript.
+func newManager(path string) *Manager {
+	m := &Manager{path: path}
+	m.seq.Store(rand.Uint64N(1 << 52))
+	return m
 }
 
 func (m *Manager) set(rules []Rule) {
@@ -187,6 +198,13 @@ func writeFile(path string, rules []Rule) error {
 		return err
 	}
 	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	// Flushed before the rename: after a crash the rename may survive
+	// while unsynced data doesn't, leaving an empty rules file (a startup
+	// error) in place of the old one.
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return err
 	}

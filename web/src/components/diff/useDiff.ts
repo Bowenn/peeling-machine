@@ -3,8 +3,10 @@
 // diff". Exchanges are fetched with bodies (decoded) by id, so a side that
 // left the 1000-ring still works while the server has it.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLiveFetch } from '../../liveFetch';
 import { ApiError, getExchangeDecoded } from '../../api';
 import type { DecodedExchange, Exchange } from '../../types';
+import { isDone } from '../../types';
 
 export interface DiffState {
   a: number | null;
@@ -70,31 +72,25 @@ export interface Side {
 
 // One diff side: the listed summary right away, the full exchange (decoded
 // bodies) fetched by id, again whenever the listed snapshot changes (a live
-// exchange finishing).
+// exchange finishing; while it streams at most once a second, see
+// useLiveFetch).
 export function useDiffSide(id: number | null, listed: Exchange[]): Side | null {
   const summary = id == null ? undefined : listed.find((e) => e.id === id);
   const rev = summary ? `${summary.rev ?? ''}:${summary.state ?? ''}` : '';
-  const [res, setRes] = useState<{ key: string; full?: DecodedExchange; gone?: boolean } | null>(null);
-  const key = `${id}:${rev}`;
-  useEffect(() => {
-    if (id == null) return;
-    let alive = true;
-    getExchangeDecoded(id).then(
-      (full) => alive && setRes({ key, full }),
-      (e) => alive && setRes({ key, gone: e instanceof ApiError ? e.status === 404 : /: 404$/.test(String(e?.message)) }),
-    );
-    return () => {
-      alive = false;
-    };
-  }, [id, key]);
+  const key = id == null ? null : `${id}:${rev}`;
+  const res = useLiveFetch<DecodedExchange>(id, key, !!summary && !isDone(summary), (signal) =>
+    getExchangeDecoded(id!, signal),
+  );
   if (id == null) return null;
   const mine = res && res.key.split(':')[0] === String(id) ? res : null;
+  const e = mine?.error as { message?: string } | undefined;
+  const gone = !!e && (e instanceof ApiError ? e.status === 404 : /: 404$/.test(String(e.message)));
   return {
     id,
-    summary: summary ?? mine?.full,
-    full: mine?.full,
+    summary: summary ?? mine?.data,
+    full: mine?.data,
     loading: !mine || mine.key !== key,
-    gone: !summary && !!mine?.gone,
-    fetched: !summary && !!mine?.full,
+    gone: !summary && gone,
+    fetched: !summary && !!mine?.data,
   };
 }

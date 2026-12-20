@@ -155,3 +155,58 @@ func TestSOCKS5AcceptsBareHostPortAndURL(t *testing.T) {
 		}
 	}
 }
+
+// A request without Accept-Encoding reaches the origin without one, and a
+// compressed answer comes back as the origin sent it (the proxy forwards
+// bytes; Go's transparent gzip would change both).
+func TestNoTransparentCompression(t *testing.T) {
+	gz := []byte("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xffnot really gzip")
+	var mu sync.Mutex
+	var seen []string
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Header.Get("Accept-Encoding"))
+		mu.Unlock()
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Write(gz)
+	}))
+	defer origin.Close()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RequestURI = ""
+		resp, err := (&http.Transport{DisableCompression: true}).RoundTrip(r)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, v := range resp.Header {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(resp.StatusCode)
+		io.Copy(w, resp.Body)
+	}))
+	defer upstream.Close()
+	chain, err := HTTP(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, rt := range map[string]RoundTripper{"direct": Direct(), "http": chain} {
+		req, _ := http.NewRequest(http.MethodGet, origin.URL+"/", nil)
+		resp, err := rt.RoundTrip(req)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || string(body) != string(gz) || resp.Header.Get("Content-Encoding") != "gzip" {
+			t.Errorf("%s: body %q (%v), Content-Encoding %q: want the origin's bytes", name, body, err, resp.Header.Get("Content-Encoding"))
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for i, ae := range seen {
+		if ae != "" {
+			t.Errorf("request %d reached the origin with Accept-Encoding %q", i, ae)
+		}
+	}
+}

@@ -211,7 +211,7 @@ func (h *handlers) list(ctx context.Context, _ *mcp.CallToolRequest, in ListInpu
 
 type GetInput struct {
 	ID           uint64 `json:"id" jsonschema:"exchange id, from list_exchanges"`
-	Body         string `json:"body,omitempty" jsonschema:"which bodies to include: both (default), request, response or none (headers only)"`
+	Body         string `json:"body,omitempty" jsonschema:"which bodies to include: both (default), request, response or none (headers only). For ws / tcp / udp exchanges it picks the messages: request = client to server, response = server to client"`
 	MaxBodyBytes int    `json:"max_body_bytes,omitempty" jsonschema:"cap on each shown body, in bytes of rendered text (default 16384, max 1048576)"`
 }
 
@@ -267,6 +267,7 @@ type Stats struct {
 	Replays       int            `json:"replays" jsonschema:"exchanges created by replay"`
 	ByStatusClass map[string]int `json:"by_status_class" jsonschema:"keys 1xx..5xx, and no_response for exchanges without a status"`
 	ByMethod      map[string]int `json:"by_method"`
+	ByKind        map[string]int `json:"by_kind" jsonschema:"http, ws, tcp, udp"`
 	AvgDurationMS int64          `json:"avg_duration_ms" jsonschema:"over finished exchanges"`
 	MaxDurationMS int64          `json:"max_duration_ms" jsonschema:"over finished exchanges"`
 	SlowestID     uint64         `json:"slowest_id,omitempty" jsonschema:"id of the finished exchange with max_duration_ms"`
@@ -293,7 +294,7 @@ func (h *handlers) stats(ctx context.Context, _ *mcp.CallToolRequest, in StatsIn
 }
 
 func computeStats(exs []Exchange, topHosts int) Stats {
-	st := Stats{ByStatusClass: map[string]int{}, ByMethod: map[string]int{}, Hosts: []HostStats{}}
+	st := Stats{ByStatusClass: map[string]int{}, ByMethod: map[string]int{}, ByKind: map[string]int{}, Hosts: []HostStats{}}
 	hosts := map[string]*HostStats{}
 	var durSum int64
 	var done int
@@ -323,7 +324,10 @@ func computeStats(exs []Exchange, topHosts int) Stats {
 			class = fmt.Sprintf("%dxx", ex.Status/100)
 		}
 		st.ByStatusClass[class]++
-		st.ByMethod[ex.Method]++
+		st.ByKind[capture.KindOf(ex)]++
+		if ex.Method != "" {
+			st.ByMethod[ex.Method]++
+		}
 		t := ex.StartedAt
 		if st.Oldest == nil || t.Before(*st.Oldest) {
 			st.Oldest = &t
@@ -420,7 +424,9 @@ func (h *handlers) wait(ctx context.Context, _ *mcp.CallToolRequest, in WaitInpu
 		if in.AfterID == 0 {
 			return true
 		}
-		all, _, err := h.search.Search(wctx, SearchRequest{Filter: in.Filter, AfterID: in.AfterID})
+		// Summaries only: an old after_id would otherwise download every
+		// match's bodies on each call.
+		all, _, err := h.search.Search(wctx, SearchRequest{Filter: in.Filter, AfterID: in.AfterID, NoBodies: true})
 		if err != nil {
 			backfillErr = err
 			return false

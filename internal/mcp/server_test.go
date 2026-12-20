@@ -229,6 +229,19 @@ func TestWrongTokenAndUnreachableAreClearToolErrors(t *testing.T) {
 	}
 }
 
+// The token must go straight to the API, never through HTTP_PROXY (which
+// may be Peeling Machine itself, recording it).
+func TestClientIgnoresProxyEnvironment(t *testing.T) {
+	c, err := NewClient("http://192.0.2.10:9090", StaticToken(testToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, ok := c.HTTP.Transport.(*http.Transport)
+	if !ok || tr.Proxy != nil {
+		t.Fatalf("transport %T with a proxy function: requests may follow HTTP_PROXY", c.HTTP.Transport)
+	}
+}
+
 func TestTokenFileMissingIsExplained(t *testing.T) {
 	_, err := TokenFile(filepath.Join(t.TempDir(), "api-token"))()
 	if err == nil || !strings.Contains(err.Error(), "start Peeling Machine once") {

@@ -5,6 +5,7 @@ import {
   compileGlob,
   parseDuration,
   parseQuery,
+  parseRFC3339,
   serializeQuery,
   tokenize,
   toServerFilter,
@@ -47,6 +48,16 @@ describe('tokenize', () => {
   });
   it('handles escapes inside quotes', () => {
     expect(tokenize('path:"a \\" b" c')).toEqual(['path:"a \\" b"', 'c']);
+  });
+  it("splits on Go's unicode.IsSpace, not JavaScript's \\s", () => {
+    // Go's list (isQuerySpace in internal/capture/query.go).
+    const goSpace = new Set([0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000]);
+    for (let c = 0x2000; c <= 0x200a; c++) goSpace.add(c);
+    for (let c = 0; c <= 0xffff; c++) {
+      const ch = String.fromCharCode(c);
+      const split = tokenize(`a${ch}b`).length === 2;
+      if (split !== goSpace.has(c)) expect.fail(`U+${c.toString(16)}: split ${split}`);
+    }
   });
 });
 
@@ -121,6 +132,7 @@ describe('serializeQuery', () => {
     'state:held,live is:error has:body last:1h',
     'since:2026-12-12T21:00:00Z until:2026-12-12T22:00:00Z',
     'path:"quote \\" inside"',
+    '"a\u0085b" "c\u00a0d"',
   ];
   for (const q of cases) {
     it(`round-trips ${JSON.stringify(q)}`, () => {
@@ -133,6 +145,11 @@ describe('serializeQuery', () => {
     });
   }
 
+  it('quotes a word holding a separator Go splits on', () => {
+    expect(serializeQuery(model({ text: ['a\u0085b'] }))).toBe('"a\u0085b"');
+    expect(serializeQuery(model({ text: ['a\ufeffb'] }))).toBe('a\ufeffb');
+  });
+
   it('writes fields in a fixed order', () => {
     expect(serializeQuery(parseQuery('foo status:4xx host:a method:get').model)).toBe(
       'host:a method:GET status:4xx foo',
@@ -144,6 +161,50 @@ describe('serializeQuery', () => {
     expect(serializeQuery(model({ last_seconds: 7200 }))).toBe('last:2h');
     expect(parseDuration('2d')).toBe(172800);
     expect(parseDuration('x')).toBeNull();
+  });
+});
+
+describe('parseRFC3339 (Go time.Parse with time.RFC3339)', () => {
+  it('reads what Go reads', () => {
+    expect(parseRFC3339('2026-12-12T21:00:00Z')).toBe(Date.UTC(2026, 11, 12, 21));
+    expect(parseRFC3339('2026-12-12T22:00:00+01:00')).toBe(Date.UTC(2026, 11, 12, 21));
+    expect(parseRFC3339('2026-12-12T21:00:00.123456789Z')).toBe(Date.UTC(2026, 11, 12, 21, 0, 0, 123));
+    expect(parseRFC3339('2026-12-12T21:00:00.5-00:30')).toBe(Date.UTC(2026, 11, 12, 21, 30, 0, 500));
+    expect(parseRFC3339('2024-02-29T00:00:00Z')).toBe(Date.UTC(2024, 1, 29));
+    expect(parseRFC3339('2000-02-29T00:00:00Z')).toBe(Date.UTC(2000, 1, 29));
+    // Go takes offsets up to 24:60; Date.parse does not.
+    expect(parseRFC3339('2026-12-13T21:00:00+24:00')).toBe(Date.UTC(2026, 11, 12, 21));
+    expect(parseRFC3339('2026-12-12T21:00:00-23:60')).toBe(Date.UTC(2026, 11, 13, 21));
+    // Years below 100 stay themselves (Date.UTC would add 1900).
+    expect(new Date(parseRFC3339('0050-01-01T00:00:00Z')!).getUTCFullYear()).toBe(50);
+  });
+  it('refuses what Go refuses, where Date.parse is lenient', () => {
+    for (const s of [
+      '2026-12-12t21:00:00z', // parseQuery upper-cases first
+      '2026-02-30T00:00:00Z',
+      '2026-04-31T00:00:00Z',
+      '2100-02-29T00:00:00Z',
+      '2026-13-01T00:00:00Z',
+      '2026-00-01T00:00:00Z',
+      '2026-01-00T00:00:00Z',
+      '2026-12-12T24:00:00Z',
+      '2026-12-12T21:60:00Z',
+      '2026-12-12T21:00:60Z',
+      '2026-12-12T21:00:00+25:00',
+      '2026-12-12T21:00:00+23:61',
+      '2026-12-12T21:00:00.Z',
+      '2026-12-12T21:00:00',
+    ]) {
+      expect(parseRFC3339(s), s).toBeNull();
+    }
+  });
+  it('since / until keep the upper-cased value, which the server is sent', () => {
+    const { model: m, errors } = parseQuery('since:2026-12-12t21:00:00z until:2026-12-12t22:00:00+01:00');
+    expect(errors).toEqual([]);
+    expect(m.since).toBe('2026-12-12T21:00:00Z');
+    expect(m.until).toBe('2026-12-12T22:00:00+01:00');
+    expect(toServerFilter(m).filter).toEqual({ since: '2026-12-12T21:00:00Z', until: '2026-12-12T22:00:00+01:00' });
+    expect(parseQuery('since:2026-02-30T00:00:00Z').errors).toHaveLength(1);
   });
 });
 
@@ -160,17 +221,34 @@ describe('compileGlob (Go path.Match)', () => {
     expect(compileGlob('api[^0-9].dev')!.test('api7.dev')).toBe(false);
     expect(compileGlob('a.b')!.test('axb')).toBe(false);
   });
-  it('rejects malformed patterns', () => {
+  it('rejects malformed patterns where Go does', () => {
     expect(compileGlob('[abc')).toBeNull();
     expect(compileGlob('[]')).toBeNull();
-    expect(compileGlob('a]')).toBeNull();
+    expect(compileGlob('[a]')).not.toBeNull();
+    expect(compileGlob('[a')).toBeNull(); // a class character may not end the pattern
     expect(compileGlob('a\\')).toBeNull();
+    // '-' and ']' must be escaped where a class character is expected.
+    expect(compileGlob('[-a]')).toBeNull();
+    expect(compileGlob('[a-]')).toBeNull();
+    expect(compileGlob('[a-b-c]')).toBeNull();
+    expect(compileGlob('[]a]')).toBeNull();
+    expect(compileGlob('[\\-a]')!.test('-')).toBe(true);
+    expect(compileGlob('[\\]]')!.test(']')).toBe(true);
+    // Valid in Go: a stray ']' is a literal, a reversed range matches nothing.
+    expect(compileGlob('a]')!.test('a]')).toBe(true);
+    expect(compileGlob('[z-a]')!.test('m')).toBe(false);
+  });
+  it("negates with '^' only; '!' is a literal", () => {
+    expect(compileGlob('[!a]x')!.test('ax')).toBe(true);
+    expect(compileGlob('[!a]x')!.test('!x')).toBe(true);
+    expect(compileGlob('[!a]x')!.test('bx')).toBe(false);
+    expect(compileGlob('[^a]x')!.test('bx')).toBe(true);
   });
   it('handles escapes, ranges and literal slashes', () => {
     expect(compileGlob('a\\*b')!.test('a*b')).toBe(true);
     expect(compileGlob('a\\*b')!.test('axb')).toBe(false);
-    expect(compileGlob('[a-c-]x')!.test('-x')).toBe(true);
-    expect(compileGlob('[z-a]')).toBeNull();
+    expect(compileGlob('[a-c\\-]x')!.test('-x')).toBe(true);
+    expect(compileGlob('a[/]b')!.test('a/b')).toBe(true); // a class may match '/'
     expect(compileGlob('a/*')!.test('a/b')).toBe(true);
     expect(compileGlob('*b*d')!.test('abcbcd')).toBe(true);
     expect(compileGlob('**')!.test('')).toBe(true);
@@ -288,10 +366,11 @@ describe('compileFilter', () => {
 describe('toServerFilter', () => {
   it('maps onto the server Filter', () => {
     const { model: m } = parseQuery(
-      'host:*.a.dev,b.dev method:POST,PUT status:5xx,404 path:/x type:json state:held,live has:body is:error last:10m since:2026-12-12T21:00:00Z',
+      'kind:ws,TCP host:*.a.dev,b.dev method:POST,PUT status:5xx,404 path:/x type:json state:held,live has:body is:error last:10m since:2026-12-12T21:00:00Z',
     );
     expect(toServerFilter(m)).toEqual({
       filter: {
+        kind: 'ws,tcp',
         host: '*.a.dev,b.dev',
         method: 'POST,PUT',
         status: '5xx,404',
@@ -307,6 +386,17 @@ describe('toServerFilter', () => {
     });
     expect(toServerFilter(parseQuery('status:404').model).filter).toEqual({ status: '404' });
     expect(toServerFilter(emptyFilter()).filter).toEqual({});
+  });
+
+  it('round-trips kind and reads a missing kind as http', () => {
+    const { model: m, errors } = parseQuery('host:a kind:udp kind:ws');
+    expect(errors).toEqual([]);
+    expect(m.kind).toEqual(['udp', 'ws']);
+    expect(serializeQuery(m)).toBe('kind:udp,ws host:a');
+    expect(parseQuery('kind:smtp').errors).toHaveLength(1);
+    expect(compileFilter(parseQuery('kind:http').model)(ex())).toBe(true);
+    expect(compileFilter(parseQuery('kind:tcp').model)(ex({ kind: 'tcp' }))).toBe(true);
+    expect(compileFilter(parseQuery('kind:tcp').model)(ex())).toBe(false);
   });
 
   it('sends bare words and extra path / type terms as a query', () => {
@@ -326,6 +416,7 @@ describe('shared query cases', () => {
   const all: Exchange[] = shared.exchanges.map((e) =>
     ex({
       id: e.id,
+      kind: 'kind' in e ? (e.kind as Exchange['kind']) : undefined,
       method: e.method,
       host: e.host,
       path: e.path,
@@ -345,6 +436,8 @@ describe('shared query cases', () => {
         return;
       }
       expect(errors).toEqual([]);
+      // The fields the history paging and HAR export send; the Go side runs them too.
+      if ('server' in c && c.server) expect(toServerFilter(model).filter).toEqual(c.server);
       const match = compileFilter(model, now);
       const got = all.filter(match).map((e) => e.id).sort((a, b) => a - b);
       expect(got).toEqual([...(c.ids ?? [])].sort((a, b) => a - b));
