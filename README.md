@@ -4,7 +4,7 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 
 ## Status
 
-**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B2b (history search), B3 (alternate views), B4 (toolbox and shortcut buttons), A5 (inbound SOCKS5 and raw streams), A6 (JSON-defined protocol decoders), C1 (read-only MCP) and C2 (HAR, copy as cURL, MCP actions) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
+**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B2b (history search), B3 (alternate views), B4 (toolbox and shortcut buttons), A5 (inbound SOCKS5 and raw streams), A6 (JSON-defined protocol decoders), C1 (read-only MCP), C2 (HAR, copy as cURL, MCP actions) and C3a (headless / CI mode) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
 
 - HTTP and HTTPS traffic routed through the proxy is captured with full headers and bodies (stored copy capped at 1 MiB per body, flagged `truncated`).
 - Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap.
@@ -25,9 +25,10 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Captures live in memory (the newest 1000) by default, or with `--store=sqlite` in a SQLite database that survives restarts, with retention by row count and age. Either way the API searches them on the server with the same filter fields the GUI and the MCP tools use (the GUI's whole query syntax included), and pages with `before_id`. See [Keeping history (SQLite)](#keeping-history-sqlite).
 - AI agents can read the captures through an MCP server (`peeling-machine mcp`): search with filters, read headers and decoded bodies, get stats, wait for the next matching request. Secret headers are redacted by default. With `--mcp-allow-write` they can also replay and edit requests, manage breakpoints, release held requests in order, and change rewrite rules. See [AI agents (MCP)](#ai-agents-mcp).
 - Captures go out and come in as HAR files (the current filter, from the toolbar or `GET /api/export.har`; imports are marked as such), and any request copies as a `curl` command. See [HAR and cURL](#har-and-curl).
+- **Headless and CI**: `peeling-machine record --har traffic.har -- npm test` runs a command through the proxy on free ports, with the proxy and CA variables set for it (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, …), and leaves a HAR file behind when it exits, passing its exit code through. A long-running instance writes its HAR on `SIGTERM`, `peeling-machine env` prints the variables for a shell, and a `Dockerfile` builds a minimal image for CI service containers. See [Headless and CI](#headless-and-ci).
 - A toolbox decodes what you find in traffic, in the page only: base64 / base64url / URL / hex, JWTs (header, payload, claims with dates; never verified or sent anywhere) and timestamps. A **diff** of two exchanges shows what changed in the request line, headers and bodies. Shortcut buttons next to the filter replay the selection, apply a saved filter, toggle a throttle profile or a breakpoint, or clear, by click or by a key you bind. See [Toolbox, diff and shortcut buttons](#toolbox-diff-and-shortcut-buttons).
 
-Still planned, in three tracks: capture & network control (custom protocol decoders), UI/UX (phone pairing), and third-party use (headless / CI mode, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned, in three tracks: capture & network control (packet-level capture), UI/UX (phone pairing), and third-party use (VS Code extension). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -73,6 +74,10 @@ The repo ships a placeholder `web/dist/index.html` (a page that says to build th
 | `--proxies-config` | *(none)* | JSON rules file for per-host upstream dispatch — see [`docs/proxies.md`](docs/proxies.md). Overrides the two flags above. |
 | `--hold-timeout` | `2m` | how long a breakpoint hold waits before it is released unchanged (rules can set their own) |
 | `--protocols` | *(none)* | JSON protocol decoders file for raw TCP streams — see [`docs/protocols.md`](docs/protocols.md). Hot-reloaded; `PUT /api/protocols` saves to it; created on first save. Without it, decoders live in memory only |
+| `--har` | *(none)* | write the captured HTTP and WebSocket exchanges to this HAR file on exit (`SIGTERM` / `SIGINT`); `0600` — see [Headless and CI](#headless-and-ci) |
+| `--addr-file` | *(none)* | once listening, write the bound addresses and CA paths as JSON (`-`: one line on stdout); removed on exit. Useful with port `0` (a free port) |
+| `--ephemeral-ca` | off | a new CA and API token in a temporary directory, removed on exit, instead of `--ca-dir` |
+| `--summary` | off | on exit, print counts by status to stderr |
 | `--rewrites` | *(none)* | JSON rewrite rules file — see [`docs/rewrites.md`](docs/rewrites.md). Hot-reloaded; GUI and API edits are saved to it; created on first save. Without it, rules live in memory only |
 
 ### Subcommands
@@ -80,6 +85,8 @@ The repo ships a placeholder `web/dist/index.html` (a page that says to build th
 | Command | Purpose |
 | --- | --- |
 | `peeling-machine [run] [flags]` | run the proxy and the API (`run` is optional) |
+| `peeling-machine record [flags] -- command [args…]` | run a command through the proxy on free ports and write a HAR when it exits; exits with the command's code (see [Headless and CI](#headless-and-ci)) |
+| `peeling-machine env [--shell sh\|fish\|powershell\|dotenv\|json]` | print the proxy and CA variables for a running instance (`eval "$(peeling-machine env)"`) |
 | `peeling-machine ca export` | print the root CA path, with a `WARN:` banner on stderr |
 | `peeling-machine api token` | print the API token, creating it if needed (for curl, scripts, the MCP server) |
 | `peeling-machine api url` | print the GUI link with the token, for a browser on another device |
@@ -114,7 +121,7 @@ Both ports listen on loopback only, so other devices can't reach them by default
 go run ./cmd/peeling-machine --proxy-addr 0.0.0.0:8080 --api-addr 0.0.0.0:9090
 ```
 
-Startup prints a `WARN:` for each port and one GUI link per LAN address, like `http://192.168.1.5:9090/?token=…`. Then, on the phone:
+Startup prints a `WARN:` for each port and, in a terminal, one GUI link per LAN address, like `http://192.168.1.5:9090/?token=…` (when stderr is not a terminal, a log would keep the token, so it points to `peeling-machine api url` instead). Then, on the phone:
 
 1. Set the Wi-Fi HTTP proxy to your computer's LAN address, port `8080`.
 2. Download the CA from `http://<your-ip>:9090/api/ca` (no token needed) and install it. Read [Security](#security) first.
@@ -382,6 +389,28 @@ curl -H "Authorization: Bearer $TOKEN" --data-binary @errors.har http://127.0.0.
 
 **Copy as cURL** in the detail pane copies the request as a bash / zsh command: method, URL, headers (hop-by-hop ones, `Content-Length` and `Host` left out) and the body, quoted so quotes and newlines survive. A binary body is piped in with `printf`; one over 64 KiB is read from `body.bin` instead, and the button's tooltip says so, like it does for a truncated body. To send it through the proxy again, add `-x http://127.0.0.1:8080 --cacert "$(peeling-machine ca export)"`.
 
+## Headless and CI
+
+Record a test run without the GUI and keep a file. The details (signals, shutdown order, the address file, every variable, runtimes that need more, GitHub Actions examples) are in [`docs/ci.md`](docs/ci.md).
+
+```bash
+# Run a command through the proxy; the HAR is written when it exits, and its exit code is record's
+peeling-machine record --ephemeral-ca --har artifacts/traffic.har -- npm test
+
+# A long-running instance on free ports: the address file appears once it listens
+peeling-machine run --ephemeral-ca --proxy-addr 127.0.0.1:0 --api-addr 127.0.0.1:0 \
+  --addr-file pm.json --har traffic.har --summary &
+eval "$(peeling-machine env --addr-file pm.json)"   # route this shell through it
+./integration-tests.sh
+kill -TERM %1                                       # finishes in-flight requests, writes traffic.har
+```
+
+- `record` starts the proxy and the API on free loopback ports, sets the proxy variables (`HTTP(S)_PROXY`, `ALL_PROXY`, lower case too, all `http://`; `NODE_USE_ENV_PROXY`) and the CA variables (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, …) for the command, forwards signals to it and exits with its code (`125` when `record` itself fails, `127` when the command is not found). The HAR is written whatever the command did.
+- The variables that replace a trust store point at `ca-bundle.pem` (the system's roots plus the proxy's CA), so hosts reached without the proxy still verify. `localhost`, `127.0.0.1` and `::1` are added to `NO_PROXY` (after the entries you already have); `--proxy-loopback` captures loopback traffic too. Go on macOS / Windows and Java need more: see [`docs/ci.md`](docs/ci.md#runtimes-that-need-more).
+- On `SIGTERM` / `SIGINT`, requests in flight finish (up to 5 s), idle tunnels close, open streams are cut and recorded as cut, then the HAR is written and the store closed.
+- `peeling-machine env` prints the variables for `sh`, `fish`, `powershell`, `dotenv` (`>> "$GITHUB_ENV"`) or `json`; the token only with `--with-token`.
+- `docker build -t peeling-machine .` builds a distroless, non-root image whose default command listens on `0.0.0.0:8080` / `:9090` inside the container, keeps the CA in `/data` and writes `/data/capture.har` on `docker stop`. No image is published.
+
 ## Toolbox, diff and shortcut buttons
 
 Everything here runs in the page. Decoded values and tokens are never sent anywhere and never written to storage: each tool keeps its input in memory for the session.
@@ -496,7 +525,7 @@ Two listeners, one process:
 Layout:
 
 ```
-cmd/peeling-machine   CLI entrypoint, wires everything together
+cmd/peeling-machine   CLI entrypoint, wires everything together; record, env, the instance lifecycle (free ports, HAR on exit)
 internal/ca           root CA generate-or-load + on-demand leaf certs
 internal/proxy        HTTP + HTTPS MITM proxy, SOCKS5, tunnel routing, raw TCP / UDP / WebSocket capture, TLS passthrough, breakpoint + rewrite pause points
 internal/breakpoint   breakpoint rules and the hold queue (release / edit / abort / ordered release)
@@ -507,12 +536,15 @@ internal/capture      Store interface: in-memory ring or SQLite, search, fanout 
 internal/api          REST + SSE server for the GUI, HAR export / import; also serves the embedded SPA
 internal/har          HAR 1.2 types, exchange <-> entry conversion, streaming writer, structure check
 internal/mcp          MCP server (`peeling-machine mcp`), a client of the API; write tools behind --mcp-allow-write
+internal/proxyenv     the address file, the proxy / CA variables for each shell, the CA bundle (record, env, VS Code)
 internal/config       flag defaults
 web/                  Vite + React + TypeScript GUI; web/dist is //go:embed-ed
 docs/api.md           frozen GUI contract
 docs/mcp.md           MCP server setup and tool reference
 docs/rewrites.md      rewrite rules schema and semantics
 docs/proxies.md       per-host upstream rules schema (--proxies-config)
+docs/ci.md            headless / CI use: record, env, the container image
+Dockerfile            multi-stage build of a minimal, non-root image
 docs/plan.md          build plan / roadmap
 CLAUDE.md             architecture notes & invariants for future work
 ```

@@ -1,0 +1,10 @@
+# Only what the Dockerfile builds from.
+.git
+.claude
+**/node_modules
+web/dist
+*.har
+*.db
+*.db-*
+Dockerfile
+.dockerignore

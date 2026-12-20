@@ -3,6 +3,9 @@
 // Usage:
 //
 //	peeling-machine [run] [flags]    # run proxy + API
+//	peeling-machine record [flags] -- command [args...]
+//	                                 # run a command through the proxy (docs/ci.md)
+//	peeling-machine env [flags]      # print the proxy and CA variables
 //	peeling-machine ca export        # print root CA cert path
 //	peeling-machine api token        # print the API token
 //	peeling-machine api url          # print the GUI link with the token
@@ -14,9 +17,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -26,18 +29,21 @@ import (
 	"time"
 
 	"github.com/bowen/peeling-machine/internal/api"
-	"github.com/bowen/peeling-machine/internal/breakpoint"
 	"github.com/bowen/peeling-machine/internal/ca"
 	"github.com/bowen/peeling-machine/internal/capture"
 	"github.com/bowen/peeling-machine/internal/config"
 	"github.com/bowen/peeling-machine/internal/decode"
 	"github.com/bowen/peeling-machine/internal/mcp"
 	"github.com/bowen/peeling-machine/internal/proxy"
+	"github.com/bowen/peeling-machine/internal/proxyenv"
 	"github.com/bowen/peeling-machine/internal/rewrite"
 	"github.com/bowen/peeling-machine/internal/transport"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "record" {
+		os.Exit(runRecord(os.Args[2:], osRecordIO()))
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
@@ -53,6 +59,8 @@ func run(args []string) error {
 			return runAPI(args[1:])
 		case "mcp":
 			return runMCP(args[1:])
+		case "env":
+			return runEnv(args[1:], os.Stdout)
 		case "run":
 			args = args[1:]
 		}
@@ -62,132 +70,56 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-
+	var opts headlessOpts
 	fs := flag.NewFlagSet("peeling-machine", flag.ExitOnError)
-	fs.StringVar(&cfg.ProxyAddr, "proxy-addr", cfg.ProxyAddr, "proxy listen address: HTTP proxy and SOCKS5 on one port")
-	fs.StringVar(&cfg.APIAddr, "api-addr", cfg.APIAddr, "API + SSE listen address")
-	fs.StringVar(&cfg.CADir, "ca-dir", cfg.CADir, "directory for root CA material")
-	fs.IntVar(&cfg.BufferSize, "buffer-size", cfg.BufferSize, "capture ring size (--store=ring)")
-	fs.StringVar(&cfg.Store, "store", cfg.Store, "where captures live: ring (in memory, the newest --buffer-size) or sqlite (--store-path, kept across restarts)")
-	fs.StringVar(&cfg.StorePath, "store-path", cfg.StorePath, "SQLite capture database for --store=sqlite (default captures.db in --ca-dir). It holds decrypted traffic")
-	fs.IntVar(&cfg.StoreMaxRows, "store-max-rows", cfg.StoreMaxRows, "--store=sqlite: keep at most this many exchanges, dropping the oldest (0: no limit)")
-	fs.DurationVar(&cfg.StoreMaxAge, "store-max-age", cfg.StoreMaxAge, "--store=sqlite: drop exchanges older than this (0: keep forever)")
-	fs.Int64Var(&cfg.BodyCap, "body-cap", cfg.BodyCap, "per-body byte cap for captures (also the byte cap of a stream's messages)")
-	fs.IntVar(&cfg.MessageCap, "message-cap", cfg.MessageCap, "messages kept per stream exchange (WebSocket, TCP, UDP)")
-	fs.StringVar(&cfg.UpstreamHTTP, "upstream-http", cfg.UpstreamHTTP, "chain through an HTTP upstream proxy, e.g. http://user:pass@host:8080")
-	fs.StringVar(&cfg.UpstreamSOCKS5, "upstream-socks5", cfg.UpstreamSOCKS5, "chain through a SOCKS5 proxy, e.g. host:1080 or socks5://user:pass@host:1080")
-	fs.StringVar(&cfg.ProxiesConfig, "proxies-config", cfg.ProxiesConfig, "JSON rules file for per-host upstream dispatch (see docs/proxies.md); overrides --upstream-http/--upstream-socks5")
-	fs.StringVar(&cfg.Protocols, "protocols", cfg.Protocols, "JSON protocol decoders file for raw TCP streams, hot-reloaded and saved by PUT /api/protocols (see docs/protocols.md); created on first save. Empty keeps decoders in memory only")
-	fs.StringVar(&cfg.Rewrites, "rewrites", cfg.Rewrites, "JSON rewrite rules file, hot-reloaded and saved by the GUI / PUT /api/rewrites (see docs/rewrites.md); created on first save. Empty keeps rules in memory only")
-	fs.StringVar(&cfg.TLSPassthrough, "tls-passthrough", cfg.TLSPassthrough, "comma-separated host globs whose TLS is tunneled without decryption (apps that pin certificates), e.g. '*.apple.com,pinned.example.com'")
-	fs.StringVar(&cfg.TLSPassthroughFile, "tls-passthrough-file", cfg.TLSPassthroughFile, "file of host globs to tunnel without decryption, one per line ('#' comments), reloaded when it changes; adds to --tls-passthrough")
-	fs.DurationVar(&cfg.HoldTimeout, "hold-timeout", cfg.HoldTimeout, "default time a breakpoint hold waits before it is released as-is (rules can set their own)")
+	proxyFlags(fs, &cfg)
+	headlessFlags(fs, &opts)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {
 		// Without this, `peeling-machine foo --api-addr x` would silently
 		// ignore every flag after the stray word.
-		return fmt.Errorf("unexpected argument %q (subcommands: run, ca export, api token, api url, mcp)", fs.Arg(0))
+		return fmt.Errorf("unexpected argument %q (subcommands: run, record, env, ca export, api token, api url, mcp)", fs.Arg(0))
 	}
-	if cfg.BodyCap < 0 {
-		return errors.New("--body-cap must not be negative")
+	if err := checkEphemeral(fs, opts); err != nil {
+		return err
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
 
-	rootCA, err := ca.LoadOrCreate(cfg.CADir)
+	in, err := startInstance(cfg, opts, logger)
 	if err != nil {
-		return fmt.Errorf("ca: %w", err)
+		return err
 	}
-
-	upstream, upstreamKind, err := buildUpstream(cfg, logger)
-	if err != nil {
-		return fmt.Errorf("upstream: %w", err)
-	}
-	// Never forward to our own listeners: the API trusts loopback peers with
-	// the GUI cookie, and proxied requests arrive from loopback.
-	upstream = transport.GuardSelf(upstream, cfg.APIAddr, cfg.ProxyAddr)
-
-	token, err := api.LoadOrCreateToken(cfg.CADir)
-	if err != nil {
-		return fmt.Errorf("api token: %w", err)
-	}
-
-	store, storeDesc, err := openStore(cfg, logger)
-	if err != nil {
-		return fmt.Errorf("store: %w", err)
-	}
-	defer func() {
-		if err := store.Close(); err != nil {
-			logger.Error("closing the capture store", "err", err)
-		}
-	}()
-	proxySrv := proxy.New(cfg.ProxyAddr, rootCA, store, upstream, cfg.BodyCap, logger)
-	proxySrv.MessageCap = cfg.MessageCap
-	apiSrv := api.New(cfg.APIAddr, store, rootCA)
-	apiSrv.Token = token
-	apiSrv.BodyCap = cfg.BodyCap
-	apiSrv.MessageCap = cfg.MessageCap
-	apiSrv.Replayer = proxySrv
-	holds := breakpoint.NewManager(cfg.HoldTimeout)
-	proxySrv.Breakpoints = holds
-	apiSrv.Breakpoints = holds
-	rewrites := rewrite.NewManager()
-	if p := strings.TrimSpace(cfg.Rewrites); p != "" {
-		if rewrites, err = rewrite.FromFile(p, 0, logger); err != nil {
-			return fmt.Errorf("rewrites: %w", err)
-		}
-		defer rewrites.Stop()
-	}
-	proxySrv.Rewrites = rewrites
-	apiSrv.Rewrites = rewrites
-	protocols := decode.NewManager()
-	if p := strings.TrimSpace(cfg.Protocols); p != "" {
-		if protocols, err = decode.FromFile(p, 0, logger); err != nil {
-			return fmt.Errorf("protocols: %w", err)
-		}
-		defer protocols.Stop()
-	}
-	apiSrv.Protocols = protocols
-	passthrough, err := openPassthrough(cfg, logger)
-	if err != nil {
-		return fmt.Errorf("tls passthrough: %w", err)
-	}
-	defer passthrough.Stop()
-	proxySrv.Passthrough = passthrough
-
-	warnNonLoopback(cfg, token)
-	logger.Info("peeling-machine starting",
-		"proxy", cfg.ProxyAddr+" (http, socks5)", "api", cfg.APIAddr, "gui", "http://"+displayAddr(cfg.APIAddr)+"/",
-		"ca", rootCA.CertPath(), "token", api.TokenPath(cfg.CADir), "upstream", upstreamKind,
-		"rewrites", rewritesDesc(rewrites), "protocols", protocolsDesc(protocols), "store", storeDesc, "tls_passthrough", passthroughDesc(cfg, passthrough))
-
-	errCh := make(chan error, 2)
-	go func() {
-		if err := proxySrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- fmt.Errorf("proxy: %w", err)
-		}
-	}()
-	go func() {
-		if err := apiSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- fmt.Errorf("api: %w", err)
-		}
-	}()
-
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
 
-	select {
-	case err := <-errCh:
-		return err
-	case <-sigCh:
-		logger.Info("shutting down")
+	errCh, err := in.serve(os.Stdout)
+	if err == nil {
+		select {
+		case err = <-errCh:
+		case <-sigCh:
+			logger.Info("shutting down")
+		}
 	}
+	return errors.Join(err, in.stop())
+}
 
-	shutdown(proxySrv, apiSrv)
-	return nil
+// checkEphemeral refuses --ephemeral-ca next to an explicit --ca-dir.
+func checkEphemeral(fs *flag.FlagSet, o headlessOpts) error {
+	if !o.ephemeralCA {
+		return nil
+	}
+	var err error
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "ca-dir" {
+			err = errors.New("--ephemeral-ca and --ca-dir exclude each other")
+		}
+	})
+	return err
 }
 
 // shutdown stops the servers in parallel, each with its own 5 s budget, and
@@ -282,16 +214,33 @@ func protocolsDesc(m *decode.Manager) string {
 // warnNonLoopback prints a WARN: banner for every listener bound beyond
 // loopback. That is an explicit opt-in (for phones or other machines on the
 // LAN), and the user should know what it exposes.
-func warnNonLoopback(cfg config.Config, token string) {
+func warnNonLoopback(w io.Writer, cfg config.Config, token string) {
 	if !config.IsLoopbackAddr(cfg.ProxyAddr) {
-		fmt.Fprintf(os.Stderr, "WARN: proxy listening on %s, beyond loopback. Anyone who can reach it can use it as an open HTTP / SOCKS5 proxy, and their traffic is captured.\n", cfg.ProxyAddr)
+		fmt.Fprintf(w, "WARN: proxy listening on %s, beyond loopback. Anyone who can reach it can use it as an open HTTP / SOCKS5 proxy, and their traffic is captured.\n", cfg.ProxyAddr)
 	}
-	if !config.IsLoopbackAddr(cfg.APIAddr) {
-		fmt.Fprintf(os.Stderr, "WARN: API listening on %s, beyond loopback. It serves decrypted traffic; other devices need the API token.\n", cfg.APIAddr)
+	if cfg.APIAddr != "" && !config.IsLoopbackAddr(cfg.APIAddr) {
+		fmt.Fprintf(w, "WARN: API listening on %s, beyond loopback. It serves decrypted traffic; other devices need the API token.\n", cfg.APIAddr)
+		if !isTerminal(w) {
+			// A log file, `docker logs` or a CI log would keep the token.
+			fmt.Fprintf(w, "      for a link with the token: peeling-machine api url --ca-dir %s --api-addr <this machine's address>:<port>\n", cfg.CADir)
+			return
+		}
 		for _, u := range lanGUIURLs(cfg.APIAddr, token) {
-			fmt.Fprintf(os.Stderr, "      open on another device: %s\n", u)
+			fmt.Fprintf(w, "      open on another device: %s\n", u)
 		}
 	}
+}
+
+// isTerminal reports whether w is a terminal, where the token links of
+// warnNonLoopback are shown to the person who started the proxy and kept
+// nowhere.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 // lanGUIURLs builds token links for a non-loopback API address. For a
@@ -321,16 +270,7 @@ func lanGUIURLs(apiAddr, token string) []string {
 
 // displayAddr turns a listen address into something a browser can open:
 // a wildcard host becomes 127.0.0.1.
-func displayAddr(addr string) string {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return addr
-	}
-	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
-		host = "127.0.0.1"
-	}
-	return net.JoinHostPort(host, port)
-}
+func displayAddr(addr string) string { return proxyenv.DialAddr(addr) }
 
 // buildUpstream picks the RoundTripper based on flags. Precedence:
 //  1. --proxies-config — per-host rules file, with a hot-reload watcher.

@@ -333,3 +333,41 @@ func TestHARImportStopsAtEntryLimit(t *testing.T) {
 		t.Error("nothing should be imported")
 	}
 }
+
+// WriteHAR is the export endpoint's body without a request: the record
+// command and a HAR written on shutdown use it.
+func TestWriteHAR(t *testing.T) {
+	for name, open := range harStores() {
+		t.Run(name, func(t *testing.T) {
+			store := open(t)
+			record(store, "GET", "http://a.test/one", nil, 200, http.Header{"Content-Type": {"text/plain"}}, []byte("one"))
+			tcp := store.BeginStream(capture.KindTCP, "tcp", "db.internal:5432", capture.StreamInfo{})
+			store.Finish(tcp)
+			record(store, "POST", "https://b.test/two", []byte("x=1"), 201, http.Header{}, nil)
+
+			var buf bytes.Buffer
+			st, err := WriteHAR(&buf, store, capture.Query{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.Entries != 2 || st.Skipped != 1 {
+				t.Fatalf("stats %+v", st)
+			}
+			if err := har.Validate(buf.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+			var f har.File
+			if err := json.Unmarshal(buf.Bytes(), &f); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.Log.Entries) != 2 || f.Log.Entries[0].Request.URL != "http://a.test/one" || !strings.Contains(f.Log.Comment, "1 raw TCP") {
+				t.Fatalf("log %+v", f.Log)
+			}
+
+			st, err = WriteHAR(io.Discard, store, capture.Query{Filter: capture.Filter{Host: "b.test"}})
+			if err != nil || st.Entries != 1 {
+				t.Fatalf("filtered: %+v %v", st, err)
+			}
+		})
+	}
+}
