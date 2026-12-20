@@ -299,6 +299,7 @@ The bar under the toolbar filters the exchange list. Click chips (method, `2xx`�
 | `state:live,held,done` (or `is:held`) | `live` is anything not finished yet: pending, receiving or held at a breakpoint |
 | `is:error` | the upstream round trip failed |
 | `has:body` | a response body was captured |
+| `kind:ws,tcp` | exchange kind: `http`, `ws`, `tcp`, `udp` |
 | `last:5m`, `since:2026-12-12T21:00:00Z`, `until:…` | time window (`s`, `m`, `h`, `d`; RFC 3339, `until` exclusive) |
 | any other word | host, path or status contains it |
 
@@ -343,7 +344,7 @@ peeling-machine --store=sqlite --store-max-age 24h --store-max-rows 0
 
 **HAR** ([1.2](http://www.softwareishard.com/blog/har-12-spec/), what browser devtools read and write):
 
-- **⤓ HAR** in the toolbar downloads the exchanges matching the current filter. The server applies the filter; terms it can't express yet (bare words, `state:`, `has:body`, several status / path / type terms) are skipped, and the button then reads **⤓ HAR\*** with a tooltip saying the file may hold more than the list shows. Large SQLite histories are streamed, not loaded at once.
+- **⤓ HAR** in the toolbar downloads the exchanges matching the current filter. The server applies the whole filter, the query syntax included, so the file holds what the list shows (plus older matches the list hasn't loaded). Large SQLite histories are streamed, not loaded at once.
 - **⤒ Import** adds a HAR file's entries as new exchanges, marked `imported`, with fresh ids. They show up live, and with `--store=sqlite` they are saved like captures (and retention applies to their original dates). Limits: 256 MiB, 100 000 entries; non-HTTP entries (`data:`, a `ws:` entry without frames) are skipped and reported.
 - WebSockets are written (and read back) the way Chrome's devtools write them: a `wss://` entry with its frames in `_webSocketMessages`. Raw TCP and UDP exchanges have no HTTP to describe and are left out of the file; the response's `X-Skipped-Count` and the file's comment say how many.
 - Bodies are decoded in the file (gzip and friends undone), binary ones are base64, and truncated captures are marked (`_truncated` plus a comment). Details in [`docs/api.md`](docs/api.md#har).
@@ -434,7 +435,7 @@ The contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 
 | Method | Path | Token | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/api/exchanges?limit=100` | yes | newest-first list of captured exchanges, with `total`; filter fields (`host`, `method`, `status` list, `status_min`/`max`, `path_contains`, `content_type`, `state`, `has_body`, `errored_only`, `since`/`until`/`last_seconds`, `query`) search on the server, `before_id` / `after_id` page, `bodies=0` leaves bodies out (with their sizes) |
+| `GET` | `/api/exchanges?limit=100` | yes | newest-first list of captured exchanges, with `total`; filter fields (`host`, `method`, `status` list, `status_min`/`max`, `path_contains`, `content_type`, `kind`, `state`, `has_body`, `errored_only`, `since`/`until`/`last_seconds`, `query`) search on the server, `before_id` / `after_id` page, `bodies=0` leaves bodies out (with their sizes) |
 | `GET` | `/api/exchanges/{id}` | yes | full detail for one exchange; `?decode=1` adds bodies with `Content-Encoding` undone |
 | `DELETE` | `/api/exchanges` | yes | clear every capture (the SQLite database too, with `--store=sqlite`) |
 | `POST` | `/api/exchanges/{id}/replay` | yes | re-send a captured request; returns the new exchange (`replay_of` set) |
@@ -486,6 +487,7 @@ web/                  Vite + React + TypeScript GUI; web/dist is //go:embed-ed
 docs/api.md           frozen GUI contract
 docs/mcp.md           MCP server setup and tool reference
 docs/rewrites.md      rewrite rules schema and semantics
+docs/proxies.md       per-host upstream rules schema (--proxies-config)
 docs/plan.md          build plan / roadmap
 CLAUDE.md             architecture notes & invariants for future work
 ```
@@ -504,7 +506,7 @@ cd web && pnpm run dev
 cd web && pnpm test                                    # GUI unit tests (Vitest)
 ```
 
-The Vite dev server proxies `/api/*` (REST + SSE) to `127.0.0.1:9090` and adds the API token from `~/.peeling-machine/api-token` as a bearer header, so you run the Go binary and `pnpm run dev` side by side with nothing to paste. If you run Go with a non-default `--ca-dir` or `--api-addr`, set `PEELING_MACHINE_CA_DIR` / `PEELING_MACHINE_API_URL` (e.g. `http://127.0.0.1:19090`) for Vite. For production, `pnpm run build` writes `web/dist`, which the Go binary picks up on its next `go build`. Restore the placeholder with `git checkout web/dist/index.html` before committing.
+The Vite dev server proxies `/api/*` (REST + SSE) to `127.0.0.1:9090` and adds the API token from `~/.peeling-machine/api-token` as a bearer header, so you run the Go binary and `pnpm run dev` side by side with nothing to paste. If you run Go with a non-default `--ca-dir` or `--api-addr`, set `PEELING_MACHINE_CA_DIR` / `PEELING_MACHINE_API_URL` (e.g. `http://127.0.0.1:19090`) for Vite. Only Vite and `peeling-machine mcp` read these variables; the binary's other commands take `--ca-dir` / `--api-addr`. For production, `pnpm run build` writes `web/dist`, which the Go binary picks up on its next `go build`. Restore the placeholder with `git checkout web/dist/index.html` before committing.
 
 ## License
 
