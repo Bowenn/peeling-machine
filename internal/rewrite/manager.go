@@ -201,6 +201,13 @@ func writeFile(path string, rules []Rule) error {
 		tmp.Close()
 		return err
 	}
+	// Flushed before the rename: after a crash the rename may survive
+	// while unsynced data doesn't, leaving an empty rules file (a startup
+	// error) in place of the old one.
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
