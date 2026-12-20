@@ -30,8 +30,6 @@ export function parseEnvJson(text: string): Vars {
   return out;
 }
 
-const noProxyNames = new Set(['NO_PROXY', 'no_proxy']);
-
 /** mergeNoProxy keeps the configuration's entries first, then adds ours (deduplicated, case ignored). */
 export function mergeNoProxy(theirs: string, ours: string): string {
   const seen = new Set<string>();
@@ -69,9 +67,12 @@ export type RouteResult =
  * - `environment` (an array of {name, value}: cppdbg / cppvsdbg) when the
  *   configuration has one.
  * A variable the configuration sets itself keeps its value (`kept` lists
- * them), except NO_PROXY / no_proxy, whose entries are merged. Names are
- * compared case-insensitively on Windows. `attach` requests and
- * configurations with `"peelingMachine": false` are left alone.
+ * ours left out). The proxy variables count in either case: a
+ * configuration's own HTTPS_PROXY keeps both HTTPS_PROXY and https_proxy
+ * out, since clients read either. NO_PROXY / no_proxy are merged instead:
+ * the configuration's entries (from either case) first, then ours, in both.
+ * Other names are compared case-insensitively on Windows only. `attach`
+ * requests and configurations with `"peelingMachine": false` are left alone.
  */
 export function routeLaunchConfig(config: LaunchConfig, vars: Vars, platform: NodeJS.Platform): RouteResult {
   if (config.peelingMachine === false) {
@@ -80,50 +81,45 @@ export function routeLaunchConfig(config: LaunchConfig, vars: Vars, platform: No
   if (config.request !== 'launch') {
     return { routed: false, config, reason: `request is ${JSON.stringify(config.request ?? '')}, not "launch"` };
   }
-  const fold = (k: string) => (platform === 'win32' ? k.toUpperCase() : k);
-  const kept: string[] = [];
 
+  let entries: { name: string; value: unknown }[];
+  let rebuild: (es: { name: string; value: unknown }[]) => LaunchConfig;
   if (Array.isArray(config.environment)) {
-    const entries = config.environment.map((e) => ({ ...(e as object) })) as { name?: unknown; value?: unknown }[];
-    const index = new Map<string, number>();
-    entries.forEach((e, i) => {
-      if (typeof e.name === 'string') index.set(fold(e.name), i);
-    });
-    for (const [k, v] of Object.entries(vars)) {
-      const i = index.get(fold(k));
-      if (i === undefined) {
-        index.set(fold(k), entries.length);
-        entries.push({ name: k, value: v });
-      } else if (noProxyNames.has(k) && typeof entries[i].value === 'string') {
-        entries[i].value = mergeNoProxy(entries[i].value as string, v);
-      } else if (noProxyNames.has(k)) {
-        entries[i].value = v;
-      } else {
-        kept.push(k);
-      }
+    const others = config.environment.filter((e) => typeof (e as { name?: unknown })?.name !== 'string');
+    entries = config.environment
+      .filter((e) => typeof (e as { name?: unknown })?.name === 'string')
+      .map((e) => ({ ...(e as { name: string; value: unknown }) }));
+    rebuild = (es) => ({ ...config, environment: [...others, ...es] });
+  } else {
+    if (config.env !== undefined && config.env !== null && (typeof config.env !== 'object' || Array.isArray(config.env))) {
+      return { routed: false, config, reason: '"env" is not an object' };
     }
-    return { routed: true, config: { ...config, environment: entries }, kept };
+    entries = Object.entries((config.env as Record<string, unknown> | undefined) ?? {}).map(([name, value]) => ({ name, value }));
+    rebuild = (es) => ({ ...config, env: Object.fromEntries(es.map((e) => [e.name, e.value])) });
   }
 
-  if (config.env !== undefined && config.env !== null && (typeof config.env !== 'object' || Array.isArray(config.env))) {
-    return { routed: false, config, reason: '"env" is not an object' };
-  }
-  const env: Record<string, unknown> = { ...((config.env as Record<string, unknown> | undefined) ?? {}) };
-  const names = new Map<string, string>();
-  for (const k of Object.keys(env)) names.set(fold(k), k);
+  const isProxy = (k: string) => /_proxy$/i.test(k);
+  const key = (k: string) => (isProxy(k) || platform === 'win32' ? k.toUpperCase() : k);
+  const theirs = new Set(entries.map((e) => key(e.name)));
+  // Their NO_PROXY entries, from every case variant; null (js-debug's
+  // "unset") and non-strings count as none.
+  const theirNoProxy = entries
+    .filter((e) => key(e.name) === 'NO_PROXY' && typeof e.value === 'string')
+    .map((e) => e.value as string)
+    .join(',');
+  const kept: string[] = [];
+  const out = [...entries];
   for (const [k, v] of Object.entries(vars)) {
-    const existing = names.get(fold(k));
-    if (existing === undefined) {
-      names.set(fold(k), k);
-      env[k] = v;
-    } else if (noProxyNames.has(k)) {
-      const cur = env[existing];
-      // null in env means "unset" to js-debug: the configuration's own
-      // NO_PROXY is gone, so ours stands alone.
-      env[existing] = typeof cur === 'string' ? mergeNoProxy(cur, v) : v;
-    } else {
+    if (key(k) === 'NO_PROXY') {
+      const merged = mergeNoProxy(theirNoProxy, v);
+      const exact = out.find((e) => e.name === k || (platform === 'win32' && e.name.toUpperCase() === k.toUpperCase()));
+      if (exact) exact.value = merged;
+      else out.push({ name: k, value: merged });
+    } else if (theirs.has(key(k))) {
       kept.push(k);
+    } else {
+      out.push({ name: k, value: v });
     }
   }
-  return { routed: true, config: { ...config, env }, kept };
+  return { routed: true, config: rebuild(out), kept };
 }

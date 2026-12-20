@@ -57,8 +57,8 @@ describe('routeLaunchConfig', () => {
     expect(env.HTTPS_PROXY).toBe('http://corp:3128');
     expect(env.HTTP_PROXY).toBe('http://127.0.0.1:5000');
     expect(env.NO_PROXY).toBe('internal.corp,localhost,127.0.0.1,::1');
-    expect(env.no_proxy).toBe('localhost,127.0.0.1,::1');
-    expect(r.kept).toEqual(['HTTPS_PROXY']);
+    expect(r.kept).toEqual(['HTTPS_PROXY', 'https_proxy']);
+    expect(env.no_proxy).toBe('internal.corp,localhost,127.0.0.1,::1');
     expect(cfg.env.NO_PROXY).toBe('internal.corp');
   });
 
@@ -67,12 +67,26 @@ describe('routeLaunchConfig', () => {
     expect(r.routed && (r.config.env as Record<string, unknown>).NO_PROXY).toBe('localhost,127.0.0.1,::1');
   });
 
-  it('compares names ignoring case on Windows only', () => {
-    const cfg = { request: 'launch', env: { https_proxy: 'http://corp:3128', Path: 'C:\\x' } };
-    const win = routeLaunchConfig(cfg, { HTTPS_PROXY: 'http://127.0.0.1:5000', NO_PROXY: 'localhost' }, 'win32');
-    expect(win.routed && win.config.env).toEqual({ https_proxy: 'http://corp:3128', Path: 'C:\\x', NO_PROXY: 'localhost' });
-    const mac = routeLaunchConfig(cfg, { HTTPS_PROXY: 'http://127.0.0.1:5000' }, 'darwin');
-    expect(mac.routed && mac.config.env).toMatchObject({ https_proxy: 'http://corp:3128', HTTPS_PROXY: 'http://127.0.0.1:5000' });
+  it('merges NO_PROXY from either case into both, and keeps a proxy variable in either case', () => {
+    const cfg = { request: 'launch', env: { NO_PROXY: 'corp.internal', https_proxy: 'http://corp:3128' } };
+    const r = routeLaunchConfig(cfg, vars, 'linux');
+    if (!r.routed) throw new Error(r.reason);
+    const env = r.config.env as Record<string, string>;
+    expect(env.NO_PROXY).toBe('corp.internal,localhost,127.0.0.1,::1');
+    expect(env.no_proxy).toBe('corp.internal,localhost,127.0.0.1,::1');
+    expect(env.https_proxy).toBe('http://corp:3128');
+    expect(env.HTTPS_PROXY).toBeUndefined();
+    expect(env.HTTP_PROXY).toBe('http://127.0.0.1:5000');
+    expect(r.kept).toEqual(['HTTPS_PROXY', 'https_proxy']);
+  });
+
+  it('compares other names ignoring case on Windows only', () => {
+    const cfg = { request: 'launch', env: { ssl_cert_file: '/mine.pem', Path: 'C:\\x' } };
+    const ours = { HTTPS_PROXY: 'http://127.0.0.1:5000', SSL_CERT_FILE: '/ca/ca-bundle.pem', NO_PROXY: 'localhost' };
+    const win = routeLaunchConfig(cfg, ours, 'win32');
+    expect(win.routed && win.config.env).toEqual({ ssl_cert_file: '/mine.pem', Path: 'C:\\x', HTTPS_PROXY: 'http://127.0.0.1:5000', NO_PROXY: 'localhost' });
+    const mac = routeLaunchConfig(cfg, ours, 'darwin');
+    expect(mac.routed && mac.config.env).toMatchObject({ ssl_cert_file: '/mine.pem', SSL_CERT_FILE: '/ca/ca-bundle.pem' });
   });
 
   it("merges into cppdbg's environment array", () => {
