@@ -78,6 +78,18 @@ export function isEmptyFilter(m: FilterModel): boolean {
 
 // ---------- tokenizing ----------
 
+// The whitespace that separates terms: Go's unicode.IsSpace, spelled out
+// (isQuerySpace in internal/capture/query.go is the same list), because
+// JavaScript's \s differs (it has U+FEFF and not U+0085) and the two
+// parsers must split a query the same way. Also used for trimming.
+const QUERY_SPACE = '\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000';
+const SPACE_RE = new RegExp(`[${QUERY_SPACE}]`);
+const TRIM_RE = new RegExp(`^[${QUERY_SPACE}]+|[${QUERY_SPACE}]+$`, 'g');
+
+function trimSpace(s: string): string {
+  return s.replace(TRIM_RE, '');
+}
+
 // Splits on whitespace, keeping double-quoted runs together. A token's value
 // may be quoted (`path:"a b"`), or the whole token (`"a b"`); `\"` and `\\`
 // escape inside quotes. Returns raw tokens (quotes included) so invalid ones
@@ -92,7 +104,7 @@ export function tokenize(q: string): string[] {
       cur += c;
       if (c === '\\' && i + 1 < q.length) cur += q[++i];
       else if (c === '"') inQuote = false;
-    } else if (/\s/.test(c)) {
+    } else if (SPACE_RE.test(c)) {
       if (cur) out.push(cur);
       cur = '';
     } else {
@@ -113,14 +125,14 @@ function unquote(s: string): string {
 }
 
 function quoteIfNeeded(s: string): string {
-  if (s !== '' && !/[\s"\\]/.test(s)) return s;
+  if (s !== '' && !SPACE_RE.test(s) && !/["\\]/.test(s)) return s;
   return '"' + s.replace(/(["\\])/g, '\\$1') + '"';
 }
 
 function splitList(s: string): string[] {
   return s
     .split(',')
-    .map((p) => p.trim())
+    .map(trimSpace)
     .filter((p) => p !== '');
 }
 
@@ -162,7 +174,7 @@ export function statusRange(t: string): [number, number] {
 
 // '5m' → 300. Units s, m, h, d; a bare number is seconds.
 export function parseDuration(s: string): number | null {
-  const m = /^(\d+)([smhd]?)$/.exec(s.trim().toLowerCase());
+  const m = /^(\d+)([smhd]?)$/.exec(trimSpace(s).toLowerCase());
   if (!m) return null;
   const n = Number(m[1]);
   const mult = { '': 1, s: 1, m: 60, h: 3600, d: 86400 }[m[2]]!;
@@ -222,7 +234,7 @@ function applyToken(m: FilterModel, raw: string): string | null {
     }
     return `unknown field "${keyIn}"`;
   }
-  if (value.trim() === '') return `${keyIn}: needs a value`;
+  if (trimSpace(value) === '') return `${keyIn}: needs a value`;
 
   switch (key) {
     case 'kind': {

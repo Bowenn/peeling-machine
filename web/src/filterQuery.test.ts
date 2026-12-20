@@ -48,6 +48,16 @@ describe('tokenize', () => {
   it('handles escapes inside quotes', () => {
     expect(tokenize('path:"a \\" b" c')).toEqual(['path:"a \\" b"', 'c']);
   });
+  it("splits on Go's unicode.IsSpace, not JavaScript's \\s", () => {
+    // Go's list (isQuerySpace in internal/capture/query.go).
+    const goSpace = new Set([0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000]);
+    for (let c = 0x2000; c <= 0x200a; c++) goSpace.add(c);
+    for (let c = 0; c <= 0xffff; c++) {
+      const ch = String.fromCharCode(c);
+      const split = tokenize(`a${ch}b`).length === 2;
+      if (split !== goSpace.has(c)) expect.fail(`U+${c.toString(16)}: split ${split}`);
+    }
+  });
 });
 
 describe('parseQuery', () => {
@@ -121,6 +131,7 @@ describe('serializeQuery', () => {
     'state:held,live is:error has:body last:1h',
     'since:2026-12-12T21:00:00Z until:2026-12-12T22:00:00Z',
     'path:"quote \\" inside"',
+    '"a\u0085b" "c\u00a0d"',
   ];
   for (const q of cases) {
     it(`round-trips ${JSON.stringify(q)}`, () => {
@@ -132,6 +143,11 @@ describe('serializeQuery', () => {
       expect(serializeQuery(parseQuery(s).model)).toBe(s);
     });
   }
+
+  it('quotes a word holding a separator Go splits on', () => {
+    expect(serializeQuery(model({ text: ['a\u0085b'] }))).toBe('"a\u0085b"');
+    expect(serializeQuery(model({ text: ['a\ufeffb'] }))).toBe('a\ufeffb');
+  });
 
   it('writes fields in a fixed order', () => {
     expect(serializeQuery(parseQuery('foo status:4xx host:a method:get').model)).toBe(

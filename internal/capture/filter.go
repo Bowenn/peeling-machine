@@ -208,7 +208,7 @@ func (f Filter) Compile(now time.Time) (*Matcher, error) {
 func splitList(s string) []string {
 	var out []string
 	for p := range strings.SplitSeq(s, ",") {
-		if p = strings.TrimSpace(p); p != "" {
+		if p = strings.TrimFunc(p, isQuerySpace); p != "" {
 			out = append(out, p)
 		}
 	}

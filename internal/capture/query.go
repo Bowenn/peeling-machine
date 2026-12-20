@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 )
 
 // The GUI's typed filter query (web/src/filterQuery.ts, parseQuery), ported
@@ -103,7 +102,7 @@ func (p *ParsedQuery) apply(raw string, hosts, methods, statuses, states, kinds 
 		}
 		return fmt.Errorf("unknown field %q", keyIn)
 	}
-	if strings.TrimSpace(value) == "" {
+	if strings.TrimFunc(value, isQuerySpace) == "" {
 		return fmt.Errorf("%s: needs a value", keyIn)
 	}
 	switch key {
@@ -190,7 +189,7 @@ func (p *ParsedQuery) apply(raw string, hosts, methods, statuses, states, kinds 
 	case "last", "last_seconds":
 		sec := -1
 		if key == "last" {
-			if m := queryDurRE.FindStringSubmatch(strings.ToLower(strings.TrimSpace(value))); m != nil {
+			if m := queryDurRE.FindStringSubmatch(strings.ToLower(strings.TrimFunc(value, isQuerySpace))); m != nil {
 				n, _ := strconv.Atoi(m[1])
 				sec = n * map[string]int{"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]]
 			}
@@ -222,8 +221,20 @@ func addUnique(list []string, v string) []string {
 	return append(list, v)
 }
 
-// tokenizeQuery splits on whitespace, keeping double-quoted runs together;
-// tokens keep their quotes.
+// isQuerySpace reports whether r separates query terms. The set is spelled
+// out because each language's own class differs (JavaScript's \s has U+FEFF
+// and not U+0085): it is unicode.IsSpace, pinned by TestQuerySpace, and
+// QUERY_SPACE in web/src/filterQuery.ts is the same list.
+func isQuerySpace(r rune) bool {
+	switch r {
+	case '\t', '\n', '\v', '\f', '\r', ' ', 0x85, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000:
+		return true
+	}
+	return r >= 0x2000 && r <= 0x200A
+}
+
+// tokenizeQuery splits on whitespace (isQuerySpace), keeping double-quoted
+// runs together; tokens keep their quotes.
 func tokenizeQuery(q string) []string {
 	var out []string
 	var cur strings.Builder
@@ -240,7 +251,7 @@ func tokenizeQuery(q string) []string {
 			} else if c == '"' {
 				inQuote = false
 			}
-		case unicode.IsSpace(c):
+		case isQuerySpace(c):
 			if cur.Len() > 0 {
 				out = append(out, cur.String())
 			}
