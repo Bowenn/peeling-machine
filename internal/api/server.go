@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -100,16 +101,25 @@ func (s *Server) Handler() http.Handler {
 // ListenAndServe serves the API on Addr until Shutdown; after Shutdown
 // (even one that came first) it returns http.ErrServerClosed.
 func (s *Server) ListenAndServe() error {
+	return s.server().ListenAndServe()
+}
+
+// Serve is ListenAndServe on a listener the caller opened (a free port:
+// Addr should then name ln's address, for the Host allowlist).
+func (s *Server) Serve(ln net.Listener) error {
+	return s.server().Serve(ln)
+}
+
+func (s *Server) server() *http.Server {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.http == nil {
 		s.http = &http.Server{Addr: s.Addr, Handler: s.Handler()}
 		if s.stopped() {
-			s.http.Close() // ListenAndServe then returns ErrServerClosed
+			s.http.Close() // serving then returns ErrServerClosed
 		}
 	}
-	srv := s.http
-	s.mu.Unlock()
-	return srv.ListenAndServe()
+	return s.http
 }
 
 // Shutdown stops the server gracefully. Open /api/stream responses never

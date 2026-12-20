@@ -56,6 +56,8 @@ type Server struct {
 
 	mu   sync.Mutex
 	http *http.Server
+	// conns are the connections http.Server no longer tracks (conns.go).
+	conns connSet
 }
 
 // readHeaderTimeout bounds how long a client may take to send a request
@@ -103,14 +105,23 @@ func (s *Server) Serve(ln net.Listener) error {
 	return srv.Serve(newSniffListener(ln, s.serveSOCKS))
 }
 
+// Shutdown stops accepting connections and waits, until ctx ends, for the
+// requests in flight and for the tunnels, upgrades and SOCKS5 connections
+// (closing those idle between requests at once); then it cuts what is
+// left, recording open streams as cut (conns.go). When it returns, nothing
+// records anymore unless it had to give up on a handler (an error).
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	srv := s.http
 	s.mu.Unlock()
-	if srv == nil {
-		return nil
+	var err error
+	if srv != nil {
+		err = srv.Shutdown(ctx)
 	}
-	return srv.Shutdown(ctx)
+	if derr := s.conns.drain(ctx); err == nil {
+		err = derr
+	}
+	return err
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
@@ -201,12 +212,21 @@ func (s *Server) tunnelUpgradeHTTP(w http.ResponseWriter, ex *capture.Exchange, 
 		s.Logger.Error("hijack for upgrade", "err", err)
 		return
 	}
+	t := s.conns.track(conn)
+	if t == nil {
+		conn.Close()
+		upstream.Close()
+		s.Store.SetError(ex, ErrShutdownCut)
+		return
+	}
+	defer t.release()
 	if err := writeHandshake(conn, resp); err != nil {
 		conn.Close()
 		upstream.Close()
 		return
 	}
 	s.spliceUpgrade(ex, resp, conn, brw.Reader, upstream)
+	s.recordCut(t, ex)
 }
 
 // spliceUpgrade pipes an upgraded connection: through spliceWS for a
@@ -236,11 +256,16 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer clientConn.Close()
+	t := s.conns.track(clientConn)
+	if t == nil {
+		return // shutting down
+	}
+	defer t.release()
 
 	if _, err := clientConn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
 		return
 	}
-	s.tunnel(r.Context(), withReader(clientConn, brw.Reader), r.Host)
+	s.tunnel(withTracked(r.Context(), t), withReader(clientConn, brw.Reader), r.Host)
 }
 
 // serveTunnel reads cleartext HTTP requests in a loop off a tunnel (the
@@ -249,11 +274,14 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 // tunnel's host:port, which every request is sent to.
 func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authority string) {
 	br := bufio.NewReader(conn)
+	t := trackedFrom(ctx)
 	for {
 		if dl, ok := ctx.Deadline(); ok {
 			_ = conn.SetReadDeadline(dl)
 		}
+		t.setIdle(true)
 		req, err := http.ReadRequest(br)
+		t.setIdle(false)
 		if err != nil {
 			if err != io.EOF {
 				s.Logger.Debug("read tunneled req", "authority", authority, "err", err)
@@ -319,6 +347,7 @@ func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authori
 			}
 			// br may already hold bytes the client sent after the handshake.
 			s.spliceUpgrade(ex, resp, conn, br, upstream)
+			s.recordCut(t, ex)
 			return
 		}
 
