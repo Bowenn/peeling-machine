@@ -321,7 +321,9 @@ Scoped to a web page only (no companion native app), per decision on 2026-04-23.
 
 **Scope**
 - `GET /pair` (served by `internal/api`) renders a page with:
-  - a QR encoding `{proxy: "<lan-ip>:8080", ca_sha256: "…", ca_url: "http://<lan-ip>:9090/api/ca"}`;
+  - a QR encoding `{proxy: "<lan-ip>:8080", ca_sha256: "…", ca_url: "http://<lan-ip>:9090/api/ca"}`
+    (as shipped: the QR opens the public phone-facing `/setup` page instead,
+    since a phone camera can't act on JSON; see Shipped);
   - the host's LAN IP, with a picker if multi-homed;
   - per-platform install instructions (iOS, Android user-trust store, …).
 - Requires the LAN opt-in from Track 0; the page explains how to turn it on.
@@ -362,7 +364,8 @@ Scoped to a web page only (no companion native app), per decision on 2026-04-23.
 
 **Scope — VS Code extension**
 - Start/stop the proxy, show the GUI in a webview, commands for replay and
-  filters.
+  filters. (As shipped: the GUI opens in the browser, decided 2026-12-20; see
+  Follow-ups.)
 - Route VS Code debug sessions through the proxy automatically by setting
   `HTTP(S)_PROXY` and CA trust variables (`NODE_EXTRA_CA_CERTS`,
   `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, …) in the launch environment.
@@ -457,7 +460,7 @@ related work; bigger ones become items.
 - **B4:** an editor opened from a pin or a broken button is anchored at the
   rail's left edge; very crowded Timeline bars show no A / B diff tag; shortcut
   targets changed elsewhere reach the buttons within about 4 s.
-- **Web tooling:** no ESLint (only `tsc -b`). Done 2026-12-20 in PR #24:
+- **Web tooling:** no ESLint (only `tsc -b`). Done 2026-12-19 in PR #24:
   vitest 4.1.12, vite 8.4.4, `@vitejs/plugin-react` 6.3.1; `pnpm audit` clean;
   Node 20.19+ / 22.12+ now required. vitest 5 is out (not needed for any
   advisory).
