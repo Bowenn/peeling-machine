@@ -430,6 +430,11 @@ func (h *handlers) resend(ctx context.Context, _ *mcp.CallToolRequest, in Resend
 	if err := h.c.Call(ctx, http.MethodGet, "/api/exchanges/"+strconv.FormatUint(in.ID, 10), nil, nil, &src); err != nil {
 		return nil, nil, fmt.Errorf("exchange %d: %w", in.ID, err)
 	}
+	// The API refuses these too, but only after this side has built a
+	// tcp:// URL from them, with a message about the URL.
+	if k := capture.KindOf(&src); k == capture.KindTCP || k == capture.KindUDP {
+		return nil, nil, fmt.Errorf("exchange %d is a %s stream: only HTTP requests can be replayed", in.ID, k)
+	}
 	if src.ReqTruncated && !bodySet && !in.AllowTruncated {
 		return nil, nil, fmt.Errorf("exchange %d has a truncated request body (only the first %d bytes were captured): pass allow_truncated=true to send those bytes, or a new body", in.ID, len(src.ReqBody))
 	}

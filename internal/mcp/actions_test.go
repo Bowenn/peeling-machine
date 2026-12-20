@@ -415,6 +415,34 @@ func TestCapturedHostFollowsTheURL(t *testing.T) {
 	}
 }
 
+// A tcp / udp stream is not a request: replay and resend say so instead
+// of building a tcp:// URL the API refuses.
+func TestReplayRefusesStreams(t *testing.T) {
+	a := newActionAPI(t)
+	for _, kind := range []string{capture.KindTCP, capture.KindUDP} {
+		ex := a.store.BeginStream(kind, kind, "db.internal:5432", capture.StreamInfo{})
+		a.store.Finish(ex)
+		for _, redact := range []bool{true, false} {
+			cs := writeSession(t, a, true)
+			if !redact {
+				c, _ := NewClient(a.ts.URL, StaticToken(testToken))
+				srv := NewServer(Options{Client: c, AllowWrite: true}) // no redactor: replay goes to the API
+				st, ct := mcp.NewInMemoryTransports()
+				ss, _ := srv.Connect(context.Background(), st, nil)
+				t.Cleanup(func() { ss.Close() })
+				cs, _ = mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(context.Background(), ct, nil)
+				t.Cleanup(func() { cs.Close() })
+			}
+			for _, tool := range []string{"replay_exchange", "resend_exchange"} {
+				res := call(t, cs, tool, map[string]any{"id": ex.ID})
+				if !res.IsError || !strings.Contains(text(res), "only HTTP requests can be replayed") {
+					t.Errorf("%s of a %s stream (redaction %v): %s", tool, kind, redact, text(res))
+				}
+			}
+		}
+	}
+}
+
 // Every action type this side does not know may move the request.
 func TestMovesRequestFailsClosed(t *testing.T) {
 	const u = "https://api.example.com/x"
