@@ -251,6 +251,11 @@ func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authori
 		req.URL.Host = authority
 		req.RequestURI = ""
 		req = req.WithContext(ctx)
+		var tb *tunnelBody // nil for a request without a body
+		if req.Body != http.NoBody {
+			tb = &tunnelBody{rc: req.Body}
+			req.Body = tb
+		}
 
 		ex, upgrade, berr := s.beginExchange(scheme, req, 0, true)
 		if berr != nil {
@@ -275,6 +280,13 @@ func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authori
 				writeBadGateway(conn, err)
 				return
 			}
+			if !tb.finish() {
+				// The upgraded stream would start inside the body.
+				upstream.Close()
+				s.Store.SetError(ex, errors.New("request body not fully sent before the protocol switch"))
+				s.Store.Finish(ex)
+				return
+			}
 			if s.upgradeCapture(ex, resp) {
 				defer s.Store.Finish(ex)
 			}
@@ -295,7 +307,10 @@ func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authori
 		if handoff != nil {
 			handoff()
 		}
-		if !keep {
+		// The next request starts where this one's body ends. If the body
+		// was not read to its end (an early answer, a replaced body), only a
+		// small rest is discarded; otherwise the tunnel ends here.
+		if !keep || !tb.finish() {
 			return
 		}
 	}

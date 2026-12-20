@@ -2,9 +2,12 @@ package proxy
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // Bodies are streamed between client and origin; only a capped copy is kept
@@ -91,6 +94,75 @@ func prepareRequestBody(r *http.Request, cap int64) ([]byte, error) {
 		r.Body = readCloser{io.MultiReader(bytes.NewReader(head), orig), orig}
 	}
 	return head, nil
+}
+
+// tunnelBody is the body of a request read off a tunnel (serveTunnel). It
+// reads from the tunnel's bufio.Reader, which the next http.ReadRequest
+// reads too, while the upstream transport reads the body on its own
+// goroutine and may still be at it after the response is back (an origin
+// answering an upload early, e.g. 413). So reads are serialized, and the
+// tunnel calls finish before it reads on: later reads fail instead of
+// racing the next request. Close does nothing, as draining there could read
+// without bound, and from the transport's goroutine; finish decides.
+type tunnelBody struct {
+	mu       sync.Mutex // held for every read of rc
+	rc       io.ReadCloser
+	eof      atomic.Bool // rc returned io.EOF
+	detached atomic.Bool // finish was called: reads fail
+
+	done, inSync bool // finish's result; only the tunnel's goroutine
+}
+
+// errBodyDetached fails reads of a tunneled request body after the tunnel
+// moved on.
+var errBodyDetached = errors.New("request body no longer readable: the tunnel moved on")
+
+// maxDrain bounds how much of an unread request body finish discards to
+// keep a tunnel in sync; net/http's server uses the same threshold for the
+// same decision.
+const maxDrain = 256 << 10
+
+func (b *tunnelBody) Read(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.detached.Load() {
+		return 0, errBodyDetached
+	}
+	n, err := b.rc.Read(p)
+	if err == io.EOF {
+		b.eof.Store(true)
+	}
+	return n, err
+}
+
+func (b *tunnelBody) Close() error { return nil }
+
+// finish detaches b and reports whether the tunnel can read its next
+// request: the body was read to its end, or what is left (at most
+// maxDrain bytes) could be discarded now. Only the tunnel's goroutine calls
+// it; a nil b (a request without a body) is in sync.
+func (b *tunnelBody) finish() bool {
+	if b == nil {
+		return true
+	}
+	if b.done {
+		return b.inSync
+	}
+	b.done = true
+	b.detached.Store(true)
+	if b.eof.Load() {
+		b.inSync = true
+		return true
+	}
+	// A read in flight holds mu: an upstream write still waiting for the
+	// client's bytes. Give up on the tunnel rather than wait for it.
+	if !b.mu.TryLock() {
+		return false
+	}
+	defer b.mu.Unlock()
+	_, err := io.CopyN(io.Discard, b.rc, maxDrain+1)
+	b.inSync = err == io.EOF
+	return b.inSync
 }
 
 // hopByHop headers per RFC 7230 §6.1. Not forwarded.

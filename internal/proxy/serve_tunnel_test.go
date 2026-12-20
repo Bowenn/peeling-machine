@@ -1,0 +1,149 @@
+package proxy
+
+import (
+	"bufio"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+// rawClient is a hand-driven client connection through the proxy: either a
+// CONNECT tunnel (TLS to a TLS origin, cleartext HTTP to a plain one) or,
+// with plain set, plain proxy requests in absolute form.
+type rawClient struct {
+	conn  net.Conn
+	br    *bufio.Reader
+	host  string // the origin's host:port
+	plain bool
+}
+
+func openTunnel(t *testing.T, r *holdRig, origin *httptest.Server) *rawClient {
+	t.Helper()
+	ou, _ := url.Parse(origin.URL)
+	raw, err := net.Dial("tcp", r.pu.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { raw.Close() })
+	_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
+	_, _ = io.WriteString(raw, "CONNECT "+ou.Host+" HTTP/1.1\r\nHost: "+ou.Host+"\r\n\r\n")
+	br := bufio.NewReader(raw)
+	if cresp, err := http.ReadResponse(br, nil); err != nil || cresp.StatusCode != 200 {
+		t.Fatalf("CONNECT: %v %v", cresp, err)
+	}
+	if br.Buffered() != 0 {
+		t.Fatal("bytes after the CONNECT answer")
+	}
+	var conn net.Conn = raw
+	if origin.TLS != nil {
+		conn = tls.Client(raw, &tls.Config{RootCAs: r.pool, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12})
+	}
+	return &rawClient{conn: conn, br: bufio.NewReader(conn), host: ou.Host}
+}
+
+// openTunnelOrPlain is openTunnel for a TLS origin, plain proxy requests
+// otherwise (the two paths forBoth runs).
+func openTunnelOrPlain(t *testing.T, r *holdRig, origin *httptest.Server) *rawClient {
+	t.Helper()
+	if origin.TLS != nil {
+		return openTunnel(t, r, origin)
+	}
+	ou, _ := url.Parse(origin.URL)
+	conn, err := net.Dial("tcp", r.pu.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	return &rawClient{conn: conn, br: bufio.NewReader(conn), host: ou.Host, plain: true}
+}
+
+// head writes a request head (extra headers given as raw lines).
+func (c *rawClient) head(method, path string, lines ...string) {
+	target := path
+	if c.plain {
+		target = "http://" + c.host + path
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s HTTP/1.1\r\nHost: %s\r\n", method, target, c.host)
+	for _, l := range lines {
+		b.WriteString(l + "\r\n")
+	}
+	b.WriteString("\r\n")
+	_, _ = io.WriteString(c.conn, b.String())
+}
+
+func (c *rawClient) response(t *testing.T) (*http.Response, string) {
+	t.Helper()
+	resp, err := http.ReadResponse(c.br, nil)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	return resp, string(b)
+}
+
+// closed asserts the proxy ended the connection rather than leaving the
+// client waiting.
+func (c *rawClient) closed(t *testing.T) {
+	t.Helper()
+	_ = c.conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	_, err := c.br.ReadByte()
+	if err == nil {
+		t.Fatal("got bytes, want the connection closed")
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal("connection still open: the proxy is stuck")
+	}
+}
+
+// An origin that answers an upload before reading it (413) must not leave
+// the upstream transport reading the request body off the tunnel while the
+// tunnel parses the next request from the same reader.
+func TestEarlyAnswerToTunneledUpload(t *testing.T) {
+	forBoth(t, func(t *testing.T, tlsOrigin bool) {
+		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/upload" {
+				w.WriteHeader(http.StatusRequestEntityTooLarge)
+				return
+			}
+			_, _ = io.ReadAll(r.Body)
+			_, _ = io.WriteString(w, "origin:"+r.URL.Path)
+		})
+		var origin *httptest.Server
+		if tlsOrigin {
+			origin = httptest.NewTLSServer(h)
+		} else {
+			origin = httptest.NewServer(h)
+		}
+		t.Cleanup(origin.Close)
+		r := newRewriteRig(t, origin, 1024, "")
+		// Both are tunnels here: TLS, and cleartext HTTP inside CONNECT.
+		c := openTunnel(t, r, origin)
+		big := strings.Repeat("u", 3<<20)
+		go func() {
+			c.head("POST", "/upload", fmt.Sprintf("Content-Length: %d", len(big)))
+			_, _ = io.WriteString(c.conn, big)
+			c.head("GET", "/next")
+		}()
+		resp, _ := c.response(t)
+		if resp.StatusCode != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status %d", resp.StatusCode)
+		}
+		// The rest of the upload was never read: the tunnel cannot find the
+		// next request, so it must end (net/http's server does the same).
+		c.closed(t)
+	})
+}
