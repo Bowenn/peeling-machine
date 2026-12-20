@@ -53,6 +53,10 @@ func (s *Server) replayExchange(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
+	if k := capture.KindOf(src); k == capture.KindTCP || k == capture.KindUDP {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("exchange %d is a %s stream: only HTTP requests can be replayed", id, k))
+		return
+	}
 	if src.ReqTruncated {
 		allow, _ := strconv.ParseBool(r.URL.Query().Get("allow_truncated"))
 		if !allow {

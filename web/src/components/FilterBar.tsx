@@ -5,12 +5,15 @@ import {
   type StateTerm,
 } from '../filterQuery';
 import { useSearchHistory, type FilterQuery } from '../filterState';
+import { EXCHANGE_KINDS, type ExchangeKind } from '../types';
+import { kindLabel } from '../stream';
 import { PinButton } from './shortcuts/PinButton';
 import './filterbar.css';
 
 interface Props {
   filter: FilterQuery;
   methods: string[]; // methods seen in the traffic
+  kinds?: ExchangeKind[]; // exchange kinds seen in the traffic
   rail?: ReactNode; // the shortcut buttons (B4), right of ★ Saved
 }
 
@@ -22,6 +25,12 @@ const STATE_CHIPS: { term: StateTerm; label: string; title: string }[] = [
   { term: 'held', label: 'Held', title: 'Paused at a breakpoint' },
   { term: 'done', label: 'Done', title: 'Finished, with a response or an error' },
 ];
+const KIND_TITLES: Record<ExchangeKind, string> = {
+  http: 'HTTP requests and responses',
+  ws: 'WebSockets, with their frames',
+  tcp: 'Raw TCP streams (SOCKS5 / CONNECT) and TLS passthrough',
+  udp: 'UDP datagrams (SOCKS5 UDP ASSOCIATE)',
+};
 // Typing pauses this long before a query lands in the recent list.
 const RECENT_DELAY_MS = 1500;
 
@@ -39,7 +48,7 @@ function sortMethods(ms: Iterable<string>): string[] {
 
 // The filter bar: a typed query (the source of truth, kept in the URL) and
 // chips that read and write it. See src/filterQuery.ts for the syntax.
-export function FilterBar({ filter, methods, rail }: Props) {
+export function FilterBar({ filter, methods, kinds = [], rail }: Props) {
   const { query, model, errors, setQuery, editModel: edit } = filter;
   const history = useSearchHistory();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -67,6 +76,9 @@ export function FilterBar({ filter, methods, rail }: Props) {
   }, []);
 
   const methodChips = sortMethods([...methods, ...model.method]);
+  // Kinds only show once there is more than HTTP to tell apart.
+  const kindChips = EXCHANGE_KINDS.filter((k) => kinds.includes(k) || model.kind.includes(k));
+  const showKinds = kindChips.some((k) => k !== 'http');
   const exactStatus = model.status.filter((s) => !STATUS_CLASSES.includes(s));
   const timeOptions = TIME_PRESETS.includes(model.last_seconds) || !model.last_seconds
     ? TIME_PRESETS
@@ -124,6 +136,21 @@ export function FilterBar({ filter, methods, rail }: Props) {
       </div>
 
       <div className="fb-row fb-chips">
+        {showKinds && (
+          <Group label="Kind">
+            {kindChips.map((k) => (
+              <Chip
+                key={k}
+                on={model.kind.includes(k)}
+                className={`kind-${k}`}
+                title={KIND_TITLES[k]}
+                onClick={() => edit((x) => void (x.kind = toggle(x.kind, k)))}
+              >
+                {kindLabel(k)}
+              </Chip>
+            ))}
+          </Group>
+        )}
         <Group label="Method">
           {methodChips.map((m) => (
             <Chip
@@ -470,7 +497,7 @@ function SearchMenu({
 
       <section className="fb-help">
         <h4>Syntax</h4>
-        <code>host:*.api.dev,localhost:3000</code> <code>method:POST,PUT</code>{' '}
+        <code>kind:ws,tcp</code> <code>host:*.api.dev,localhost:3000</code> <code>method:POST,PUT</code>{' '}
         <code>status:5xx,404,400-403</code> <code>path:/users</code> <code>type:json</code>{' '}
         <code>state:live,held,done</code> <code>is:error</code> <code>has:body</code> <code>last:5m</code>{' '}
         <code>since:2026-12-12T21:00:00Z</code> <code>until:…</code>, plus bare words (host, path or status).

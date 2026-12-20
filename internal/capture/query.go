@@ -16,6 +16,7 @@ import (
 // so Filter.Query means the same on the server: a GUI search can be sent
 // verbatim. Both sides run the cases in testdata/query_cases.json.
 //
+//	kind:ws,tcp                     exchange kinds: http, ws, tcp, udp (any)
 //	host:*.api.dev,localhost:3000   host globs (any)
 //	method:POST,PUT                 methods (any)
 //	status:404,5xx,400-499          codes, classes, ranges (any)
@@ -42,7 +43,7 @@ type ParsedQuery struct {
 }
 
 var queryKeys = map[string]string{
-	"host": "host", "method": "method", "status": "status",
+	"kind": "kind", "host": "host", "method": "method", "status": "status",
 	"path": "path", "path_contains": "path", "type": "type", "content_type": "type",
 	"state": "state", "is": "is", "has": "has", "has_body": "has_body",
 	"errored_only": "errored_only", "last": "last", "last_seconds": "last_seconds",
@@ -62,10 +63,10 @@ var (
 // does not parse, it fails, naming every bad term.
 func ParseQuery(q string) (ParsedQuery, error) {
 	var p ParsedQuery
-	var hosts, methods, statuses, states []string
+	var hosts, methods, statuses, states, kinds []string
 	var errs []error
 	for _, raw := range tokenizeQuery(q) {
-		if err := p.apply(raw, &hosts, &methods, &statuses, &states); err != nil {
+		if err := p.apply(raw, &hosts, &methods, &statuses, &states, &kinds); err != nil {
 			errs = append(errs, fmt.Errorf("query: %s (in %q)", err, raw))
 		}
 	}
@@ -76,10 +77,11 @@ func ParseQuery(q string) (ParsedQuery, error) {
 	p.Filter.Method = strings.Join(methods, ",")
 	p.Filter.Status = StatusList(strings.Join(statuses, ","))
 	p.Filter.State = strings.Join(states, ",")
+	p.Filter.Kind = strings.Join(kinds, ",")
 	return p, nil
 }
 
-func (p *ParsedQuery) apply(raw string, hosts, methods, statuses, states *[]string) error {
+func (p *ParsedQuery) apply(raw string, hosts, methods, statuses, states, kinds *[]string) error {
 	colon := strings.IndexByte(raw, ':')
 	if strings.HasPrefix(raw, `"`) {
 		colon = -1
@@ -105,6 +107,16 @@ func (p *ParsedQuery) apply(raw string, hosts, methods, statuses, states *[]stri
 		return fmt.Errorf("%s: needs a value", keyIn)
 	}
 	switch key {
+	case "kind":
+		ks := splitList(strings.ToLower(value))
+		for _, k := range ks {
+			if !slices.Contains(Kinds, k) {
+				return fmt.Errorf("kind: want one of %s, got %q", strings.Join(Kinds, ", "), k)
+			}
+		}
+		for _, k := range ks {
+			*kinds = addUnique(*kinds, k)
+		}
 	case "host":
 		for _, g := range splitList(strings.ToLower(value)) {
 			if _, err := path.Match(g, ""); err != nil {

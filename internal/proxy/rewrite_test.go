@@ -427,6 +427,7 @@ func TestThrottledUpgradeIsTunneled(t *testing.T) {
 		}
 		_, _ = io.WriteString(conn, upgradeRequest(target, ou.Host))
 		assertUpgradedEcho(t, conn, bufio.NewReader(conn))
+		conn.Close() // a WebSocket exchange finishes when the socket closes
 		ex := waitForCapture(t, r.store, 1)[0]
 		if ex.Status != http.StatusSwitchingProtocols {
 			t.Fatalf("captured status %d", ex.Status)

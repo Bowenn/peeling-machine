@@ -9,15 +9,23 @@ import (
 )
 
 type Config struct {
-	ProxyAddr      string
-	APIAddr        string
-	CADir          string
-	BufferSize     int
-	BodyCap        int64
+	ProxyAddr  string
+	APIAddr    string
+	CADir      string
+	BufferSize int
+	BodyCap    int64
+	// MessageCap caps the messages kept per stream exchange (ws, tcp,
+	// udp); their bytes are capped by BodyCap.
+	MessageCap     int
 	UpstreamHTTP   string
 	UpstreamSOCKS5 string
 	ProxiesConfig  string
 	HoldTimeout    time.Duration
+	// TLSPassthrough is a comma-separated list of host globs whose TLS is
+	// tunneled undecrypted; TLSPassthroughFile adds the globs in a file
+	// (one per line), reloaded when it changes.
+	TLSPassthrough     string
+	TLSPassthroughFile string
 	// Rewrites is the rewrite rules file (docs/rewrites.md); empty keeps
 	// rules in memory only.
 	Rewrites string
@@ -55,6 +63,7 @@ func Default() (Config, error) {
 		CADir:      filepath.Join(home, ".peeling-machine"),
 		BufferSize: 1000,
 		BodyCap:    1 << 20,
+		MessageCap: 10000,
 		// A breakpoint hold nobody decides is released after this long.
 		HoldTimeout: 2 * time.Minute,
 		Store:       "ring",

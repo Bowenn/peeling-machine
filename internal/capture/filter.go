@@ -18,6 +18,7 @@ import (
 // reads) and the GUI's typed query (web/src/filterQuery.ts, toServerFilter).
 // The JSON names are also the query parameter names (see Values).
 type Filter struct {
+	Kind         string     `json:"kind,omitempty" jsonschema:"exchange kind, comma-separated (any matches): http (request / response), ws (WebSocket, with its frames as messages), tcp (raw TCP stream or TLS passthrough), udp (datagrams)"`
 	Host         string     `json:"host,omitempty" jsonschema:"host glob, case-insensitive, matched against the hostname without port: 'api.example.com', '*.example.com' (subdomains only, not example.com itself), '*example.com' (both). Include a port ('localhost:3000') to match host:port. Several globs may be comma-separated (any matches)"`
 	Method       string     `json:"method,omitempty" jsonschema:"HTTP method, case-insensitive; several may be comma-separated, e.g. 'POST,PUT'"`
 	Status       StatusList `json:"status,omitempty" jsonschema:"response status codes, comma-separated (any matches): exact codes, classes and ranges, e.g. '404', '5xx' or '404,5xx,400-403'. A plain number (404) works too. Exchanges without a response yet (status 0) never match a status filter"`
@@ -102,6 +103,7 @@ var filterStates = []string{StatePending, StateReceiving, StateHeld, StateDone, 
 
 // Matcher is a validated Filter, ready to match.
 type Matcher struct {
+	kinds     []string
 	hosts     []string
 	methods   []string
 	statuses  [][2]int // any range matches
@@ -141,6 +143,15 @@ func (f Filter) Compile(now time.Time) (*Matcher, error) {
 	}
 	for _, m := range splitList(f.Method) {
 		c.methods = append(c.methods, strings.ToUpper(m))
+	}
+	for _, k := range splitList(f.Kind) {
+		k = strings.ToLower(k)
+		if !slices.Contains(Kinds, k) {
+			return nil, fmt.Errorf("kind: want one of %s, got %q", strings.Join(Kinds, ", "), k)
+		}
+		if !slices.Contains(c.kinds, k) {
+			c.kinds = append(c.kinds, k)
+		}
 	}
 	var err error
 	if c.statuses, err = statusRanges(f.Status); err != nil {
@@ -207,6 +218,9 @@ func splitList(s string) []string {
 // Match reports whether ex passes every set field. A snapshot taken without
 // bodies (BodiesOmitted) is judged by RespSize for has_body.
 func (c *Matcher) Match(ex *Exchange) bool {
+	if len(c.kinds) > 0 && !slices.Contains(c.kinds, KindOf(ex)) {
+		return false
+	}
 	if len(c.hosts) > 0 && !matchHost(c.hosts, ex.Host) {
 		return false
 	}
@@ -267,6 +281,15 @@ func (c *Matcher) Match(ex *Exchange) bool {
 		return false
 	}
 	return c.sub == nil || c.sub.Match(ex)
+}
+
+// KindOf is ex.Kind, with an empty kind (captures from before kinds)
+// read as http.
+func KindOf(ex *Exchange) string {
+	if ex.Kind == "" {
+		return KindHTTP
+	}
+	return ex.Kind
 }
 
 func respLen(ex *Exchange) int {
@@ -340,6 +363,7 @@ func (f Filter) Values() url.Values {
 			q.Set(k, strconv.Itoa(n))
 		}
 	}
+	set("kind", f.Kind)
 	set("host", f.Host)
 	set("method", f.Method)
 	set("status", string(f.Status))
@@ -366,6 +390,7 @@ func (f Filter) Values() url.Values {
 // status and state are checked by Compile.
 func ParseFilter(q url.Values) (Filter, error) {
 	f := Filter{
+		Kind:         q.Get("kind"),
 		Host:         q.Get("host"),
 		Method:       q.Get("method"),
 		Status:       StatusList(q.Get("status")),

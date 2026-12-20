@@ -4,10 +4,11 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 
 ## Status
 
-**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B2b (history search), B3 (alternate views), B4 (toolbox and shortcut buttons), C1 (read-only MCP) and C2 (HAR, copy as cURL, MCP actions) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
+**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B2b (history search), B3 (alternate views), B4 (toolbox and shortcut buttons), A5 (inbound SOCKS5 and raw streams), C1 (read-only MCP) and C2 (HAR, copy as cURL, MCP actions) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
 
 - HTTP and HTTPS traffic routed through the proxy is captured with full headers and bodies (stored copy capped at 1 MiB per body, flagged `truncated`).
-- Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap. WebSocket (`ws://` / `wss://`) upgrades are tunneled; only the handshake is captured.
+- Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap.
+- The proxy port also speaks **SOCKS5**, so apps that only know SOCKS can use it too. Besides HTTP it records **WebSockets** (every frame, unmasked and inflated), **raw TCP streams** (anything in a SOCKS5 or `CONNECT` tunnel that is neither TLS nor HTTP, including protocols where the server speaks first) and **UDP datagrams** (SOCKS5 `UDP ASSOCIATE`), all as lists of messages with direction, time and bytes. Hosts on a **TLS passthrough** list (apps that pin certificates) are tunneled without decryption. See [SOCKS5, WebSockets and raw streams](#socks5-websockets-and-raw-streams).
 - Captures are exposed over a REST + Server-Sent Events API on a second port.
 - Root CA is auto-generated on first run; per-host leaf certs are signed on demand. CA download is gated behind a two-checkbox interstitial and the CLI `ca export` emits a `WARN:` banner on stderr.
 - A React + TypeScript GUI (in `web/`) is embedded into the Go binary via `//go:embed` and served from the API port — `go build` ships a single self-contained binary.
@@ -25,7 +26,7 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Captures go out and come in as HAR files (the current filter, from the toolbar or `GET /api/export.har`; imports are marked as such), and any request copies as a `curl` command. See [HAR and cURL](#har-and-curl).
 - A toolbox decodes what you find in traffic, in the page only: base64 / base64url / URL / hex, JWTs (header, payload, claims with dates; never verified or sent anywhere) and timestamps. A **diff** of two exchanges shows what changed in the request line, headers and bodies. Shortcut buttons next to the filter replay the selection, apply a saved filter, toggle a throttle profile or a breakpoint, or clear, by click or by a key you bind. See [Toolbox, diff and shortcut buttons](#toolbox-diff-and-shortcut-buttons).
 
-Still planned, in three tracks: capture & network control (inbound SOCKS5, custom protocol decoders), UI/UX (phone pairing), and third-party use (headless / CI mode, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned, in three tracks: capture & network control (custom protocol decoders), UI/UX (phone pairing), and third-party use (headless / CI mode, VS Code extension). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -54,7 +55,7 @@ The repo ships a placeholder `web/dist/index.html` (a page that says to build th
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
-| `--proxy-addr` | `127.0.0.1:8080` | proxy listen address. Anything beyond loopback is an opt-in and prints a `WARN:` |
+| `--proxy-addr` | `127.0.0.1:8080` | proxy listen address, HTTP proxy and SOCKS5 on the same port. Anything beyond loopback is an opt-in and prints a `WARN:` |
 | `--api-addr` | `127.0.0.1:9090` | REST + SSE + GUI listen address. Same opt-in rule |
 | `--ca-dir` | `~/.peeling-machine` | where the root CA and the API token (`api-token`) live |
 | `--buffer-size` | `1000` | capture ring size, with `--store=ring` |
@@ -62,7 +63,10 @@ The repo ships a placeholder `web/dist/index.html` (a page that says to build th
 | `--store-path` | `<ca-dir>/captures.db` | the SQLite database for `--store=sqlite`. It holds decrypted traffic |
 | `--store-max-rows` | `100000` | `--store=sqlite`: keep at most this many exchanges, dropping the oldest (`0`: no limit) |
 | `--store-max-age` | `168h` | `--store=sqlite`: drop exchanges older than this (`0`: keep forever) |
-| `--body-cap` | `1048576` | per-body byte cap for captures |
+| `--body-cap` | `1048576` | per-body byte cap for captures; also the byte cap of a stream's messages |
+| `--message-cap` | `10000` | messages kept per WebSocket / TCP / UDP exchange (the rest are counted) |
+| `--tls-passthrough` | *(none)* | comma-separated host globs whose TLS is tunneled without decryption (apps that pin certificates), e.g. `*.apple.com,pinned.example.com` |
+| `--tls-passthrough-file` | *(none)* | a file of such globs, one per line (`#` comments), reloaded when it changes; adds to `--tls-passthrough` |
 | `--upstream-http` | *(none)* | chain through an HTTP upstream proxy (e.g. `http://user:pass@host:8080`) |
 | `--upstream-socks5` | *(none)* | chain through a SOCKS5 proxy (e.g. `host:1080` or `socks5://user:pass@host:1080`) |
 | `--proxies-config` | *(none)* | JSON rules file for per-host upstream dispatch — see [`docs/proxies.md`](docs/proxies.md). Overrides the two flags above. |
@@ -92,6 +96,12 @@ curl --cacert "$(go run ./cmd/peeling-machine ca export)" \
      -x http://127.0.0.1:8080 https://example.com/
 ```
 
+The same port is a SOCKS5 proxy (see [SOCKS5, WebSockets and raw streams](#socks5-websockets-and-raw-streams)):
+
+```bash
+curl --cacert ~/.peeling-machine/ca.crt --socks5-hostname 127.0.0.1:8080 https://example.com/
+```
+
 For a browser, set HTTP/HTTPS proxy to `127.0.0.1:8080` and import the CA (downloadable at `http://127.0.0.1:9090/api/ca`) into the OS / browser trust store. Read [Security](#security) first.
 
 ### Phones and other devices (LAN opt-in)
@@ -108,7 +118,7 @@ Startup prints a `WARN:` for each port and one GUI link per LAN address, like `h
 2. Download the CA from `http://<your-ip>:9090/api/ca` (no token needed) and install it. Read [Security](#security) first.
 3. To use the GUI on the phone, open the printed link once. It swaps the token for a session cookie and drops it from the URL; after restarting Peeling Machine, open the link again. Without it the phone sees a "Token required" page. `peeling-machine api url --api-addr <your-ip>:9090` prints the link again.
 
-Only do this on a network you trust: anyone who can reach the proxy port can use it as an open proxy, and their traffic is captured. Stop the process or go back to the defaults when you're done.
+Only do this on a network you trust: anyone who can reach the proxy port can use it as an open HTTP and SOCKS5 proxy, and their traffic is captured. Stop the process or go back to the defaults when you're done.
 
 #### Installing the CA on macOS
 
@@ -126,6 +136,27 @@ security verify-cert -c ~/.peeling-machine/ca.crt
 ```
 
 If you prefer the GUI: open Keychain Access and select **login** in the sidebar first. Then use File → Import Items, double-click the imported cert, and set Trust to **Always Trust**. Firefox uses its own certificate store, so it won't see this unless its enterprise-roots setting is on.
+
+## SOCKS5, WebSockets and raw streams
+
+The proxy port speaks SOCKS5 as well as HTTP: a connection whose first byte is `0x05` (the SOCKS version) is SOCKS5, anything else is HTTP. So apps and tools that only know SOCKS (`curl --socks5-hostname`, `ssh -o ProxyCommand='nc -X 5 -x …'`, `ALL_PROXY=socks5h://…`, many mobile apps) use the same `127.0.0.1:8080`, with the same loopback default and LAN opt-in. Only "no authentication" is offered, as for the HTTP side.
+
+- **SOCKS5 `CONNECT`** and **HTTP `CONNECT`** tunnels are routed by what the client sends first: a TLS ClientHello is intercepted as usual (HTTPS exchanges), a plain HTTP request goes through the HTTP path (rewrites and breakpoints included), and anything else, or nothing within half a second (a protocol where the server speaks first, like SMTP or MySQL), becomes a raw **tcp** exchange: forwarded as is, each read recorded as a message.
+- **SOCKS5 `UDP ASSOCIATE`** relays datagrams. Each destination is a **udp** exchange whose messages are the datagrams both ways; it ends after a minute without traffic or when the client drops the association. UDP only goes direct, not through an upstream proxy.
+- **WebSockets** (`ws://`, `wss://`, through any of the above) are **ws** exchanges: the handshake plus every frame, fragments reassembled, unmasked, and inflated when `permessage-deflate` is on. The exchange stays live until the socket closes.
+- **TLS passthrough**: hosts matching `--tls-passthrough` / `--tls-passthrough-file` (globs like `*.example.com`, matched against the tunnel's host and the TLS SNI) are tunneled without decryption, for apps that pin their certificates. They show up as tcp exchanges with the SNI and byte counts only.
+
+In the GUI the detail pane of a stream lists its messages (↑ client → server, ↓ server → client, time since start, size, a preview) and opens one in the body viewer; a WebSocket has a **Messages** tab next to Request and Response. Every view shows the kind (`WS`, `TCP`, `UDP`) in the method column, and the filter bar gets **Kind** chips (`kind:ws,tcp` in the query) once there is non-HTTP traffic.
+
+What is forwarded is never cut or changed; only the captured copy is capped, at `--message-cap` messages and `--body-cap` bytes per exchange (the counts always cover everything). Every destination, SOCKS5 or not, goes through the same upstream chain and self-protection as HTTP: a SOCKS5 client cannot reach Peeling Machine's own ports, and one on another machine cannot reach this machine's loopback.
+
+```bash
+# A raw TCP stream (here an echo server) and a server-first protocol through SOCKS5
+printf 'hello\n' | nc -X 5 -x 127.0.0.1:8080 echo.example 7
+nc -X 5 -x 127.0.0.1:8080 smtp.example 25
+# Only TCP and UDP exchanges
+curl -H "Authorization: Bearer $(peeling-machine api token)" 'http://127.0.0.1:9090/api/exchanges?kind=tcp,udp'
+```
 
 ## Chaining through an upstream proxy
 
@@ -168,7 +199,7 @@ Either way the result is a new exchange marked **↻** in the list; its detail p
 
 - If the original request body was larger than `--body-cap`, only its first part was stored. Replay asks before sending that truncated body; Edit & Replay warns and sends what is in the editor.
 - The response is read only up to `--body-cap`, so replaying an endless stream (SSE) finishes once the cap is reached and is marked truncated.
-- WebSocket upgrades are not replayed as tunnels; binary request bodies can be resent but not edited.
+- WebSocket upgrades are not replayed as tunnels (the handshake goes out as a plain GET), TCP and UDP exchanges can't be replayed at all, and binary request bodies can be resent but not edited.
 
 From a script (both endpoints need the [API token](#api-access)):
 
@@ -313,7 +344,8 @@ peeling-machine --store=sqlite --store-max-age 24h --store-max-rows 0
 **HAR** ([1.2](http://www.softwareishard.com/blog/har-12-spec/), what browser devtools read and write):
 
 - **⤓ HAR** in the toolbar downloads the exchanges matching the current filter. The server applies the filter; terms it can't express yet (bare words, `state:`, `has:body`, several status / path / type terms) are skipped, and the button then reads **⤓ HAR\*** with a tooltip saying the file may hold more than the list shows. Large SQLite histories are streamed, not loaded at once.
-- **⤒ Import** adds a HAR file's entries as new exchanges, marked `imported`, with fresh ids. They show up live, and with `--store=sqlite` they are saved like captures (and retention applies to their original dates). Limits: 256 MiB, 100 000 entries; non-HTTP entries (`data:`, `ws:`) are skipped and reported.
+- **⤒ Import** adds a HAR file's entries as new exchanges, marked `imported`, with fresh ids. They show up live, and with `--store=sqlite` they are saved like captures (and retention applies to their original dates). Limits: 256 MiB, 100 000 entries; non-HTTP entries (`data:`, a `ws:` entry without frames) are skipped and reported.
+- WebSockets are written (and read back) the way Chrome's devtools write them: a `wss://` entry with its frames in `_webSocketMessages`. Raw TCP and UDP exchanges have no HTTP to describe and are left out of the file; the response's `X-Skipped-Count` and the file's comment say how many.
 - Bodies are decoded in the file (gzip and friends undone), binary ones are base64, and truncated captures are marked (`_truncated` plus a comment). Details in [`docs/api.md`](docs/api.md#har).
 
 ```bash
@@ -350,9 +382,9 @@ claude mcp add peeling-machine -- peeling-machine mcp
 
 | Tool | What it does |
 | --- | --- |
-| `list_exchanges` | newest-first summaries, filtered by host glob, method, status codes / classes / ranges, path substring, content type, state, has body, errors only, time window, or a GUI query string; `limit` and `before_id` for paging. The instance runs the search, so with `--store=sqlite` it covers the whole saved history |
-| `get_exchange` | one exchange: headers plus bodies with `gzip`/`br`/`zstd`/`deflate` undone, JSON pretty-printed, binary as a hex preview, each body capped (`max_body_bytes`) with a note |
-| `get_stats` | counts by status class, method and host, errors, in-flight, durations, over everything captured (the newest 20 000 at most) or a filtered subset |
+| `list_exchanges` | newest-first summaries, filtered by kind (http / ws / tcp / udp), host glob, method, status codes / classes / ranges, path substring, content type, state, has body, errors only, time window, or a GUI query string; `limit` and `before_id` for paging. The instance runs the search, so with `--store=sqlite` it covers the whole saved history |
+| `get_exchange` | one exchange: headers plus bodies with `gzip`/`br`/`zstd`/`deflate` undone, JSON pretty-printed, binary as a hex preview, each body capped (`max_body_bytes`) with a note; for a WebSocket, TCP stream or UDP flow its messages (sender, time, size, payload rendered the same way) |
+| `get_stats` | counts by status class, method, kind and host, errors, in-flight, durations, over everything captured (the newest 20 000 at most) or a filtered subset |
 | `wait_for_exchange` | block until a matching exchange finishes (or starts), with a timeout |
 | `list_breakpoints`, `list_held`, `get_rewrite_rules` | what is paused and what rules shape the traffic |
 
@@ -432,7 +464,7 @@ curl -N -H "Authorization: Bearer $(go run ./cmd/peeling-machine api token)" \
 
 Two listeners, one process:
 
-- `127.0.0.1:8080` is the proxy. Plain HTTP flows through a forwarding handler; HTTPS hijacks the `CONNECT` tunnel, TLS-terminates with an SNI-driven forged leaf cert, and then parses cleartext HTTP off the decrypted connection.
+- `127.0.0.1:8080` is the proxy, HTTP and SOCKS5 told apart by the first byte. Plain HTTP flows through a forwarding handler; a `CONNECT` (or SOCKS5 `CONNECT`) tunnel is routed by its first bytes: TLS is terminated with an SNI-driven forged leaf cert and the cleartext HTTP parsed off the decrypted connection, plain HTTP is parsed directly, anything else is forwarded and recorded as a raw TCP stream. SOCKS5 `UDP ASSOCIATE` relays datagrams; WebSocket frames are parsed off a copy of the spliced bytes.
 - `127.0.0.1:9090` serves the REST + SSE API and the GUI, so the proxy port only ever speaks proxy protocol.
 
 Layout:
@@ -440,12 +472,12 @@ Layout:
 ```
 cmd/peeling-machine   CLI entrypoint, wires everything together
 internal/ca           root CA generate-or-load + on-demand leaf certs
-internal/proxy        HTTP + HTTPS MITM proxy, CONNECT handler, breakpoint + rewrite pause points
+internal/proxy        HTTP + HTTPS MITM proxy, SOCKS5, tunnel routing, raw TCP / UDP / WebSocket capture, TLS passthrough, breakpoint + rewrite pause points
 internal/breakpoint   breakpoint rules and the hold queue (release / edit / abort / ordered release)
 internal/rewrite      rewrite rules (match + actions), the bandwidth throttle, the rules file
 internal/filewatch    poll-based hot reload shared by the proxies and rewrites files
-internal/transport    pluggable upstream RoundTripper (direct today, chained proxies later)
-internal/capture      Store interface: in-memory ring or SQLite, search, fanout of Exchange records
+internal/transport    pluggable upstream (direct, HTTP / SOCKS5 chains, per-host rules) for requests and raw connections
+internal/capture      Store interface: in-memory ring or SQLite, search, fanout of Exchange records (HTTP and streams)
 internal/api          REST + SSE server for the GUI, HAR export / import; also serves the embedded SPA
 internal/har          HAR 1.2 types, exchange <-> entry conversion, streaming writer, structure check
 internal/mcp          MCP server (`peeling-machine mcp`), a client of the API; write tools behind --mcp-allow-write

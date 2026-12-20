@@ -136,6 +136,7 @@ filters. Every filter that is set must match.
 
 | Argument | Type | Matches |
 | --- | --- | --- |
+| `kind` | string | exchange kind, comma-separated, any matches: `http`, `ws` (WebSocket, with its frames), `tcp` (raw TCP stream or TLS passthrough), `udp` (datagrams) — see [`api.md`](api.md#stream-exchanges) |
 | `host` | string | host glob, case-insensitive, against the hostname without port: `api.example.com`, `*.example.com` (subdomains only), `*example.com` (the domain and its subdomains). With a port (`localhost:3000`) it matches `host:port`. Comma-separate several globs to match any of them. Same glob rules as [`proxies.md`](proxies.md) |
 | `method` | string | method, case-insensitive; comma-separated list allowed (`POST,PUT`) |
 | `status` | string or integer | status codes, comma-separated, any matches: exact codes, classes and inclusive ranges (`"404,5xx,400-403"`). A plain number (`404`) still works |
@@ -147,7 +148,7 @@ filters. Every filter that is set must match.
 | `errored_only` | boolean | only exchanges whose upstream round trip failed (`error` set, status 0) |
 | `since`, `until` | string | RFC 3339 times; started at or after `since`, before `until` |
 | `last_seconds` | integer | started within the last N seconds |
-| `query` | string | a filter in the GUI's query syntax, ANDed with the rest: `host:*.api.dev method:POST status:4xx,5xx path:/users type:json state:live is:error has:body last:5m` plus bare words (substring of host, path or status). A search typed in the GUI's filter bar can be passed verbatim. A term that doesn't parse is a tool error. A `last:` inside `query` is evaluated on the instance's clock |
+| `query` | string | a filter in the GUI's query syntax, ANDed with the rest: `kind:ws host:*.api.dev method:POST status:4xx,5xx path:/users type:json state:live is:error has:body last:5m` plus bare words (substring of host, path or status). A search typed in the GUI's filter bar can be passed verbatim. A term that doesn't parse is a tool error. A `last:` inside `query` is evaluated on the instance's clock |
 
 These are the API's search parameters ([`api.md`](api.md#get-apiexchanges))
 and the GUI's filter fields: one model (`capture.Filter`) for all three. The
@@ -167,10 +168,11 @@ Newest-first summaries of matching exchanges.
 | `limit` | 50 | at most 1000 |
 | `before_id` | | only ids below this; pass the smallest id of the last page to get the next one |
 
-Returns `total` (all matches), `returned`, and `exchanges`: `id`,
+Returns `total` (all matches), `returned`, and `exchanges`: `id`, `kind`,
 `started_at`, `method`, `url`, `status`, `state` (`pending` / `receiving` / `held` /
 `done`), `duration_ms`, `content_type`, `req_bytes` / `resp_bytes` (captured
-sizes; the list is fetched without bodies, `bodies=0`, which reports them), `req_truncated` / `resp_truncated`, `error`, `replay_of`.
+sizes; the list is fetched without bodies, `bodies=0`, which reports them), `req_truncated` / `resp_truncated`, `error`, `replay_of`, and for streams
+`messages` (both ways, captured or not), `stream_bytes` and `passthrough`.
 
 ### `get_exchange`
 
@@ -191,12 +193,23 @@ with a note giving the shown and full size. A separate note says when
 Peeling Machine's own capture was cut by `--body-cap` (the real body was
 longer than what was stored), and when decoding failed or stopped early.
 
+A WebSocket (`kind: ws`) adds a **Messages** section after its handshake's
+headers; a TCP stream or UDP flow is only its destination, counts and
+messages (no HTTP sections). Each message is listed as `#n +time sender
+type, size` and its payload rendered like a body (text, pretty JSON, or a hex
+dump). `body` picks the messages too: `request` shows the client's,
+`response` the server's, `none` only the counts. At most 200 messages are
+listed, and their payloads together stay within `max_body_bytes`; a note
+says how many more there are. A TLS passthrough shows the SNI and byte
+counts only. Headers of a WebSocket handshake are redacted like any other;
+message payloads, like bodies, are not.
+
 ### `get_stats`
 
 A summary of what is captured, or of the exchanges matching the filters
 (the newest 20 000 at most; `matched` gives the full count when more matched):
 `total`, `in_flight`, `held` (paused at a breakpoint), `errors`, `replays`, `by_status_class` (`1xx`–`5xx` and
-`no_response`), `by_method`, `avg_duration_ms` / `max_duration_ms` /
+`no_response`), `by_method`, `by_kind` (`http` / `ws` / `tcp` / `udp`), `avg_duration_ms` / `max_duration_ms` /
 `slowest_id` over finished exchanges, `oldest` / `newest` start times, and
 `hosts` (busiest first, each with `count`, `errors`, `status_4xx`,
 `status_5xx`). `top_hosts` (default 20, at most 200) limits the host list;

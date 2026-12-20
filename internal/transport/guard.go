@@ -42,7 +42,8 @@ func clientIsRemote(ctx context.Context) bool {
 	return ip == nil || !ip.IsLoopback()
 }
 
-// GuardSelf wraps rt so the proxy refuses two kinds of request:
+// GuardSelf wraps rt so the proxy refuses two kinds of request (and raw
+// connection: the result is a Dialer too, see DialContext):
 //
 //  1. Any request addressed to its own listeners on this machine: the given
 //     listen addresses ("host:port", e.g. the API and proxy addresses).
@@ -114,21 +115,27 @@ func (g *selfGuard) RoundTrip(r *http.Request) (*http.Response, error) {
 				port = "443"
 			}
 		}
-		host := normHost(r.URL.Hostname())
-		loopback := isLoopbackHost(host)
-		if g.ports[port] && (loopback || g.names[host]) {
-			return nil, ErrSelfRequest
-		}
-		if clientIsRemote(r.Context()) {
-			if loopback {
-				return nil, ErrLoopbackFromRemote
-			}
-			if err := g.refuseLoopbackName(r.Context(), host); err != nil {
-				return nil, err
-			}
+		if err := g.check(r.Context(), normHost(r.URL.Hostname()), port, true); err != nil {
+			return nil, err
 		}
 	}
 	return g.rt.RoundTrip(r)
+}
+
+// check applies both rules to a destination: rule 1 (our own listeners,
+// which are TCP: skipped for UDP) and rule 2 (a remote client to loopback).
+func (g *selfGuard) check(ctx context.Context, host, port string, tcp bool) error {
+	loopback := isLoopbackHost(host)
+	if tcp && g.ports[port] && (loopback || g.names[host]) {
+		return ErrSelfRequest
+	}
+	if clientIsRemote(ctx) {
+		if loopback {
+			return ErrLoopbackFromRemote
+		}
+		return g.refuseLoopbackName(ctx, host)
+	}
+	return nil
 }
 
 // refuseLoopbackName resolves host and fails if any of its addresses is

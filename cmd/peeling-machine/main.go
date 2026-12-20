@@ -62,7 +62,7 @@ func run(args []string) error {
 	}
 
 	fs := flag.NewFlagSet("peeling-machine", flag.ExitOnError)
-	fs.StringVar(&cfg.ProxyAddr, "proxy-addr", cfg.ProxyAddr, "proxy listen address")
+	fs.StringVar(&cfg.ProxyAddr, "proxy-addr", cfg.ProxyAddr, "proxy listen address: HTTP proxy and SOCKS5 on one port")
 	fs.StringVar(&cfg.APIAddr, "api-addr", cfg.APIAddr, "API + SSE listen address")
 	fs.StringVar(&cfg.CADir, "ca-dir", cfg.CADir, "directory for root CA material")
 	fs.IntVar(&cfg.BufferSize, "buffer-size", cfg.BufferSize, "capture ring size (--store=ring)")
@@ -70,11 +70,14 @@ func run(args []string) error {
 	fs.StringVar(&cfg.StorePath, "store-path", cfg.StorePath, "SQLite capture database for --store=sqlite (default captures.db in --ca-dir). It holds decrypted traffic")
 	fs.IntVar(&cfg.StoreMaxRows, "store-max-rows", cfg.StoreMaxRows, "--store=sqlite: keep at most this many exchanges, dropping the oldest (0: no limit)")
 	fs.DurationVar(&cfg.StoreMaxAge, "store-max-age", cfg.StoreMaxAge, "--store=sqlite: drop exchanges older than this (0: keep forever)")
-	fs.Int64Var(&cfg.BodyCap, "body-cap", cfg.BodyCap, "per-body byte cap for captures")
+	fs.Int64Var(&cfg.BodyCap, "body-cap", cfg.BodyCap, "per-body byte cap for captures (also the byte cap of a stream's messages)")
+	fs.IntVar(&cfg.MessageCap, "message-cap", cfg.MessageCap, "messages kept per stream exchange (WebSocket, TCP, UDP)")
 	fs.StringVar(&cfg.UpstreamHTTP, "upstream-http", cfg.UpstreamHTTP, "chain through an HTTP upstream proxy, e.g. http://user:pass@host:8080")
 	fs.StringVar(&cfg.UpstreamSOCKS5, "upstream-socks5", cfg.UpstreamSOCKS5, "chain through a SOCKS5 proxy, e.g. host:1080 or socks5://user:pass@host:1080")
 	fs.StringVar(&cfg.ProxiesConfig, "proxies-config", cfg.ProxiesConfig, "JSON rules file for per-host upstream dispatch (see docs/proxies.md); overrides --upstream-http/--upstream-socks5")
 	fs.StringVar(&cfg.Rewrites, "rewrites", cfg.Rewrites, "JSON rewrite rules file, hot-reloaded and saved by the GUI / PUT /api/rewrites (see docs/rewrites.md); created on first save. Empty keeps rules in memory only")
+	fs.StringVar(&cfg.TLSPassthrough, "tls-passthrough", cfg.TLSPassthrough, "comma-separated host globs whose TLS is tunneled without decryption (apps that pin certificates), e.g. '*.apple.com,pinned.example.com'")
+	fs.StringVar(&cfg.TLSPassthroughFile, "tls-passthrough-file", cfg.TLSPassthroughFile, "file of host globs to tunnel without decryption, one per line ('#' comments), reloaded when it changes; adds to --tls-passthrough")
 	fs.DurationVar(&cfg.HoldTimeout, "hold-timeout", cfg.HoldTimeout, "default time a breakpoint hold waits before it is released as-is (rules can set their own)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -116,9 +119,11 @@ func run(args []string) error {
 		}
 	}()
 	proxySrv := proxy.New(cfg.ProxyAddr, rootCA, store, upstream, cfg.BodyCap, logger)
+	proxySrv.MessageCap = cfg.MessageCap
 	apiSrv := api.New(cfg.APIAddr, store, rootCA)
 	apiSrv.Token = token
 	apiSrv.BodyCap = cfg.BodyCap
+	apiSrv.MessageCap = cfg.MessageCap
 	apiSrv.Replayer = proxySrv
 	holds := breakpoint.NewManager(cfg.HoldTimeout)
 	proxySrv.Breakpoints = holds
@@ -132,12 +137,18 @@ func run(args []string) error {
 	}
 	proxySrv.Rewrites = rewrites
 	apiSrv.Rewrites = rewrites
+	passthrough, err := openPassthrough(cfg, logger)
+	if err != nil {
+		return fmt.Errorf("tls passthrough: %w", err)
+	}
+	defer passthrough.Stop()
+	proxySrv.Passthrough = passthrough
 
 	warnNonLoopback(cfg, token)
 	logger.Info("peeling-machine starting",
-		"proxy", cfg.ProxyAddr, "api", cfg.APIAddr, "gui", "http://"+displayAddr(cfg.APIAddr)+"/",
+		"proxy", cfg.ProxyAddr+" (http, socks5)", "api", cfg.APIAddr, "gui", "http://"+displayAddr(cfg.APIAddr)+"/",
 		"ca", rootCA.CertPath(), "token", api.TokenPath(cfg.CADir), "upstream", upstreamKind,
-		"rewrites", rewritesDesc(rewrites), "store", storeDesc)
+		"rewrites", rewritesDesc(rewrites), "store", storeDesc, "tls_passthrough", passthroughDesc(cfg, passthrough))
 
 	errCh := make(chan error, 2)
 	go func() {
@@ -201,6 +212,27 @@ func openStore(cfg config.Config, logger *slog.Logger) (capture.Store, string, e
 	return nil, "", fmt.Errorf("--store must be ring or sqlite, not %q", cfg.Store)
 }
 
+// openPassthrough builds the TLS passthrough list from its flags.
+func openPassthrough(cfg config.Config, logger *slog.Logger) (*proxy.Passthrough, error) {
+	globs := strings.Split(cfg.TLSPassthrough, ",")
+	if p := strings.TrimSpace(cfg.TLSPassthroughFile); p != "" {
+		return proxy.PassthroughFromFile(p, globs, 0, logger)
+	}
+	return proxy.NewPassthrough(globs)
+}
+
+// passthroughDesc summarizes the passthrough list for the startup line.
+func passthroughDesc(cfg config.Config, p *proxy.Passthrough) string {
+	n := len(p.Globs())
+	if f := strings.TrimSpace(cfg.TLSPassthroughFile); f != "" {
+		return fmt.Sprintf("%d hosts (+ %s)", n, f)
+	}
+	if n == 0 {
+		return "none"
+	}
+	return strings.Join(p.Globs(), ",")
+}
+
 // rewritesDesc says where rewrite rules come from, for the startup line.
 func rewritesDesc(m *rewrite.Manager) string {
 	rules, _ := m.Rules()
@@ -216,7 +248,7 @@ func rewritesDesc(m *rewrite.Manager) string {
 // LAN), and the user should know what it exposes.
 func warnNonLoopback(cfg config.Config, token string) {
 	if !config.IsLoopbackAddr(cfg.ProxyAddr) {
-		fmt.Fprintf(os.Stderr, "WARN: proxy listening on %s, beyond loopback. Anyone who can reach it can use it as an open proxy, and their traffic is captured.\n", cfg.ProxyAddr)
+		fmt.Fprintf(os.Stderr, "WARN: proxy listening on %s, beyond loopback. Anyone who can reach it can use it as an open HTTP / SOCKS5 proxy, and their traffic is captured.\n", cfg.ProxyAddr)
 	}
 	if !config.IsLoopbackAddr(cfg.APIAddr) {
 		fmt.Fprintf(os.Stderr, "WARN: API listening on %s, beyond loopback. It serves decrypted traffic; other devices need the API token.\n", cfg.APIAddr)

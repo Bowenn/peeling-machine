@@ -40,6 +40,9 @@ type Server struct {
 	// BodyCap caps each body of an imported HAR entry, like the proxy's
 	// --body-cap caps captures; 0 keeps imported bodies whole.
 	BodyCap int64
+	// MessageCap caps the messages of an imported WebSocket, like the
+	// proxy's --message-cap; 0 means capture.DefaultMaxMessages.
+	MessageCap int
 
 	http *http.Server
 

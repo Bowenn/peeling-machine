@@ -7,6 +7,7 @@
 // toServerFilter hands it to the server search without loss:
 //
 //   query                         model            server Filter
+//   kind:ws,tcp                   kind[]           kind (http, ws, tcp, udp)
 //   host:*.api.dev,localhost:3000 host[]           host (comma list, same globs)
 //   method:POST,PUT               method[]         method
 //   status:404,5xx,400-499        status[]         status (same list)
@@ -25,12 +26,13 @@
 //
 // Lists within one term (comma-separated) and repeated list keys are ORed;
 // different keys, repeated path/type terms and bare words are ANDed.
-import type { Exchange, ExchangeState } from './types';
+import { EXCHANGE_KINDS, kindOf, type Exchange, type ExchangeKind, type ExchangeState } from './types';
 
 export type StateTerm = ExchangeState | 'live';
 export const STATE_TERMS: readonly StateTerm[] = ['pending', 'receiving', 'held', 'done', 'live'];
 
 export interface FilterModel {
+  kind: ExchangeKind[];
   host: string[]; // globs, lowercased
   method: string[]; // uppercased
   status: string[]; // canonical tokens: '404', '4xx', '400-499'
@@ -53,6 +55,7 @@ export interface ParseError {
 
 export function emptyFilter(): FilterModel {
   return {
+    kind: [],
     host: [],
     method: [],
     status: [],
@@ -124,6 +127,7 @@ function splitList(s: string): string[] {
 // ---------- parsing ----------
 
 const KEY_ALIASES: Record<string, string> = {
+  kind: 'kind',
   host: 'host',
   method: 'method',
   status: 'status',
@@ -221,6 +225,16 @@ function applyToken(m: FilterModel, raw: string): string | null {
   if (value.trim() === '') return `${keyIn}: needs a value`;
 
   switch (key) {
+    case 'kind': {
+      const ks = splitList(value).map((k) => k.toLowerCase());
+      for (const k of ks) {
+        if (!EXCHANGE_KINDS.includes(k as ExchangeKind)) {
+          return `kind: want one of ${EXCHANGE_KINDS.join(', ')}, got "${k}"`;
+        }
+      }
+      addUnique(m.kind, ks as ExchangeKind[]);
+      return null;
+    }
     case 'host': {
       const globs = splitList(value).map((h) => h.toLowerCase());
       for (const g of globs) if (!validGlob(g)) return `host: invalid glob "${g}"`;
@@ -310,6 +324,7 @@ export function serializeQuery(m: FilterModel): string {
   const list = (key: string, vals: string[]) => {
     if (vals.length) parts.push(`${key}:${quoteIfNeeded(vals.join(','))}`);
   };
+  list('kind', m.kind);
   list('host', m.host);
   list('method', m.method);
   list('status', m.status);
@@ -502,6 +517,10 @@ export function isTimeRelative(m: FilterModel): boolean {
 // Compiles a model into a predicate. `now` (ms) anchors last_seconds.
 export function compileFilter(m: FilterModel, now: number = Date.now()): Matcher {
   const checks: Matcher[] = [];
+  if (m.kind.length) {
+    const set = new Set<string>(m.kind);
+    checks.push((ex) => set.has(kindOf(ex)));
+  }
   if (m.host.length) {
     const hm = compileHosts(m.host);
     checks.push((ex) => matchHost(hm, ex.host));
@@ -555,6 +574,7 @@ export function compileFilter(m: FilterModel, now: number = Date.now()): Matcher
 
 // The server's Filter (internal/capture/filter.go), field for field.
 export interface ServerFilter {
+  kind?: string; // 'ws,tcp'
   host?: string;
   method?: string;
   status?: string; // '404,5xx,400-403'
@@ -580,6 +600,7 @@ export interface ServerFilter {
 // as compileFilter ignores them too.
 export function toServerFilter(m: FilterModel): { filter: ServerFilter; complete: boolean } {
   const f: ServerFilter = {};
+  if (m.kind.length) f.kind = m.kind.join(',');
   if (m.host.length) f.host = m.host.join(',');
   if (m.method.length) f.method = m.method.join(',');
   if (m.status.length) f.status = m.status.join(',');

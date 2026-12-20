@@ -27,7 +27,7 @@ import { mergeForDisplay, useHistoryPages } from './history';
 import { useFullExchange } from './useFullExchange';
 import { LoadOlder } from './views/LoadOlder';
 import { clearExchanges } from './api';
-import type { Exchange } from './types';
+import { kindOf, type Exchange } from './types';
 import { ListView } from './views/ListView';
 import { TimelineView } from './views/TimelineView';
 import { DomainGroupedView } from './views/DomainGroupedView';
@@ -167,9 +167,10 @@ export function App() {
 
   const methods = useMemo(() => {
     const s = new Set<string>();
-    exchanges.forEach((e) => s.add(e.method));
+    exchanges.forEach((e) => kindOf(e) === 'http' && s.add(e.method));
     return [...s].sort();
   }, [exchanges]);
+  const kinds = useMemo(() => [...new Set(exchanges.map(kindOf))], [exchanges]);
 
   const pins = useMemo(() => ({ pin: sc.pin, isPinned: sc.isPinned, remove: sc.remove, config: sc.config }), [sc.pin, sc.isPinned, sc.remove, sc.config]);
   const tags = useMemo(
@@ -199,7 +200,7 @@ export function App() {
         </button>
         <HarButtons model={filter.model} />
       </Toolbar>
-      <FilterBar filter={filter} methods={methods} rail={<ShortcutRail sc={sc} total={exchanges.length} />} />
+      <FilterBar filter={filter} methods={methods} kinds={kinds} rail={<ShortcutRail sc={sc} total={exchanges.length} />} />
       <MainSplit
         view={diff.state.open ? 'diff' : view}
         picking={!!diff.state.picking}

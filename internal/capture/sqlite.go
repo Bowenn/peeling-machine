@@ -92,7 +92,7 @@ const (
 	defaultMaxPendingBytes = 256 << 20
 	writeBatch             = 256
 	pruneEvery             = time.Minute
-	schemaVersion          = 1
+	schemaVersion          = 2
 )
 
 const schema = `
@@ -105,13 +105,22 @@ CREATE TABLE exchanges (
 	status     INTEGER NOT NULL,
 	error      TEXT    NOT NULL,
 	resp_ctype TEXT    NOT NULL,
-	doc        BLOB    NOT NULL, -- the Exchange as JSON, without its bodies
+	doc        BLOB    NOT NULL, -- the Exchange as JSON, without its bodies and messages
 	req_body   BLOB,
-	resp_body  BLOB
+	resp_body  BLOB,
+	kind       TEXT    NOT NULL DEFAULT 'http',
+	messages   BLOB              -- Exchange.Messages as JSON (stream kinds)
 );
 CREATE INDEX exchanges_started ON exchanges(started_ns);
 CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
 `
+
+// migrations[v] takes a v-1 database to v.
+var migrations = map[int]string{
+	// A5: exchange kinds (ws, tcp, udp) and their messages.
+	2: `ALTER TABLE exchanges ADD COLUMN kind TEXT NOT NULL DEFAULT 'http';
+ALTER TABLE exchanges ADD COLUMN messages BLOB;`,
+}
 
 // OpenSQLite opens (creating if needed) the capture database at path and
 // starts its writer. Ids continue after the highest one ever stored, so they
@@ -208,8 +217,16 @@ func (s *SQLiteStore) migrate() error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(schema); err != nil {
-		return fmt.Errorf("create schema: %w", err)
+	if v == 0 {
+		if _, err := tx.Exec(schema); err != nil {
+			return fmt.Errorf("create schema: %w", err)
+		}
+	} else {
+		for next := v + 1; next <= schemaVersion; next++ {
+			if _, err := tx.Exec(migrations[next]); err != nil {
+				return fmt.Errorf("migrate schema v%d to v%d: %w", next-1, next, err)
+			}
+		}
 	}
 	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
 		return err
@@ -261,7 +278,11 @@ func (s *SQLiteStore) finishedLocked(ex *Exchange) {
 }
 
 func exchangeSize(ex *Exchange) int64 {
-	return int64(len(ex.ReqBody)+len(ex.RespBody)) + 1024
+	n := int64(len(ex.ReqBody)+len(ex.RespBody)) + 1024
+	for _, m := range ex.Messages {
+		n += int64(len(m.Data)) + 64
+	}
+	return n
 }
 
 func (s *SQLiteStore) run() {
@@ -366,8 +387,8 @@ func (s *SQLiteStore) insert(batch []*Exchange) (*sql.Tx, error) {
 // get a row, and their ids must not come back after a restart.
 func insertRows(tx *sql.Tx, batch []*Exchange, issued uint64) error {
 	stmt, err := tx.Prepare(`INSERT OR REPLACE INTO exchanges
-		(id, started_ns, method, host, path, status, error, resp_ctype, doc, req_body, resp_body)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		(id, started_ns, method, host, path, status, error, resp_ctype, doc, req_body, resp_body, kind, messages)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -375,13 +396,19 @@ func insertRows(tx *sql.Tx, batch []*Exchange, issued uint64) error {
 	maxID := issued
 	for _, ex := range batch {
 		doc := *ex
-		doc.ReqBody, doc.RespBody = nil, nil // own columns; RespTiming stays in the doc
+		doc.ReqBody, doc.RespBody, doc.Messages = nil, nil, nil // own columns; RespTiming stays in the doc
 		b, err := json.Marshal(&doc)
 		if err != nil {
 			return err
 		}
+		var msgs []byte
+		if len(ex.Messages) > 0 {
+			if msgs, err = json.Marshal(ex.Messages); err != nil {
+				return err
+			}
+		}
 		if _, err := stmt.Exec(int64(ex.ID), ex.StartedAt.UnixNano(), ex.Method, ex.Host, ex.Path, ex.Status,
-			ex.Error, ex.RespHeaders.Get("Content-Type"), b, ex.ReqBody, ex.RespBody); err != nil {
+			ex.Error, ex.RespHeaders.Get("Content-Type"), b, ex.ReqBody, ex.RespBody, KindOf(ex), msgs); err != nil {
 			return err
 		}
 		maxID = max(maxID, ex.ID)
@@ -515,7 +542,7 @@ func (s *SQLiteStore) searchDB(q Query, m *Matcher) (Page, error) {
 	if len(where) > 0 {
 		w = " WHERE " + strings.Join(where, " AND ")
 	}
-	bodies := "req_body, resp_body"
+	bodies := "req_body, resp_body, messages"
 	if q.NoBodies {
 		bodies = "length(req_body), length(resp_body)"
 	}
@@ -542,7 +569,7 @@ func (s *SQLiteStore) searchDB(q Query, m *Matcher) (Page, error) {
 
 	// Scan the narrowed candidates' small columns, match in Go, then load
 	// the page's rows.
-	rows, err := tx.Query("SELECT id, started_ns, method, host, path, status, error, resp_ctype, coalesce(length(resp_body), 0) FROM exchanges"+w+" ORDER BY id DESC", args...)
+	rows, err := tx.Query("SELECT id, started_ns, method, host, path, status, error, resp_ctype, coalesce(length(resp_body), 0), kind FROM exchanges"+w+" ORDER BY id DESC", args...)
 	if err != nil {
 		return Page{}, err
 	}
@@ -551,7 +578,7 @@ func (s *SQLiteStore) searchDB(q Query, m *Matcher) (Page, error) {
 		var ex Exchange
 		var id, started int64
 		var ctype string
-		if err := rows.Scan(&id, &started, &ex.Method, &ex.Host, &ex.Path, &ex.Status, &ex.Error, &ctype, &ex.RespSize); err != nil {
+		if err := rows.Scan(&id, &started, &ex.Method, &ex.Host, &ex.Path, &ex.Status, &ex.Error, &ctype, &ex.RespSize, &ex.Kind); err != nil {
 			rows.Close()
 			return Page{}, err
 		}
@@ -578,10 +605,18 @@ func (s *SQLiteStore) searchDB(q Query, m *Matcher) (Page, error) {
 	return p, err
 }
 
-// sqlConds adds the conditions SQL can check on the summary columns: time,
-// method, status, state, has_body, error, then the same for Filter.Query.
+// sqlConds adds the conditions SQL can check on the summary columns: kind,
+// time, method, status, state, has_body, error, then the same for
+// Filter.Query.
 // The rest (globs, substrings) is left to Matcher.Match.
 func (m *Matcher) sqlConds(cond func(string, ...any)) {
+	if len(m.kinds) > 0 {
+		a := make([]any, len(m.kinds))
+		for i, k := range m.kinds {
+			a[i] = k
+		}
+		cond("kind IN ("+strings.TrimSuffix(strings.Repeat("?,", len(m.kinds)), ",")+")", a...)
+	}
 	if !m.since.IsZero() {
 		cond("started_ns >= ?", m.since.UnixNano())
 	}
@@ -652,14 +687,20 @@ func (s *SQLiteStore) loadRows(tx *sql.Tx, q Query, query string, args ...any) (
 }
 
 func scanExchange(row interface{ Scan(...any) error }) (*Exchange, error) {
-	var doc, req, resp []byte
-	if err := row.Scan(&doc, &req, &resp); err != nil {
+	var doc, req, resp, msgs []byte
+	if err := row.Scan(&doc, &req, &resp, &msgs); err != nil {
 		return nil, err
 	}
 	ex := &Exchange{}
 	if err := json.Unmarshal(doc, ex); err != nil {
 		return nil, fmt.Errorf("decode stored exchange: %w", err)
 	}
+	if len(msgs) > 0 {
+		if err := json.Unmarshal(msgs, &ex.Messages); err != nil {
+			return nil, fmt.Errorf("decode stored messages: %w", err)
+		}
+	}
+	ex.Kind = KindOf(ex)
 	ex.ReqBody, ex.RespBody = req, resp
 	ex.published = true
 	return ex, nil
@@ -678,6 +719,7 @@ func scanSummary(row interface{ Scan(...any) error }) (*Exchange, error) {
 		return nil, fmt.Errorf("decode stored exchange: %w", err)
 	}
 	ex.RespTiming = nil
+	ex.Kind = KindOf(ex)
 	ex.ReqSize, ex.RespSize, ex.BodiesOmitted = int(req.Int64), int(resp.Int64), true
 	ex.published = true
 	return ex, nil
@@ -694,7 +736,7 @@ func (s *SQLiteStore) Get(id uint64) (*Exchange, bool) {
 		return snap, true
 	}
 	s.mu.RUnlock()
-	ex, err := scanExchange(s.db.QueryRow(`SELECT doc, req_body, resp_body FROM exchanges WHERE id = ?`, int64(id)))
+	ex, err := scanExchange(s.db.QueryRow(`SELECT doc, req_body, resp_body, messages FROM exchanges WHERE id = ?`, int64(id)))
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			s.log.Error("capture store: get failed", "path", s.path, "id", id, "err", err)
