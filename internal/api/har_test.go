@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -255,9 +256,13 @@ func TestHARImportReplayLinkAndCap(t *testing.T) {
 func TestHARImportRefusals(t *testing.T) {
 	_, ts := harServer(t, capture.NewRingStore(10))
 	for name, body := range map[string]string{
-		"not json":   "hello",
-		"no entries": `{"log":{"version":"1.2"}}`,
-		"wrong type": `{"log":{"entries":{}}}`,
+		"not json":     "hello",
+		"no entries":   `{"log":{"version":"1.2"}}`,
+		"wrong type":   `{"log":{"entries":{}}}`,
+		"null entries": `{"log":{"entries":null}}`,
+		"bad entry":    `{"log":{"entries":[{},1]}}`,
+		"log not obj":  `{"log":[]}`,
+		"cut off":      `{"log":{"entries":[{}`,
 	} {
 		if code, _, raw := importHAR(t, ts, []byte(body)); code != 400 {
 			t.Errorf("%s: %d %s", name, code, raw)
@@ -297,5 +302,31 @@ func TestHARRoutesNeedToken(t *testing.T) {
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("%s %s without token: %d", r.method, r.path, resp.StatusCode)
 		}
+	}
+}
+
+// An over-limit file of tiny entries is refused as soon as the count passes
+// the limit, without decoding the whole entries array first.
+func TestHARImportStopsAtEntryLimit(t *testing.T) {
+	s, _ := harServer(t, capture.NewRingStore(10))
+	defer func(n int) { maxImportEntries = n }(maxImportEntries)
+	maxImportEntries = 10
+
+	body := []byte(`{"log":{"entries":[{}` + strings.Repeat(`,{}`, 99_999) + `]}}`)
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	req := httptest.NewRequest("POST", "http://127.0.0.1/api/import.har", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	runtime.ReadMemStats(&after)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if grew := after.TotalAlloc - before.TotalAlloc; grew > 16<<20 {
+		t.Errorf("refusing %d tiny entries allocated %d MiB", 100_000, grew>>20)
+	}
+	if store := s.Store; len(store.List(0)) != 0 {
+		t.Error("nothing should be imported")
 	}
 }

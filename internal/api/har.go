@@ -158,44 +158,40 @@ type ImportError struct {
 
 // POST /api/import.har
 func (s *Server) importHAR(w http.ResponseWriter, r *http.Request) {
-	var f har.File
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxImportBytes))
-	if err := dec.Decode(&f); err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("HAR file is larger than %d MiB", maxImportBytes>>20))
-			return
-		}
-		writeError(w, http.StatusBadRequest, "not a HAR file: "+err.Error())
-		return
-	}
-	if f.Log.Entries == nil {
-		writeError(w, http.StatusBadRequest, `not a HAR file: no "log.entries"`)
-		return
-	}
-	if len(f.Log.Entries) > maxImportEntries {
-		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("HAR file has %d entries; at most %d are imported at once", len(f.Log.Entries), maxImportEntries))
-		return
-	}
-
 	type item struct {
 		ex   *capture.Exchange
 		orig uint64
 	}
 	var res ImportResult
-	items := make([]item, 0, len(f.Log.Entries))
-	for i := range f.Log.Entries {
-		ex, orig, err := har.ToExchange(&f.Log.Entries[i])
-		f.Log.Entries[i] = har.Entry{} // let the decoded bodies go as we convert
+	var items []item
+	// Entries are decoded and converted one at a time (their capped
+	// exchanges are kept, the decoded entries are not), and nothing is
+	// inserted until the whole file has been read: a bad file imports
+	// nothing.
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxImportBytes))
+	err := har.ReadEntries(dec, maxImportEntries, func(i int, e *har.Entry) {
+		ex, orig, err := har.ToExchange(e)
 		if err != nil {
 			res.Skipped++
 			if len(res.Errors) < maxImportErrors {
 				res.Errors = append(res.Errors, ImportError{Index: i, Error: err.Error()})
 			}
-			continue
+			return
 		}
 		s.capBodies(ex)
 		items = append(items, item{ex, orig})
+	})
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		switch {
+		case errors.As(err, &tooBig):
+			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("HAR file is larger than %d MiB", maxImportBytes>>20))
+		case errors.Is(err, har.ErrTooManyEntries):
+			writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("HAR file has more than %d entries; at most %d are imported at once", maxImportEntries, maxImportEntries))
+		default:
+			writeError(w, http.StatusBadRequest, "not a HAR file: "+err.Error())
+		}
+		return
 	}
 	// Oldest first, so ids follow time as they do for captures.
 	slices.SortStableFunc(items, func(a, b item) int { return a.ex.StartedAt.Compare(b.ex.StartedAt) })
