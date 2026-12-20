@@ -3,9 +3,11 @@
 
 import { ChildProcess, execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import * as tls from 'node:tls';
 import { Addrs, dialAddr, parseAddrs, splitHostPort } from './addrs';
 import { ApiClient } from './api';
 import { checkExtraArgs, envArgs, resolveBinary, runArgs, Shell } from './args';
@@ -307,8 +309,17 @@ export async function probe(a: Addrs): Promise<boolean> {
 }
 
 /**
- * verifyCa: the API serves (GET /api/ca, no token) the CA certificate in
- * a.ca_cert. See FindDeps.verify.
+ * verifyCa checks that a is the instance whose CA is in a.ca_cert, before
+ * the token is sent to it (see FindDeps.verify):
+ *
+ * 1. the proxy port proves it holds the CA's private key: after a CONNECT
+ *    to a random *.invalid name it presents a certificate for that name
+ *    signed by the CA (the proxy signs leaves before it dials anything, and
+ *    a tunnel without a request records nothing). The key is 0600 in a
+ *    0700 directory, so a process of another user that took the port
+ *    cannot do this;
+ * 2. the API serves the same CA (GET /api/ca, public), which keeps the
+ *    token from a server that is not Peeling Machine at all.
  */
 export async function verifyCa(a: Addrs): Promise<boolean> {
   if (!a.api_url) return false;
@@ -318,8 +329,48 @@ export async function verifyCa(a: Addrs): Promise<boolean> {
   } catch {
     return false;
   }
+  if (!mine.includes('BEGIN CERTIFICATE')) return false;
+  if (!(await provesCaKey(a, mine))) return false;
   const served = await new ApiClient(a.api_url, '').publicText('/api/ca');
-  return served !== undefined && served.trim() === mine.trim() && mine.includes('BEGIN CERTIFICATE');
+  return served !== undefined && served.trim() === mine.trim();
+}
+
+/** provesCaKey: step 1 of verifyCa. */
+export function provesCaKey(a: Addrs, caPem: string, timeoutMs = 3000): Promise<boolean> {
+  const hp = splitHostPort(dialAddr(a.proxy));
+  if (!hp) return Promise.resolve(false);
+  const name = `pm-check-${randomBytes(8).toString('hex')}.invalid`;
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let tlsSock: tls.TLSSocket | undefined;
+    const sock = net.connect({ host: hp.host, port: Number(hp.port) });
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      tlsSock?.destroy();
+      sock.destroy();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), timeoutMs);
+    sock.once('error', () => done(false));
+    sock.once('connect', () => sock.write(`CONNECT ${name}:443 HTTP/1.1\r\nHost: ${name}:443\r\n\r\n`));
+    let head = '';
+    const onData = (c: Buffer) => {
+      head += c.toString('latin1');
+      const end = head.indexOf('\r\n\r\n');
+      if (end < 0) {
+        if (head.length > 4096) done(false);
+        return;
+      }
+      sock.off('data', onData);
+      if (!/^HTTP\/1\.[01] 200[ \r]/.test(head) || end + 4 !== head.length) return done(false);
+      tlsSock = tls.connect({ socket: sock, servername: name, ca: [caPem], rejectUnauthorized: true, ALPNProtocols: ['http/1.1'] });
+      tlsSock.once('secureConnect', () => done(tlsSock!.authorized));
+      tlsSock.once('error', () => done(false));
+    };
+    sock.on('data', onData);
+  });
 }
 
 async function waitForAddrFile(file: string, timeoutMs: number): Promise<Addrs> {

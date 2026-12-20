@@ -121,7 +121,7 @@ describe('findInstance', () => {
     const w = world({}, ['127.0.0.1:8080'], ['/home/u/.peeling-machine/ca.crt'], ['http://127.0.0.1:9090']);
     const r = await findInstance(opts(), w.deps);
     expect(r.kind).toBe('spawn');
-    expect(r.notes.join()).toMatch(/does not serve the CA.*not sending it the token/);
+    expect(r.notes.join()).toMatch(/does not prove it holds the CA.*not sending it the token/);
   });
 
   it('skips an instance without an API', async () => {
