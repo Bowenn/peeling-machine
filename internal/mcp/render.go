@@ -197,12 +197,22 @@ func renderMessages(b *strings.Builder, ex *Exchange, o renderOptions) {
 	}
 	budget := o.maxBody
 	shown := 0
+	skip := func(m capture.Message) bool {
+		return o.part == "request" && m.From != capture.FromClient || o.part == "response" && m.From != capture.FromServer
+	}
 	for i, m := range ex.Messages {
-		if o.part == "request" && m.From != capture.FromClient || o.part == "response" && m.From != capture.FromServer {
+		if skip(m) {
 			continue
 		}
 		if shown == maxShownMessages || budget <= 0 {
-			fmt.Fprintf(b, "[%d more captured messages not shown; raise max_body_bytes or narrow body to request / response]\n", len(ex.Messages)-i)
+			// Count only what body would have listed, not the other direction.
+			more := 0
+			for _, r := range ex.Messages[i:] {
+				if !skip(r) {
+					more++
+				}
+			}
+			fmt.Fprintf(b, "[%d more captured messages not shown; raise max_body_bytes or narrow body to request / response]\n", more)
 			break
 		}
 		shown++

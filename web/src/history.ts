@@ -17,20 +17,21 @@ import { searchExchanges, type SearchPage } from './api';
 import { compileFilter, toServerFilter, type FilterModel } from './filterQuery';
 import type { Exchange } from './types';
 import { isDone } from './types';
-import { MAX_KEPT } from './useLiveExchanges';
+import { MAX_KEPT, withoutBodies } from './useLiveExchanges';
 
 export const PAGE_SIZE = 200;
 
 // The id the live list is complete down to: every exchange with an id at or
 // above it is in the list. trimKept keeps the newest `max` and, past them,
-// only exchanges still in flight, so below position max the list has gaps.
+// only exchanges still in flight (or selected), so below position max the
+// list has gaps.
 export function liveFloor(live: Exchange[], max = MAX_KEPT): number | null {
   if (live.length === 0) return null;
   return live[Math.min(live.length, max) - 1].id;
 }
 
 // The live list and the older pages as one newest-first list. Live
-// snapshots win (they are fresher and carry bodies).
+// snapshots win (they are fresher).
 export function mergeForDisplay(live: Exchange[], older: Exchange[]): Exchange[] {
   if (older.length === 0) return live;
   const ids = new Set(live.map((e) => e.id));
@@ -39,19 +40,7 @@ export function mergeForDisplay(live: Exchange[], older: Exchange[]): Exchange[]
   return out;
 }
 
-// Decoded byte length of a base64 body.
-function b64Size(b?: string): number {
-  if (!b) return 0;
-  const pad = b.endsWith('==') ? 2 : b.endsWith('=') ? 1 : 0;
-  return (b.length * 3) / 4 - pad;
-}
-
-// A body-less copy, as the server sends with bodies=0.
-export function withoutBodies(e: Exchange): Exchange {
-  if (e.bodies_omitted) return e;
-  const { req_body, resp_body, resp_timing: _t, ...rest } = e;
-  return { ...rest, bodies_omitted: true, req_size: b64Size(req_body), resp_size: b64Size(resp_body) };
-}
+export { withoutBodies };
 
 export interface OlderPages {
   items: Exchange[]; // newest first, all below `anchor`
@@ -76,6 +65,15 @@ export function addPage(p: OlderPages, before: number | null, page: SearchPage):
     remaining: Math.max(0, page.total - page.exchanges.length),
     store: page.store,
   };
+}
+
+// Marks the first page as asked for, before it arrives: the pages hang below
+// `before` from now on, so what the live list trims while the request is in
+// flight is handed over (handOver needs an anchor) instead of falling into a
+// gap above the page. A failed request retries from the same cursor.
+export function beginLoad(p: OlderPages, before: number | null): OlderPages {
+  if (p.anchor != null || before == null) return p;
+  return { ...p, anchor: before, cursor: before };
 }
 
 // Moves what the live list trimmed (finished exchanges between the old and
@@ -150,20 +148,34 @@ export function useHistoryPages(live: Exchange[], model: FilterModel): HistorySt
   // Count what is older than the live list, until a page is loaded. The
   // floor moves with every trim under heavy traffic, so re-counting is
   // throttled (PROBE_EVERY_MS); a new filter is counted after a short pause.
+  // A floor change only reschedules the timer (to the same instant): it
+  // must not abort a count in flight, or under steady traffic none would
+  // ever land. A newer count, a new filter or loading a page aborts it.
   const probing = p.anchor == null;
   const lastProbe = useRef(0);
   const keyChanged = useRef(0);
+  const probeCtl = useRef<AbortController | null>(null);
   useEffect(() => {
     keyChanged.current = Date.now();
   }, [key, epoch]);
+  useEffect(
+    () => () => {
+      probeCtl.current?.abort();
+      probeCtl.current = null;
+    },
+    [key, probing, epoch],
+  );
   useEffect(() => {
     if (!probing) return;
-    const ctl = new AbortController();
     const at = Math.max(lastProbe.current + PROBE_EVERY_MS, keyChanged.current + PROBE_DEBOUNCE_MS);
     const t = window.setTimeout(() => {
       lastProbe.current = Date.now();
-      searchExchanges(filter, { beforeId: floor ?? undefined, limit: 1 }, ctl.signal).then(
+      probeCtl.current?.abort();
+      const ctl = new AbortController();
+      probeCtl.current = ctl;
+      searchExchanges(filter, { beforeId: latest.current.floor ?? undefined, limit: 1 }, ctl.signal).then(
         (page) =>
+          !ctl.signal.aborted &&
           setPages((cur) =>
             cur.key === key && cur.p.anchor == null
               ? { key, p: { ...cur.p, remaining: page.total, store: page.store } }
@@ -174,10 +186,7 @@ export function useHistoryPages(live: Exchange[], model: FilterModel): HistorySt
         },
       );
     }, Math.max(0, at - Date.now()));
-    return () => {
-      window.clearTimeout(t);
-      ctl.abort();
-    };
+    return () => window.clearTimeout(t);
   }, [key, floor, probing, epoch]);
 
   const loadOlder = useCallback(() => {
@@ -188,6 +197,7 @@ export function useHistoryPages(live: Exchange[], model: FilterModel): HistorySt
     inflight.current = ctl;
     setLoading(true);
     setError(null);
+    setPages((cur) => (cur.key === key ? { key, p: beginLoad(cur.p, before) } : cur));
     searchExchanges(filter, { beforeId: before ?? undefined, limit: PAGE_SIZE }, ctl.signal)
       .then(
         (page) => {

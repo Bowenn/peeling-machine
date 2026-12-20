@@ -221,6 +221,12 @@ export function isEditableTarget(t: EventTarget | null): boolean {
   return !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file'].includes(type);
 }
 
+// Whether a modal dialog is open: global keys (view switch, "/", t / d / ?,
+// user shortcuts) must not act behind it.
+export function modalOpen(): boolean {
+  return typeof document !== 'undefined' && !!document.querySelector('.modal-backdrop');
+}
+
 // The shortcut a key press triggers, if any.
 export function matchShortcut<T extends Bound>(e: KeyLike, shortcuts: T[]): T | undefined {
   const c = comboFromEvent(e);

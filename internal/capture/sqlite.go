@@ -212,26 +212,52 @@ func (s *SQLiteStore) migrate() error {
 	case v > schemaVersion:
 		return fmt.Errorf("capture database schema v%d is newer than this binary (v%d)", v, schemaVersion)
 	}
-	tx, err := s.db.Begin()
+	// Another process may be opening the same file. BEGIN IMMEDIATE takes
+	// the write lock before the version is read again, so only one of them
+	// creates or migrates the schema; database/sql's Begin is deferred and
+	// would let both read the old version.
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	if v == 0 {
-		if _, err := tx.Exec(schema); err != nil {
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return err
+	}
+	done := false
+	defer func() {
+		if !done {
+			conn.ExecContext(ctx, `ROLLBACK`)
+		}
+	}()
+	if err := conn.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&v); err != nil {
+		return err
+	}
+	switch {
+	case v == schemaVersion:
+		return nil // the other process did it
+	case v > schemaVersion:
+		return fmt.Errorf("capture database schema v%d is newer than this binary (v%d)", v, schemaVersion)
+	case v == 0:
+		if _, err := conn.ExecContext(ctx, schema); err != nil {
 			return fmt.Errorf("create schema: %w", err)
 		}
-	} else {
+	default:
 		for next := v + 1; next <= schemaVersion; next++ {
-			if _, err := tx.Exec(migrations[next]); err != nil {
+			if _, err := conn.ExecContext(ctx, migrations[next]); err != nil {
 				return fmt.Errorf("migrate schema v%d to v%d: %w", next-1, next, err)
 			}
 		}
 	}
-	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		return err
+	}
+	done = true
+	return nil
 }
 
 // Path is the database file.
@@ -781,11 +807,14 @@ func (s *SQLiteStore) Clear() error {
 // Close writes what is queued, stops the writer and closes the database.
 func (s *SQLiteStore) Close() error {
 	s.closeOnce.Do(func() {
-		close(s.stop)
-		<-s.done
+		// Closed first: from here on Finish discards instead of queueing,
+		// so the writer's last drain sees everything that will ever be
+		// queued and ends even while traffic goes on.
 		s.mu.Lock()
 		s.closed = true
 		s.mu.Unlock()
+		close(s.stop)
+		<-s.done
 		// Ids handed out to exchanges that are not saved (still in flight,
 		// dropped) must not be reused by the next run.
 		s.writeMu.Lock()

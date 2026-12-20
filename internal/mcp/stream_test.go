@@ -60,6 +60,24 @@ func TestRenderWebSocket(t *testing.T) {
 	}
 }
 
+// The "not shown" note counts only the messages body would have listed.
+func TestRenderMessagesNotShownCountsTheDirection(t *testing.T) {
+	d := wsDetail()
+	d.Messages = []capture.Message{
+		{From: capture.FromClient, Size: 8, Data: []byte("client-1")},
+		{From: capture.FromClient, Size: 8, Data: []byte("client-2")},
+		{From: capture.FromServer, Size: 8, Data: []byte("server-1")},
+		{From: capture.FromServer, Size: 8, Data: []byte("server-2")},
+		{From: capture.FromClient, Size: 8, Data: []byte("client-3")},
+	}
+	for part, want := range map[string]string{"request": "[2 more", "response": "[1 more", "both": "[4 more"} {
+		out := renderDetail(d, renderOptions{part: part, maxBody: 5})
+		if !strings.Contains(out, want+" captured messages not shown") {
+			t.Errorf("%s: want %q in:\n%s", part, want, out)
+		}
+	}
+}
+
 func TestRenderTCPAndPassthrough(t *testing.T) {
 	tcp := &Detail{Exchange: capture.Exchange{
 		ID: 9, Kind: capture.KindTCP, Scheme: "tcp", Host: "db.internal:5432", State: capture.StateDone,

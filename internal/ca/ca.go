@@ -45,6 +45,11 @@ func LoadOrCreate(dir string) (*CA, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("ca: mkdir %s: %w", dir, err)
 	}
+	// The directory also holds the API token: keep it private even when an
+	// older version (or the user) left it open.
+	if err := tighten(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("ca: %w", err)
+	}
 	certPath := filepath.Join(dir, rootCertName)
 	keyPath := filepath.Join(dir, rootKeyName)
 
@@ -65,6 +70,9 @@ func load(dir, certPath, keyPath string) (*CA, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ca: read key: %w", err)
 	}
+	if err := tighten(keyPath, 0o600); err != nil {
+		return nil, fmt.Errorf("ca: %w", err)
+	}
 	certBlock, _ := pem.Decode(certBytes)
 	if certBlock == nil || certBlock.Type != "CERTIFICATE" {
 		return nil, errors.New("ca: invalid cert pem")
@@ -80,6 +88,11 @@ func load(dir, certPath, keyPath string) (*CA, error) {
 	key, err := x509.ParsePKCS1PrivateKey(keyBlock.Bytes)
 	if err != nil {
 		return nil, fmt.Errorf("ca: parse key: %w", err)
+	}
+	// Leaves signed with another key would chain to nothing anyone trusts.
+	if pub, ok := cert.PublicKey.(*rsa.PublicKey); !ok || !pub.Equal(&key.PublicKey) {
+		return nil, fmt.Errorf("ca: %s does not match %s in %s; delete both to generate a new root CA (then install the new %s)",
+			rootKeyName, rootCertName, dir, rootCertName)
 	}
 	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -127,11 +140,14 @@ func generate(dir, certPath, keyPath string) (*CA, error) {
 	}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
-	if err := os.WriteFile(certPath, certPEM, 0o644); err != nil {
-		return nil, err
+	// Key first: LoadOrCreate generates when the cert is missing, so an
+	// interrupted first run starts over instead of leaving a cert whose
+	// key was never written. Each file appears whole or not at all.
+	if err := writeFileAtomic(keyPath, keyPEM, 0o600); err != nil {
+		return nil, fmt.Errorf("ca: write key: %w", err)
 	}
-	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
-		return nil, err
+	if err := writeFileAtomic(certPath, certPEM, 0o644); err != nil {
+		return nil, fmt.Errorf("ca: write cert: %w", err)
 	}
 	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -144,6 +160,45 @@ func generate(dir, certPath, keyPath string) (*CA, error) {
 		leafKey: leafKey,
 		dir:     dir,
 	}, nil
+}
+
+// writeFileAtomic writes data to a temporary file next to path and renames
+// it over path.
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-"+filepath.Base(path)+"-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name()) // gone already after the rename
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// tighten sets mode on path when group or others have any access to it:
+// files from an older version, or made by hand, may be too open.
+func tighten(path string, mode os.FileMode) error {
+	st, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		return os.Chmod(path, mode)
+	}
+	return nil
 }
 
 // LeafFor returns a server TLS certificate chained to the root, valid for host.

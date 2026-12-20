@@ -269,3 +269,75 @@ func TestValidateRejects(t *testing.T) {
 		t.Fatalf("unmodified: %v", err)
 	}
 }
+
+// A text frame cut by the capture cap in the middle of a UTF-8 sequence
+// stays a text frame through export and import.
+func TestCutTextFrameRoundTrip(t *testing.T) {
+	ex := &capture.Exchange{
+		ID: 7, Kind: capture.KindWS, StartedAt: t0, Scheme: "https", Method: "GET", Host: "ws.example", Path: "/s",
+		Status: 101, State: capture.StateDone,
+		Messages: []capture.Message{
+			{From: capture.FromServer, Type: "text", Data: []byte("h\xc3"), Size: 6, Truncated: true}, // "héllo" cut
+			{From: capture.FromClient, Type: "binary", Data: []byte{0xff, 0, 0xc3}, Size: 3},
+			{From: capture.FromClient, Type: "text", Data: []byte("héllo"), Size: 6},
+		},
+	}
+	e := FromExchange(ex)
+	back, _, err := ToExchange(&e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Messages) != 3 {
+		t.Fatalf("messages: %+v", back.Messages)
+	}
+	if m := back.Messages[0]; string(m.Data) != "h" || m.Type != "text" || !m.Truncated || m.Size != 6 {
+		t.Errorf("cut text frame came back as %+v (exported %+v)", m, (*e.WebSocketMessages)[0])
+	}
+	if m := back.Messages[1]; !bytes.Equal(m.Data, []byte{0xff, 0, 0xc3}) || m.Type != "binary" {
+		t.Errorf("binary frame: %+v", m)
+	}
+	if m := back.Messages[2]; string(m.Data) != "héllo" || m.Truncated {
+		t.Errorf("text frame: %+v", m)
+	}
+}
+
+// Content-Encoding given on several header lines is undone as a whole, as
+// the detail endpoint's ?decode=1 does.
+func TestExportJoinsContentEncodingLines(t *testing.T) {
+	ex := &capture.Exchange{
+		ID: 8, StartedAt: t0, Scheme: "https", Method: "GET", Host: "a.example", Path: "/", Status: 200, State: capture.StateDone,
+		RespHeaders: capture.Header{{"Content-Type", "text/plain"}, {"Content-Encoding", "gzip"}, {"Content-Encoding", "gzip"}},
+		RespBody:    gz(t, string(gz(t, "hello"))),
+	}
+	c := FromExchange(ex).Response.Content
+	if c.Text != "hello" || c.Encoding != "" || c.ContentEncoded {
+		t.Fatalf("content: %+v", c)
+	}
+}
+
+// Dates outside what Unix nanoseconds hold (years 1678 to 2262) would give
+// the SQLite store garbage start times: such entries are skipped as bad
+// dates.
+func TestImportOutOfRangeDateSkipped(t *testing.T) {
+	for date, ok := range map[string]bool{
+		"0001-01-01T00:00:00Z":     false,
+		"1600-01-01T00:00:00Z":     false,
+		"9999-12-31T23:59:59Z":     false,
+		"1700-01-01T00:00:00Z":     true,
+		"2026-01-01T00:00:00.123Z": true,
+	} {
+		e := FromExchange(fixtures(t)[0])
+		e.StartedDateTime = date
+		ex, _, err := ToExchange(&e)
+		if ok != (err == nil) {
+			t.Errorf("%s: %v", date, err)
+			continue
+		}
+		if !ok && !errors.Is(err, ErrSkip) {
+			t.Errorf("%s: not a skip: %v", date, err)
+		}
+		if ok && time.Unix(0, ex.StartedAt.UnixNano()).UTC() != ex.StartedAt {
+			t.Errorf("%s: started_at %v does not survive UnixNano", date, ex.StartedAt)
+		}
+	}
+}

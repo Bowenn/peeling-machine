@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Exchange, HeaderPair } from '../types';
 import { decodeBody } from '../body';
 import { sendReplay } from '../api';
+import { escapeCloses, mayDiscard } from './modalKeys';
 
 interface Props {
   source: Exchange | null; // modal is open while non-null
@@ -67,14 +68,22 @@ export function ReplayModal({ source, onClose, onSent }: Props) {
     setSending(false);
   }, [source]);
 
+  // Edited away from the source: Esc and backdrop clicks ask first.
+  const seedHeaders = (source?.req_headers ?? []).filter(([k]) => !DERIVED_HEADERS.has(k.toLowerCase()));
+  const dirty =
+    !!source &&
+    (method !== source.method ||
+      url !== `${source.scheme}://${source.host}${source.path}` ||
+      body !== (binary ? '' : decoded.text) ||
+      headers.length !== seedHeaders.length ||
+      headers.some((h, i) => !h.enabled || h.name !== seedHeaders[i][0] || h.value !== seedHeaders[i][1]));
+
   useEffect(() => {
     if (!source) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
+    const onKey = (e: KeyboardEvent) => escapeCloses(e, dirty) && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [source, onClose]);
+  }, [source, onClose, dirty]);
 
   if (!source) return null;
 
@@ -105,7 +114,7 @@ export function ReplayModal({ source, onClose, onSent }: Props) {
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose} role="presentation">
+    <div className="modal-backdrop" onClick={() => mayDiscard(dirty) && onClose()} role="presentation">
       <div
         className="modal replay-modal"
         role="dialog"

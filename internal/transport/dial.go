@@ -53,7 +53,8 @@ func (s *splitByClient) DialContext(ctx context.Context, network, addr string) (
 // also tunnels raw connections with CONNECT.
 type httpUpstream struct {
 	*http.Transport
-	proxy *url.URL
+	proxy     *url.URL
+	handshake time.Duration // bounds DialContext's connect, TLS and CONNECT
 }
 
 // DialContext asks the upstream proxy for a CONNECT tunnel to addr.
@@ -61,6 +62,8 @@ func (h *httpUpstream) DialContext(ctx context.Context, network, addr string) (n
 	if isUDP(network) {
 		return nil, ErrUDPUnsupported
 	}
+	ctx, cancel := context.WithTimeout(ctx, h.handshake)
+	defer cancel()
 	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	conn, err := d.DialContext(ctx, "tcp", h.proxyAddr())
 	if err != nil {

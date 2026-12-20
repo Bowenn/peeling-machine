@@ -15,7 +15,7 @@ import { ShortcutRail } from './components/shortcuts/ShortcutRail';
 import { ShortcutEditor } from './components/shortcuts/ShortcutEditor';
 import { CheatSheet, ManageShortcuts } from './components/shortcuts/ShortcutModals';
 import { ShortcutsContext, useShortcuts } from './components/shortcuts/useShortcuts';
-import { isEditableTarget } from './components/shortcuts/keys';
+import { isEditableTarget, modalOpen } from './components/shortcuts/keys';
 import { DiffTagsContext } from './views/diffTags';
 import { useHoldQueue } from './components/breakpoints/useHoldQueue';
 import { RulesPanel } from './components/rules/RulesPanel';
@@ -38,8 +38,8 @@ import { useMedia } from './views/hooks';
 import './views/views.css';
 
 export function App() {
-  const { exchanges: live, status, clear, refresh } = useLiveExchanges();
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const { exchanges: live, status, clear, refresh } = useLiveExchanges(selectedId);
   const filter = useFilterQuery();
   // Older pages of history (B2b) live apart from the live list; the views
   // see both, merged by id.
@@ -83,14 +83,22 @@ export function App() {
     setLastReplay(ex);
     setSelectedId(ex.id);
   }, []);
+  // Throws when the server refuses (the shortcut rail shows it; the toolbar
+  // button alerts). The refresh only picks up what arrived meanwhile, so its
+  // failure is not the clear's.
   const doClear = useCallback(async () => {
     await clearExchanges();
     clear();
     history.reset();
     setSelectedId(null);
     diff.close();
-    await refresh();
+    await refresh().catch(() => {
+      /* the stream still delivers new exchanges */
+    });
   }, [clear, history, refresh, diff]);
+  const onClearClick = useCallback(() => {
+    doClear().catch((e) => window.alert(`Clear failed: ${e instanceof Error ? e.message : String(e)}`));
+  }, [doClear]);
   const sc = useShortcuts({ selectedId, query: filter.query, setQuery: filter.setQuery, onReplayed, clear: doClear, totalCount: exchanges.length });
 
   // A row click while picking fills the diff slot; ⌘/Ctrl-click diffs the
@@ -115,8 +123,11 @@ export function App() {
 
   // Built-in keys (B4): t toggles Tools, d starts a diff, ? the cheat sheet,
   // Esc cancels picking / closes the diff.
-  const keyState = useRef({ selectedId, diffMenuOpen, diff, toggleTab, sc });
-  keyState.current = { selectedId, diffMenuOpen, diff, toggleTab, sc };
+  // d works only where the Diff… menu is drawn: not in diff mode, and not
+  // for tcp / udp (their detail pane has no diff).
+  const diffable = !diff.state.open && !!selected && kindOf(selected) !== 'tcp' && kindOf(selected) !== 'udp';
+  const keyState = useRef({ selectedId, diffMenuOpen, diff, toggleTab, sc, diffable });
+  keyState.current = { selectedId, diffMenuOpen, diff, toggleTab, sc, diffable };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = keyState.current;
@@ -133,10 +144,10 @@ export function App() {
         return;
       }
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) return;
-      if (document.querySelector('.modal-backdrop')) return;
+      if (modalOpen()) return;
       if (e.key === '?') k.sc.setCheatOpen(true);
       else if (e.key === 't') k.toggleTab('tools');
-      else if (e.key === 'd' && k.selectedId != null) {
+      else if (e.key === 'd' && k.selectedId != null && k.diffable) {
         if (k.diffMenuOpen) {
           setDiffMenuOpen(false);
           k.diff.pick(k.selectedId);
@@ -193,7 +204,7 @@ export function App() {
         toolsOpen={drawer.open && drawer.tab === 'tools'}
         onToggleTools={() => toggleTab('tools')}
         switcher={<ViewSwitcher view={view} onChange={setView} iconsOnly={!wide} />}
-        onClear={doClear}
+        onClear={onClearClick}
       >
         <button className="btn" onClick={() => setRulesOpen(true)} title="Rewrite rules and throttling">
           ⇄ Rules

@@ -120,6 +120,11 @@ type Matcher struct {
 	sub       *Matcher // Filter.Query, ANDed with the rest
 }
 
+// MaxLastSeconds bounds Filter.LastSeconds (and last: in a query) to 100
+// years: far beyond any capture, and well inside time.Duration, which wraps
+// past about 292 years.
+const MaxLastSeconds = 100 * 365 * 86400
+
 // Compile validates f. now anchors last_seconds.
 func (f Filter) Compile(now time.Time) (*Matcher, error) {
 	c := &Matcher{
@@ -172,18 +177,23 @@ func (f Filter) Compile(now time.Time) (*Matcher, error) {
 			c.states = append(c.states, st)
 		}
 	}
+	// Upper-cased as in the query (since:), so a lowercase 't' / 'z' works
+	// here too.
 	if f.Since != "" {
-		if c.since, err = time.Parse(time.RFC3339, f.Since); err != nil {
+		if c.since, err = time.Parse(time.RFC3339, strings.ToUpper(f.Since)); err != nil {
 			return nil, fmt.Errorf("since: want RFC 3339, e.g. 2026-12-12T21:00:00Z: %v", err)
 		}
 	}
 	if f.Until != "" {
-		if c.until, err = time.Parse(time.RFC3339, f.Until); err != nil {
+		if c.until, err = time.Parse(time.RFC3339, strings.ToUpper(f.Until)); err != nil {
 			return nil, fmt.Errorf("until: want RFC 3339, e.g. 2026-12-12T21:00:00Z: %v", err)
 		}
 	}
 	if f.LastSeconds < 0 {
 		return nil, fmt.Errorf("last_seconds must not be negative")
+	}
+	if f.LastSeconds > MaxLastSeconds {
+		return nil, fmt.Errorf("last_seconds: at most %d (100 years)", MaxLastSeconds)
 	}
 	if f.LastSeconds > 0 {
 		if t := now.Add(-time.Duration(f.LastSeconds) * time.Second); t.After(c.since) {
@@ -208,7 +218,7 @@ func (f Filter) Compile(now time.Time) (*Matcher, error) {
 func splitList(s string) []string {
 	var out []string
 	for p := range strings.SplitSeq(s, ",") {
-		if p = strings.TrimSpace(p); p != "" {
+		if p = strings.TrimFunc(p, isQuerySpace); p != "" {
 			out = append(out, p)
 		}
 	}

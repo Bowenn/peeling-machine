@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -86,6 +87,9 @@ func run(args []string) error {
 		// Without this, `peeling-machine foo --api-addr x` would silently
 		// ignore every flag after the stray word.
 		return fmt.Errorf("unexpected argument %q (subcommands: run, ca export, api token, api url, mcp)", fs.Arg(0))
+	}
+	if cfg.BodyCap < 0 {
+		return errors.New("--body-cap must not be negative")
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -172,11 +176,23 @@ func run(args []string) error {
 		logger.Info("shutting down")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = proxySrv.Shutdown(ctx)
-	_ = apiSrv.Shutdown(ctx)
+	shutdown(proxySrv, apiSrv)
 	return nil
+}
+
+// shutdown stops the servers in parallel, each with its own 5 s budget, and
+// returns once all have stopped, so the store (closed after this) never
+// closes under a server still recording.
+func shutdown(servers ...interface{ Shutdown(context.Context) error }) {
+	var wg sync.WaitGroup
+	for _, srv := range servers {
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = srv.Shutdown(ctx)
+		})
+	}
+	wg.Wait()
 }
 
 // openStore builds the capture store --store asks for, and says what it is

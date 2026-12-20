@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { modalOpen } from './shortcuts/keys';
 import {
   formatDuration,
   parseQuery,
@@ -68,6 +69,7 @@ export function FilterBar({ filter, methods, kinds = [], rail }: Props) {
       const t = e.target as HTMLElement | null;
       if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (modalOpen()) return;
       e.preventDefault();
       inputRef.current?.focus();
     };
@@ -469,7 +471,7 @@ function SearchMenu({
               <span className="fb-item-query mono">{s.query}</span>
             </button>
             <PinButton action={{ type: 'apply-filter', name: s.name }} />
-            <button className="fb-item-x" onClick={() => history.remove(s.name)} title={`Delete "${s.name}"`}>
+            <button className="fb-item-x" onClick={() => history.remove(s.name)} title={`Delete "${s.name}"`} aria-label={`Delete saved filter "${s.name}"`}>
               ×
             </button>
           </div>

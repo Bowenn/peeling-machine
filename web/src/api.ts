@@ -63,8 +63,8 @@ export async function getExchange(id: number): Promise<Exchange> {
 
 // Detail with req_decoded / resp_decoded: bodies with Content-Encoding
 // (gzip, deflate, br, zstd) undone by the server, for display only.
-export async function getExchangeDecoded(id: number): Promise<DecodedExchange> {
-  const r = await fetch(`/api/exchanges/${id}?decode=1`);
+export async function getExchangeDecoded(id: number, signal?: AbortSignal): Promise<DecodedExchange> {
+  const r = await fetch(`/api/exchanges/${id}?decode=1`, { signal });
   if (!r.ok) throw new Error(`get decoded exchange ${id}: ${r.status}`);
   return r.json();
 }

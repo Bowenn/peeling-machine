@@ -107,7 +107,13 @@ func (s *Server) doReplay(w http.ResponseWriter, r *http.Request, rr ReplayReque
 	// replay like a proxied request: an API user on another machine (LAN
 	// opt-in) cannot use replay to reach this machine's loopback.
 	ctx := transport.WithClientAddr(r.Context(), r.RemoteAddr)
-	req, err := buildReplayRequest(ctx, rr)
+	origHost := ""
+	if rr.ReplayOf != 0 {
+		if src, ok := s.Store.Get(rr.ReplayOf); ok {
+			origHost = src.Host
+		}
+	}
+	req, err := buildReplayRequest(ctx, rr, origHost)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -124,10 +130,13 @@ func sourceURL(ex *capture.Exchange) string {
 }
 
 // buildReplayRequest validates rr and turns it into an outgoing request. A
-// Host header overrides the URL's authority for the Host line only;
+// Host header overrides the URL's authority for the Host line only, except
+// one naming origHost (the host of the exchange rr resends, "" if none)
+// when the URL moved the request elsewhere: that is the original's stale
+// Host (captured headers of a HAR import carry it), not an override.
 // Content-Length and Transfer-Encoding are dropped because the body decides
 // them. The proxy strips the remaining hop-by-hop headers.
-func buildReplayRequest(ctx context.Context, rr ReplayRequest) (*http.Request, error) {
+func buildReplayRequest(ctx context.Context, rr ReplayRequest, origHost string) (*http.Request, error) {
 	method := rr.Method
 	if method == "" {
 		method = http.MethodGet
@@ -164,7 +173,9 @@ func buildReplayRequest(ctx context.Context, rr ReplayRequest) (*http.Request, e
 		}
 		switch strings.ToLower(name) {
 		case "host":
-			req.Host = value
+			if origHost == "" || strings.EqualFold(u.Host, origHost) || !strings.EqualFold(value, origHost) {
+				req.Host = value
+			}
 		case "content-length", "transfer-encoding":
 		default:
 			req.Header.Add(name, value)

@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -366,7 +367,9 @@ func (s *core) UpdateRespBody(ex *Exchange, body []byte, cap int64) {
 	if ex.timed {
 		mark := [2]int64{int64(len(ex.RespBody)), time.Since(ex.startedMono).Milliseconds()}
 		if n := len(ex.RespTiming); n > 0 && ex.RespTiming[n-1][1] == mark[1] {
-			ex.RespTiming[n-1] = mark
+			// Copy on write: published snapshots share the backing array
+			// and are encoded outside the lock.
+			ex.RespTiming = append(slices.Clip(ex.RespTiming[:n-1]), mark)
 		} else if n < maxTimingMarks {
 			ex.RespTiming = append(ex.RespTiming, mark)
 		}

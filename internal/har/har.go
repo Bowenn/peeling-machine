@@ -295,8 +295,15 @@ func addWebSocket(e *Entry, ex *capture.Exchange) {
 		if m.From == capture.FromClient {
 			wm.Type = "send"
 		}
-		if op == 1 && utf8.Valid(m.Data) {
-			wm.Data = string(m.Data)
+		data := m.Data
+		if op == 1 && (m.Truncated || len(data) < m.Size) {
+			// The capture cap can cut a text frame inside a character;
+			// drop the partial one so the frame stays text (import reads
+			// a text frame's data as text, not base64).
+			data = trimPartialRune(data)
+		}
+		if op == 1 && utf8.Valid(data) {
+			wm.Data = string(data)
 		} else {
 			wm.Data = base64.StdEncoding.EncodeToString(m.Data)
 		}
@@ -311,6 +318,19 @@ func addWebSocket(e *Entry, ex *capture.Exchange) {
 	}
 }
 
+// trimPartialRune drops an incomplete UTF-8 sequence at the end of b.
+func trimPartialRune(b []byte) []byte {
+	for i := len(b) - 1; i >= 0 && i >= len(b)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(b[i]) {
+			if !utf8.FullRune(b[i:]) {
+				return b[:i]
+			}
+			break
+		}
+	}
+	return b
+}
+
 func truncatedNote(n int) string {
 	return fmt.Sprintf("only the first %d bytes of a longer body were captured", n)
 }
@@ -318,7 +338,9 @@ func truncatedNote(n int) string {
 func content(ex *capture.Exchange) Content {
 	c := Content{MimeType: ex.RespHeaders.Get("Content-Type"), Truncated: ex.RespTruncated}
 	body := ex.RespBody
-	if ce := ex.RespHeaders.Get("Content-Encoding"); len(body) > 0 && ce != "" && !strings.EqualFold(strings.TrimSpace(ce), "identity") {
+	// All Content-Encoding lines, joined, as the detail endpoint's
+	// ?decode=1 reads them.
+	if ce := strings.Join(ex.RespHeaders.Values("Content-Encoding"), ", "); len(body) > 0 && capture.HasContentCoding(ce) {
 		dec, cut, err := capture.DecodeBody(ce, body, maxDecoded)
 		switch {
 		case err == nil:
@@ -602,11 +624,21 @@ func parseTime(s string) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999Z0700", "2006-01-02T15:04:05.999999999"} {
 		if t, err := time.Parse(layout, s); err == nil {
+			if t.Before(minTime) || t.After(maxTime) {
+				return time.Time{}, errors.New("year out of range (1678 to 2262)")
+			}
 			return t, nil
 		}
 	}
 	return time.Time{}, errors.New("want an ISO 8601 date-time")
 }
+
+// Start times are kept and searched as Unix nanoseconds (the SQLite store's
+// started_ns), which hold years 1678 to 2262 only.
+var (
+	minTime = time.Unix(0, math.MinInt64)
+	maxTime = time.Unix(0, math.MaxInt64)
+)
 
 // headers converts HAR headers, leaving out HTTP/2 pseudo-headers
 // (":authority", …) and anything that is not a valid header line, so a

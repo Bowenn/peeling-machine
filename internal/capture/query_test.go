@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 	"time"
+	"unicode"
 )
 
 // queryFixture is testdata/query_cases.json, which web/src/filterQuery.test.ts
@@ -26,9 +27,10 @@ type queryFixture struct {
 		AgeS        int    `json:"age_s"`
 	} `json:"exchanges"`
 	Cases []struct {
-		Q     string   `json:"q"`
-		IDs   []uint64 `json:"ids"`
-		Error bool     `json:"error"`
+		Q      string   `json:"q"`
+		IDs    []uint64 `json:"ids"`
+		Error  bool     `json:"error"`
+		Server *Filter  `json:"server"`
 	} `json:"cases"`
 }
 
@@ -75,6 +77,23 @@ func TestQuerySharedCases(t *testing.T) {
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
 			t.Errorf("%q: got %v, want %v", c.Q, got, want)
+		}
+		// What the GUI sends as fields (toServerFilter) must mean the same.
+		if c.Server != nil {
+			m, err := c.Server.Compile(fx.Now)
+			if err != nil {
+				t.Errorf("%q: server filter %+v: %v", c.Q, *c.Server, err)
+				continue
+			}
+			got := []uint64{}
+			for _, ex := range exs {
+				if m.Match(ex) {
+					got = append(got, ex.ID)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%q: server filter %+v: got %v, want %v", c.Q, *c.Server, got, want)
+			}
 		}
 	}
 }
@@ -129,5 +148,15 @@ func TestFilterValuesRoundTrip(t *testing.T) {
 	}
 	if _, err := ParseFilter(map[string][]string{"has_body": {"maybe"}}); err == nil {
 		t.Error("has_body=maybe: want an error")
+	}
+}
+
+// The query's whitespace is spelled out (the GUI has the same list); it must
+// stay unicode.IsSpace.
+func TestQuerySpace(t *testing.T) {
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if isQuerySpace(r) != unicode.IsSpace(r) {
+			t.Errorf("U+%04X: isQuerySpace %v, unicode.IsSpace %v", r, isQuerySpace(r), unicode.IsSpace(r))
+		}
 	}
 }

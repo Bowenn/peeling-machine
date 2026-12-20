@@ -71,9 +71,8 @@ func (s *Server) forward(ex *capture.Exchange, req *http.Request, upgrade bool, 
 	switch d.Outcome {
 	case breakpoint.OutcomeAborted, breakpoint.OutcomeClientGone:
 		s.Store.EndHold(ex, string(d.Outcome))
-		if req.Body != nil {
-			req.Body.Close()
-		}
+		// The body is left unread: the caller drops the client connection,
+		// and draining a streaming upload first could take without bound.
 		s.abortExchange(ex, d.Outcome, breakpoint.PhaseRequest)
 		d.Handoff()
 		return nil, errHoldAborted
@@ -169,7 +168,8 @@ func holdInfo(h *breakpoint.Hold) capture.HoldInfo {
 }
 
 // applyRequestEdit applies a validated edit to req. Headers replace the
-// header set (a Host pair sets req.Host; Content-Length and
+// header set (a Host pair sets req.Host, unless the URL moved the request
+// to another host and the pair still names the old one; Content-Length and
 // Transfer-Encoding are dropped since the body decides them), then
 // hop-by-hop headers are stripped again. It returns the scheme and, when the
 // body was replaced, the new body for the capture.
@@ -177,10 +177,12 @@ func applyRequestEdit(req *http.Request, e *breakpoint.Edit, upgrade bool) (stri
 	if e.Method != "" {
 		req.Method = e.Method
 	}
+	oldHost, moved := req.Host, false
 	if e.URL != "" {
 		if u, err := url.Parse(e.URL); err == nil { // validated by the manager
 			req.URL = u
 			req.Host = u.Host
+			moved = !strings.EqualFold(u.Host, oldHost)
 		}
 	}
 	if e.Headers != nil {
@@ -188,7 +190,12 @@ func applyRequestEdit(req *http.Request, e *breakpoint.Edit, upgrade bool) (stri
 		for _, kv := range *e.Headers {
 			switch strings.ToLower(kv[0]) {
 			case "host":
-				req.Host = kv[1]
+				// The held headers list the Host the request had; once the
+				// URL names another host, that stale pair must not send
+				// the request back. A different value is an override.
+				if !moved || !strings.EqualFold(kv[1], oldHost) {
+					req.Host = kv[1]
+				}
 			case "content-length", "transfer-encoding":
 			default:
 				h.Add(kv[0], kv[1])
@@ -221,7 +228,8 @@ func applyRequestEdit(req *http.Request, e *breakpoint.Edit, upgrade bool) (stri
 
 // applyResponseEdit applies a validated edit to resp. A replaced body drops
 // the upstream body (the read-ahead goroutine stops) and gets an exact
-// Content-Length; otherwise the original length (or chunking) is kept.
+// Content-Length; otherwise the original length (or chunking) is kept. A
+// status that cannot carry a body (1xx, 204, 304) gets none, and no length.
 func applyResponseEdit(resp *http.Response, e *breakpoint.Edit) {
 	if e.Status != 0 {
 		resp.StatusCode = e.Status
@@ -237,6 +245,14 @@ func applyResponseEdit(resp *http.Response, e *breakpoint.Edit) {
 			}
 		}
 		resp.Header = h
+	}
+	if !bodyAllowed(http.MethodGet, resp.StatusCode) {
+		resp.Body.Close()
+		resp.Body = http.NoBody
+		resp.ContentLength = 0
+		resp.TransferEncoding = nil
+		resp.Header.Del("Content-Length")
+		return
 	}
 	if e.Body != nil {
 		resp.Body.Close()
@@ -284,8 +300,12 @@ type readAhead struct {
 	onDrain func()
 }
 
+// minReadAhead is the least a readAhead buffers, so a tiny capture cap
+// (--body-cap 0) doesn't make it stream the body a byte per read.
+const minReadAhead = 32 << 10
+
 func newReadAhead(src io.ReadCloser, limit int64) *readAhead {
-	r := &readAhead{src: src, limit: int(limit)}
+	r := &readAhead{src: src, limit: int(max(limit, minReadAhead))}
 	r.cond = sync.NewCond(&r.mu)
 	return r
 }

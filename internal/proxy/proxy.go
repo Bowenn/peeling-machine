@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,9 +51,17 @@ type Server struct {
 	// datagram; 0 means DefaultUDPIdleTimeout.
 	UDPIdleTimeout time.Duration
 
+	// headerTimeout overrides readHeaderTimeout (tests); set before Serve.
+	headerTimeout time.Duration
+
 	mu   sync.Mutex
 	http *http.Server
 }
+
+// readHeaderTimeout bounds how long a client may take to send a request
+// head, so a stalled one doesn't hold a connection forever. Requests inside
+// a tunnel and the time between requests are not bounded by it.
+const readHeaderTimeout = 30 * time.Second
 
 func New(addr string, c *ca.CA, store capture.Store, up transport.RoundTripper, bodyCap int64, log *slog.Logger) *Server {
 	if log == nil {
@@ -83,7 +92,11 @@ func (s *Server) Serve(ln net.Listener) error {
 	s.mu.Lock()
 	if s.http == nil {
 		// ErrorLog intentionally unset; errors surface via logger in handlers.
-		s.http = &http.Server{Handler: http.HandlerFunc(s.serve)}
+		timeout := readHeaderTimeout
+		if s.headerTimeout > 0 {
+			timeout = s.headerTimeout
+		}
+		s.http = &http.Server{Handler: http.HandlerFunc(s.serve), ReadHeaderTimeout: timeout}
 	}
 	srv := s.http
 	s.mu.Unlock()
@@ -250,12 +263,27 @@ func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authori
 		req.URL.Scheme = scheme
 		req.URL.Host = authority
 		req.RequestURI = ""
-		req = req.WithContext(ctx)
+		var tb *tunnelBody // nil for a request without a body
+		if req.Body != http.NoBody {
+			if expectsContinue(req) {
+				// The client sends the body only after this, and the capture
+				// peek is about to read it (net/http's server answers the
+				// same on the plain path).
+				if _, err := io.WriteString(conn, "HTTP/1.1 100 Continue\r\n\r\n"); err != nil {
+					return
+				}
+			}
+			tb = &tunnelBody{rc: req.Body, length: req.ContentLength}
+			req.Body = tb
+		}
+		req = req.WithContext(withTunnelBody(ctx, tb))
 
 		ex, upgrade, berr := s.beginExchange(scheme, req, 0, true)
 		if berr != nil {
 			return
 		}
+		// Answered above (or moot without a body); the capture keeps it.
+		req.Header.Del("Expect")
 		resp, plan, err := s.requestPhase(ex, req, upgrade)
 		if errors.Is(err, errHoldAborted) {
 			return // closing the conn is the abort
@@ -275,6 +303,13 @@ func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authori
 				writeBadGateway(conn, err)
 				return
 			}
+			if !tb.finish() {
+				// The upgraded stream would start inside the body.
+				upstream.Close()
+				s.Store.SetError(ex, errors.New("request body not fully sent before the protocol switch"))
+				s.Store.Finish(ex)
+				return
+			}
 			if s.upgradeCapture(ex, resp) {
 				defer s.Store.Finish(ex)
 			}
@@ -291,20 +326,32 @@ func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authori
 		if err != nil {
 			return
 		}
-		keep := s.writeStreamedResponse(conn, req, resp, ex)
+		// A local answer that could not discard the request body ends the
+		// tunnel (see send), and tells the client so.
+		keep := s.writeStreamedResponse(conn, req, resp, ex, tb.gaveUp())
 		if handoff != nil {
 			handoff()
 		}
-		if !keep {
+		// The next request starts where this one's body ends. If the body
+		// was not read to its end (an early answer, a replaced body), only a
+		// small rest is discarded; otherwise the tunnel ends here.
+		if !keep || !tb.finish() {
 			return
 		}
 	}
 }
 
+// expectsContinue reports whether req waits for a 100 Continue before
+// sending its body.
+func expectsContinue(req *http.Request) bool {
+	return req.ProtoAtLeast(1, 1) && strings.EqualFold(strings.TrimSpace(req.Header.Get("Expect")), "100-continue")
+}
+
 // writeStreamedResponse relays resp to the decrypted client conn as HTTP/1.1,
 // streaming the body (chunked when the length is unknown) while capturing a
-// capped copy. It reports whether the connection can serve another request.
-func (s *Server) writeStreamedResponse(conn net.Conn, req *http.Request, resp *http.Response, ex *capture.Exchange) bool {
+// capped copy. It reports whether the connection can serve another request;
+// closeAfter makes the answer say Connection: close and end the connection.
+func (s *Server) writeStreamedResponse(conn net.Conn, req *http.Request, resp *http.Response, ex *capture.Exchange, closeAfter bool) bool {
 	defer resp.Body.Close()
 	captured := resp.Header.Clone()
 	stripHopByHop(resp.Header)
@@ -321,7 +368,7 @@ func (s *Server) writeStreamedResponse(conn net.Conn, req *http.Request, resp *h
 		ContentLength: resp.ContentLength,
 		Body:          io.NopCloser(rec),
 		Request:       req,
-		Close:         req.Close,
+		Close:         req.Close || closeAfter,
 	}
 	if !bodyAllowed(req.Method, resp.StatusCode) {
 		out.Body = http.NoBody

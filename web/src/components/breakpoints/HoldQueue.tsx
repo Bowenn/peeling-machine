@@ -114,6 +114,7 @@ export function HoldQueue({ items, move, reverse, refresh, onEdit, onSelectExcha
                   checked={!excluded.has(it.id)}
                   onChange={() => toggle(it.id)}
                   title="Include in “Release in this order”"
+                  aria-label={`Include #${it.exchange_id} in “Release in this order”`}
                 />
                 <span className="hq-pos">{idx + 1}</span>
                 <span className={`hq-phase hq-phase-${it.phase}`}>{it.phase === 'request' ? 'REQ' : 'RESP'}</span>
@@ -129,7 +130,7 @@ export function HoldQueue({ items, move, reverse, refresh, onEdit, onSelectExcha
                   <span className={left < 15000 ? 'hq-expiring' : ''}>auto-release in {fmtSecs(left)}</span>
                 </span>
                 <span className="spacer" />
-                <button className="icon-btn hq-move" disabled={idx === 0} onClick={() => move(it.id, idx - 1)} title="Move up">
+                <button className="icon-btn hq-move" disabled={idx === 0} onClick={() => move(it.id, idx - 1)} title="Move up" aria-label="Move up">
                   ↑
                 </button>
                 <button
@@ -137,6 +138,7 @@ export function HoldQueue({ items, move, reverse, refresh, onEdit, onSelectExcha
                   disabled={idx === items.length - 1}
                   onClick={() => move(it.id, idx + 1)}
                   title="Move down"
+                  aria-label="Move down"
                 >
                   ↓
                 </button>

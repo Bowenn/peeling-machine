@@ -157,6 +157,7 @@ export function BreakpointsPanel({ selected }: Props) {
                 checked={r.enabled}
                 onChange={() => void act(() => updateBreakpoint({ ...r, enabled: !r.enabled }))}
                 title={r.enabled ? 'Disable' : 'Enable'}
+                aria-label={`Breakpoint ${describeRule(r)} enabled`}
               />
               <span className={`hq-phase hq-phase-${r.phase}`}>{r.phase === 'request' ? 'REQ' : 'RESP'}</span>
               <span className="bp-desc mono" title={describeRule(r)}>
@@ -166,7 +167,7 @@ export function BreakpointsPanel({ selected }: Props) {
                 {r.timeout_ms ? `${r.timeout_ms / 1000}s` : `${Math.round(defaultTimeout / 1000)}s`}
               </span>
               <PinButton action={{ type: 'toggle-breakpoint', ruleId: r.id }} />
-              <button className="icon-btn" title="Delete" onClick={() => void act(() => deleteBreakpoint(r.id))}>
+              <button className="icon-btn" title="Delete" aria-label="Delete breakpoint" onClick={() => void act(() => deleteBreakpoint(r.id))}>
                 ×
               </button>
             </li>

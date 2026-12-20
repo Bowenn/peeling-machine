@@ -183,3 +183,35 @@ func TestSOCKS5UDPFlowRefusals(t *testing.T) {
 		})
 	}
 }
+
+// A flow whose destination refuses (ICMP port unreachable) stays failed
+// until the idle timeout: more datagrams make no new exchanges.
+func TestSOCKS5UDPRefusedFlowStaysFailed(t *testing.T) {
+	pc, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := pc.LocalAddr().(*net.UDPAddr)
+	pc.Close()
+
+	rig := newSOCKSRig(t, nil)
+	_, relay := udpAssociate(t, rig)
+	uc, err := net.DialUDP("udp", nil, relay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer uc.Close()
+	uc.Write(socksUDPDatagram(closed, "first"))
+	ex := waitStream(t, rig.store, capture.KindUDP)
+	if ex.Error == "" {
+		t.Fatalf("refused flow recorded no error: %+v", ex)
+	}
+	for i := 0; i < 5; i++ {
+		uc.Write(socksUDPDatagram(closed, "again"))
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if p, _ := rig.store.Search(capture.Query{Filter: capture.Filter{Kind: "udp"}}); p.Total != 1 {
+		t.Fatalf("%d udp exchanges for one refused destination, want 1", p.Total)
+	}
+}

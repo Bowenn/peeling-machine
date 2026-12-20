@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -160,5 +161,23 @@ func TestExchangeStreamsOverAPI(t *testing.T) {
 	}
 	if resp, err := http.Get(ts.URL + "/api/exchanges?kind=smtp"); err != nil || resp.StatusCode != 400 {
 		t.Fatalf("bad kind: %v %v", resp.StatusCode, err)
+	}
+}
+
+// Capping an imported exchange copies what it keeps, so the store doesn't
+// hold on to the whole decoded body behind a short slice.
+func TestImportCapsDropBackingArrays(t *testing.T) {
+	s := &Server{BodyCap: 4, MessageCap: 2}
+	big := func() []byte { return bytes.Repeat([]byte("x"), 1000) }
+	ex := &capture.Exchange{ReqBody: big(), RespBody: big(), Messages: make([]capture.Message, 0, 1000)}
+	for range 3 {
+		ex.Messages = append(ex.Messages, capture.Message{Data: big()})
+	}
+	s.capBodies(ex)
+	if cap(ex.ReqBody) > 16 || cap(ex.RespBody) > 16 || cap(ex.Messages) > 2 || cap(ex.Messages[0].Data) > 16 { // copies round up a little
+		t.Fatalf("caps: req %d resp %d messages %d data %d", cap(ex.ReqBody), cap(ex.RespBody), cap(ex.Messages), cap(ex.Messages[0].Data))
+	}
+	if !ex.ReqTruncated || !ex.RespTruncated || !ex.MessagesTruncated || ex.Messages[1].Data != nil {
+		t.Fatalf("flags: %+v", ex)
 	}
 }

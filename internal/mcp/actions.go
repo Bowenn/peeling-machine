@@ -92,7 +92,7 @@ func registerActionTools(s *mcp.Server, h *handlers, allowWrite bool) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "resend_exchange",
 		Annotations: write("Edit and resend an exchange", false, false, true),
-		Description: `Send an edited copy of a captured request and show the response: start from exchange id and change only what you give (method, absolute url, set_headers to add or replace headers, remove_headers, body as UTF-8 text or body_base64). Headers you leave alone keep their real captured values, including redacted ones, except when url or an enabled rewrite rule sends the request to another origin or Host: then the redacted headers you did not set are left out (the result says which). The result is captured as a new exchange with replay_of set to id.`,
+		Description: `Send an edited copy of a captured request and show the response: start from exchange id and change only what you give (method, absolute url, set_headers to add or replace headers, remove_headers, body as UTF-8 text or body_base64). Headers you leave alone keep their real captured values, including redacted ones, except when url, a Host in set_headers or an enabled rewrite rule sends the request to another origin or Host: then the redacted headers you did not set are left out (the result says which). The result is captured as a new exchange with replay_of set to id.`,
 		InputSchema: mustSchema[ResendInput](func(s *jsonschema.Schema) { limits(s, "id", 1, 0) }),
 	}, h.resend)
 
@@ -124,7 +124,7 @@ func registerActionTools(s *mcp.Server, h *handlers, allowWrite bool) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "release_held",
 		Annotations: write("Release a held exchange", false, false, true),
-		Description: `Let one held exchange continue (id from list_held), optionally edited: method and url (request phase), status (response phase), set_headers / remove_headers, body or body_base64 (both phases). Headers you leave alone keep their real values. Without a body edit a held response keeps streaming. Returns once the proxy has handed the exchange on (request written upstream / response written to the client), or after 10 s.`,
+		Description: `Let one held exchange continue (id from list_held), optionally edited: method and url (request phase), status (response phase), set_headers / remove_headers, body or body_base64 (both phases). Headers you leave alone keep their real values, except when url or a Host in set_headers sends the request to another origin or Host: then the redacted headers you did not set are left out (dropped_headers says which). Without a body edit a held response keeps streaming. Returns once the proxy has handed the exchange on (request written upstream / response written to the client), or after 10 s.`,
 		InputSchema: mustSchema[ReleaseInput](func(s *jsonschema.Schema) { limits(s, "id", 1, 0) }),
 	}, h.release)
 
@@ -145,7 +145,7 @@ func registerActionTools(s *mcp.Server, h *handlers, allowWrite bool) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "put_rewrite_rules",
 		Annotations: write("Replace the rewrite rules", true, true, true),
-		Description: `Replace the whole rewrite rule list (read it with get_rewrite_rules first, change it, send it back with the version you read; the write fails if the rules changed meanwhile, then read them again). Keep each rule's id when changing it; leave id empty for a new rule. Action fields by type: set-header {name, value, phase}, remove-header {name, phase}, rewrite-url {url} or {from, to} (regexp on the full URL), delay {ms, phase}, bandwidth {kbps, phase}, return-status {status}, mock-body {body, content_type}. phase is request (default for header and URL actions) or response. Values shown as "[redacted]" are restored to their real value when the rule id, action and header name are unchanged. With a rules file (--rewrites) the file is rewritten too.`,
+		Description: `Replace the whole rewrite rule list (read it with get_rewrite_rules first, change it, send it back with the version you read; the write fails if the rules changed meanwhile, then read them again). Keep each rule's id when changing it; leave id empty for a new rule. Action fields by type: set-header {name, value, phase}, remove-header {name, phase}, rewrite-url {url} or {from, to} (regexp on the full URL), delay {ms, phase}, bandwidth {kbps, phase}, return-status {status}, mock-body {body, content_type}. phase is request (default for header and URL actions) or response. Values shown as "[redacted]" are restored to their real value when the rule id, match, action (type and phase) and header name are unchanged. With a rules file (--rewrites) the file is rewritten too.`,
 		InputSchema: mustSchema[PutRewritesInput](func(s *jsonschema.Schema) {
 			limits(s, "version", 1, 0)
 		}),
@@ -271,9 +271,10 @@ type HoldResult struct {
 	Phase      string `json:"phase"`
 	Outcome    string `json:"outcome" jsonschema:"released, edited or aborted"`
 	HandedOff  bool   `json:"handed_off" jsonschema:"false when the proxy did not hand the exchange on within 10 s"`
-	// DroppedHeaders: release_held with a url on another origin leaves out
-	// the redacted headers the agent did not set itself.
-	DroppedHeaders []string `json:"dropped_headers,omitempty" jsonschema:"sensitive headers left out because the url moved the request to another origin; give them in set_headers to send them"`
+	// DroppedHeaders: release_held with a url on another origin, or a Host
+	// header for another host, leaves out the redacted headers the agent
+	// did not set itself.
+	DroppedHeaders []string `json:"dropped_headers,omitempty" jsonschema:"sensitive headers left out because url or a Host header moved the request to another origin or Host; give them in set_headers to send them"`
 }
 
 type OrderInput struct {
@@ -429,6 +430,11 @@ func (h *handlers) resend(ctx context.Context, _ *mcp.CallToolRequest, in Resend
 	if err := h.c.Call(ctx, http.MethodGet, "/api/exchanges/"+strconv.FormatUint(in.ID, 10), nil, nil, &src); err != nil {
 		return nil, nil, fmt.Errorf("exchange %d: %w", in.ID, err)
 	}
+	// The API refuses these too, but only after this side has built a
+	// tcp:// URL from them, with a message about the URL.
+	if k := capture.KindOf(&src); k == capture.KindTCP || k == capture.KindUDP {
+		return nil, nil, fmt.Errorf("exchange %d is a %s stream: only HTTP requests can be replayed", in.ID, k)
+	}
 	if src.ReqTruncated && !bodySet && !in.AllowTruncated {
 		return nil, nil, fmt.Errorf("exchange %d has a truncated request body (only the first %d bytes were captured): pass allow_truncated=true to send those bytes, or a new body", in.ID, len(src.ReqBody))
 	}
@@ -447,9 +453,14 @@ func (h *handlers) resend(ctx context.Context, _ *mcp.CallToolRequest, in Resend
 	if in.URL != "" {
 		rr.URL = in.URL
 		if !sameOrigin(exchangeURL(&src), in.URL) {
+			rr.Headers = dropHost(rr.Headers, in.SetHeaders)
 			rr.Headers, dropped = h.dropSensitive(rr.Headers, in.SetHeaders)
 			why = "are not sent to another origin"
 		}
+	}
+	if len(dropped) == 0 && hostMoves(in.SetHeaders, rr.URL) {
+		rr.Headers, dropped = h.dropSensitive(rr.Headers, in.SetHeaders)
+		why = "are not sent to another Host"
 	}
 	if len(dropped) == 0 {
 		// A rewrite rule can move the request just as well as url can.
@@ -582,6 +593,42 @@ func sameOrigin(a, b string) bool {
 	return oa != "" && oa == originOf(b)
 }
 
+// hostMoves reports whether set gives a Host header naming another host
+// than rawURL's. The request then still goes to rawURL's address, but the
+// API and the proxy send that Host (buildReplayRequest, applyRequestEdit),
+// so another site on the same address answers it: another virtual host on
+// a CDN, say. A value that is not a plain host[:port] counts as another.
+func hostMoves(set []NameValue, rawURL string) bool {
+	for _, nv := range set {
+		if !strings.EqualFold(strings.TrimSpace(nv.Name), "Host") {
+			continue
+		}
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			return true
+		}
+		v := strings.TrimSpace(nv.Value)
+		hu, err := url.Parse(u.Scheme + "://" + v)
+		if err != nil || hu.Host != v || !sameOrigin(rawURL, hu.String()) {
+			return true
+		}
+	}
+	return false
+}
+
+// dropHost removes a captured Host header, unless the agent set Host
+// itself. The proxy lists a held request's Host first, and HAR imports may
+// carry one; sent with a url on another origin, it would override the new
+// url's host (buildReplayRequest, applyRequestEdit) and keep the old site.
+func dropHost(hd capture.Header, set []NameValue) capture.Header {
+	for _, nv := range set {
+		if strings.EqualFold(strings.TrimSpace(nv.Name), "Host") {
+			return hd
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(hd), func(kv [2]string) bool { return strings.EqualFold(kv[0], "Host") })
+}
+
 // dropSensitive removes the headers the redactor hides, except those the
 // agent set itself. Redaction keeps secrets from the agent; sending them
 // to an origin the agent picked would hand them over all the same.
@@ -605,6 +652,9 @@ func (h *handlers) dropSensitive(hd capture.Header, set []NameValue) (capture.He
 		}
 		out = append(out, kv)
 	}
+	// Captured headers come in map order; sort so the note reads the same
+	// every time.
+	slices.Sort(dropped)
 	return out, dropped
 }
 
@@ -779,7 +829,14 @@ func (h *handlers) release(ctx context.Context, _ *mcp.CallToolRequest, in Relea
 				return nil, HoldResult{}, err
 			}
 			hd := editHeaders(it.Headers, in.SetHeaders, in.RemoveHeaders)
-			if newOrigin && !sameOrigin(it.URL, in.URL) {
+			target := it.URL
+			if in.URL != "" {
+				target = in.URL
+				if !sameOrigin(it.URL, in.URL) {
+					hd = dropHost(hd, in.SetHeaders)
+				}
+			}
+			if newOrigin && !sameOrigin(it.URL, in.URL) || hostMoves(in.SetHeaders, target) {
 				hd, dropped = h.dropSensitive(hd, in.SetHeaders)
 			}
 			if len(in.SetHeaders) > 0 || len(in.RemoveHeaders) > 0 || len(dropped) > 0 {
@@ -882,9 +939,9 @@ func (h *handlers) maskRules(rules []RewriteRule) []RewriteRule {
 }
 
 // restoreRules puts the real values back where the agent sent a mask
-// unchanged: same rule id, same header name (and action type), and the
-// value is exactly what maskRules showed. Any other "[redacted]" is an
-// error rather than a literal value.
+// unchanged: same rule id, same header name (and action type and phase),
+// and the value is exactly what maskRules showed. Any other "[redacted]"
+// is an error rather than a literal value.
 func (h *handlers) restoreRules(in, cur []RewriteRule) error {
 	// Only a rule that still applies where it did may get its secrets
 	// back: same match (as shown, masks included) and the same URL
@@ -948,18 +1005,28 @@ func (h *handlers) restoreRules(in, cur []RewriteRule) error {
 			found := false
 			if old != nil {
 				for _, oa := range old.Actions {
-					if oa.Type == "set-header" && strings.EqualFold(oa.Name, a.Name) && h.maskOne(oa.Name, oa.Value) == a.Value {
+					if oa.Type == "set-header" && strings.EqualFold(oa.Name, a.Name) && actionPhase(oa) == actionPhase(*a) && h.maskOne(oa.Name, oa.Value) == a.Value {
 						a.Value, found = oa.Value, true
 						break
 					}
 				}
 			}
 			if !found {
-				return fmt.Errorf("rule %q: set-header %s has a %q value: masks are restored only for an existing rule with the same match, when no rule's rewrite-url or Host actions changed; give the real value", r.ID, a.Name, redacted)
+				return fmt.Errorf("rule %q: set-header %s has a %q value: masks are restored only for an existing rule with the same match and a set-header of that name in the same phase, when no rule's rewrite-url or Host actions changed; give the real value", r.ID, a.Name, redacted)
 			}
 		}
 	}
 	return nil
+}
+
+// actionPhase is a header action's phase as the server stores it (empty is
+// request). A request secret moved to the response phase would be sent to
+// every client the rule answers, so restoring compares it.
+func actionPhase(a RewriteAction) string {
+	if p := strings.ToLower(strings.TrimSpace(a.Phase)); p != "" {
+		return p
+	}
+	return "request"
 }
 
 // normMatch makes an absent and an empty header list compare equal.

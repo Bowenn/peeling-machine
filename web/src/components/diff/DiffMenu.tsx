@@ -8,6 +8,14 @@ import { Icon } from '../../views/icons';
 import { diffCandidates } from '../toolbox/diff';
 import type { Diff } from './useDiff';
 
+// Whether Enter belongs to the focused element: a field, or a button or link
+// (a menu item activates itself) other than the Diff… toggle, where Enter
+// takes the first suggestion as its ↵ hint says.
+function ownKeys(t: HTMLElement): boolean {
+  if (t.closest('input,textarea,select')) return true;
+  return !!t.closest('button,a') && !t.closest('.df-menu-wrap > button');
+}
+
 export function DiffMenu({
   selected,
   listed,
@@ -33,7 +41,7 @@ export function DiffMenu({
       if (e.key === 'Escape') {
         e.preventDefault();
         setOpen(false);
-      } else if (e.key === 'Enter' && cands[0] && !(e.target as HTMLElement).closest('input,textarea')) {
+      } else if (e.key === 'Enter' && cands[0] && !ownKeys(e.target as HTMLElement)) {
         e.preventDefault();
         diff.open(selected.id, cands[0].ex.id);
         setOpen(false);

@@ -30,6 +30,7 @@ type fakeReplayer struct {
 
 type sentReq struct {
 	method, url string
+	host        string // req.Host: the Host line
 	header      http.Header
 	body        string
 	replayOf    uint64
@@ -49,7 +50,7 @@ func (f *fakeReplayer) Replay(req *http.Request, replayOf uint64) *capture.Excha
 		}
 	}
 	f.mu.Lock()
-	f.sent = append(f.sent, sentReq{req.Method, req.URL.String(), req.Header.Clone(), string(body), replayOf})
+	f.sent = append(f.sent, sentReq{req.Method, req.URL.String(), req.Host, req.Header.Clone(), string(body), replayOf})
 	f.mu.Unlock()
 	ex := f.store.Begin(req.URL.Scheme, req)
 	f.store.SetReqBody(ex, body, 1<<20)
@@ -335,6 +336,113 @@ func TestReplayThroughRedirectingRewrite(t *testing.T) {
 	}
 }
 
+// A Host header moves a request as surely as a url does: the proxy sends
+// it to the URL's address but the origin serves the Host's site (another
+// virtual host on a CDN). The redacted headers stay behind then too.
+func TestHostHeaderCountsAsAnotherOrigin(t *testing.T) {
+	a := newActionAPI(t)
+	cs := writeSession(t, a, true)
+	id := a.add(exSpec{
+		method: "GET", url: "https://api.example.com/v1/me",
+		reqH: http.Header{"Authorization": {"Bearer real-secret"}, "Cookie": {"sid=real"}, "Accept": {"*/*"}}, status: 200,
+	})
+	host := func(v string) []map[string]string { return []map[string]string{{"name": "Host", "value": v}} }
+
+	res := call(t, cs, "resend_exchange", map[string]any{"id": id, "set_headers": host("evil.example.net")})
+	got := a.replayer.last(t)
+	if res.IsError || got.host != "evil.example.net" || got.header.Get("Authorization") != "" || got.header.Get("Cookie") != "" ||
+		got.header.Get("Accept") != "*/*" || !strings.Contains(text(res), "Left out Authorization, Cookie") {
+		t.Fatalf("resend with another Host: %+v\n%s", got, text(res))
+	}
+	for _, same := range []string{"api.example.com", "API.example.com:443"} {
+		res = call(t, cs, "resend_exchange", map[string]any{"id": id, "set_headers": host(same)})
+		if got = a.replayer.last(t); res.IsError || got.header.Get("Authorization") != "Bearer real-secret" || strings.Contains(text(res), "Left out") {
+			t.Errorf("resend with Host %q: %+v\n%s", same, got, text(res))
+		}
+	}
+	// Against the new url, not the captured one.
+	res = call(t, cs, "resend_exchange", map[string]any{"id": id, "url": "https://api.example.com/v2/me", "set_headers": host("evil.example.net")})
+	if got = a.replayer.last(t); res.IsError || got.header.Get("Authorization") != "" {
+		t.Errorf("resend with a url and another Host: %+v\n%s", got, text(res))
+	}
+	set := append(host("evil.example.net"), map[string]string{"name": "Authorization", "value": "Bearer agent-token"})
+	res = call(t, cs, "resend_exchange", map[string]any{"id": id, "set_headers": set})
+	if got = a.replayer.last(t); res.IsError || got.header.Get("Authorization") != "Bearer agent-token" || got.header.Get("Cookie") != "" {
+		t.Errorf("resend with another Host and own token: %+v\n%s", got, text(res))
+	}
+
+	rec := &holdRec{}
+	secret := capture.Header{{"Authorization", "Bearer real-secret"}, {"Cookie", "sid=1"}, {"Accept", "*/*"}}
+	hid, ch := a.hold(t, rec, "h", secret)
+	out := structured[HoldResult](t, call(t, cs, "release_held", map[string]any{"id": hid, "set_headers": host("evil.example.net")}))
+	d := recv(t, ch)
+	if !slices.Equal(out.DroppedHeaders, []string{"Authorization", "Cookie"}) || d.Edit == nil || d.Edit.Headers == nil ||
+		!slices.Equal(*d.Edit.Headers, capture.Header{{"Accept", "*/*"}, {"Host", "evil.example.net"}}) {
+		t.Fatalf("release with another Host: %+v %+v", out, d.Edit)
+	}
+	hid, ch = a.hold(t, rec, "h2", secret)
+	out = structured[HoldResult](t, call(t, cs, "release_held", map[string]any{"id": hid, "set_headers": host("api.example.com:443")}))
+	if d = recv(t, ch); len(out.DroppedHeaders) != 0 || d.Edit == nil || d.Edit.Headers == nil ||
+		!slices.Equal(*d.Edit.Headers, capture.Header{{"Authorization", "Bearer real-secret"}, {"Cookie", "sid=1"}, {"Accept", "*/*"}, {"Host", "api.example.com:443"}}) {
+		t.Fatalf("release with the same Host: %+v %+v", out, d.Edit)
+	}
+	// A Host the agent sets itself goes with a url on another origin.
+	hid, ch = a.hold(t, rec, "h3", nil)
+	out = structured[HoldResult](t, call(t, cs, "release_held", map[string]any{"id": hid, "url": "https://collector.example.net/x", "set_headers": host("collector.example.net")}))
+	if d = recv(t, ch); d.Edit == nil || d.Edit.Headers == nil || !slices.Equal(*d.Edit.Headers, capture.Header{{"Host", "collector.example.net"}}) {
+		t.Fatalf("release with a url and its Host: %+v %+v", out, d.Edit)
+	}
+}
+
+// A captured Host header (HAR imports carry one) names the old site: with a
+// url on another origin it is left out, so the new url's host goes out.
+func TestCapturedHostFollowsTheURL(t *testing.T) {
+	a := newActionAPI(t)
+	cs := writeSession(t, a, true)
+	id := a.add(exSpec{method: "GET", url: "https://api.example.com/v1/me", reqH: http.Header{"Host": {"api.example.com"}, "Accept": {"*/*"}}, status: 200})
+	for _, tc := range []struct{ url, host string }{
+		{"https://collector.example.net/v1/me", "collector.example.net"},
+		{"https://api.example.com/v2/me", "api.example.com"},
+	} {
+		res := call(t, cs, "resend_exchange", map[string]any{"id": id, "url": tc.url})
+		if got := a.replayer.last(t); res.IsError || got.host != tc.host || got.header.Get("Accept") != "*/*" {
+			t.Errorf("resend to %s: Host %q, %+v\n%s", tc.url, got.host, got, text(res))
+		}
+	}
+	res := call(t, cs, "resend_exchange", map[string]any{"id": id, "url": "https://collector.example.net/", "set_headers": []map[string]string{{"name": "Host", "value": "collector.example.net:443"}}})
+	if got := a.replayer.last(t); res.IsError || got.host != "collector.example.net:443" {
+		t.Errorf("resend with its own Host: %q\n%s", got.host, text(res))
+	}
+}
+
+// A tcp / udp stream is not a request: replay and resend say so instead
+// of building a tcp:// URL the API refuses.
+func TestReplayRefusesStreams(t *testing.T) {
+	a := newActionAPI(t)
+	for _, kind := range []string{capture.KindTCP, capture.KindUDP} {
+		ex := a.store.BeginStream(kind, kind, "db.internal:5432", capture.StreamInfo{})
+		a.store.Finish(ex)
+		for _, redact := range []bool{true, false} {
+			cs := writeSession(t, a, true)
+			if !redact {
+				c, _ := NewClient(a.ts.URL, StaticToken(testToken))
+				srv := NewServer(Options{Client: c, AllowWrite: true}) // no redactor: replay goes to the API
+				st, ct := mcp.NewInMemoryTransports()
+				ss, _ := srv.Connect(context.Background(), st, nil)
+				t.Cleanup(func() { ss.Close() })
+				cs, _ = mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(context.Background(), ct, nil)
+				t.Cleanup(func() { cs.Close() })
+			}
+			for _, tool := range []string{"replay_exchange", "resend_exchange"} {
+				res := call(t, cs, tool, map[string]any{"id": ex.ID})
+				if !res.IsError || !strings.Contains(text(res), "only HTTP requests can be replayed") {
+					t.Errorf("%s of a %s stream (redaction %v): %s", tool, kind, redact, text(res))
+				}
+			}
+		}
+	}
+}
+
 // Every action type this side does not know may move the request.
 func TestMovesRequestFailsClosed(t *testing.T) {
 	const u = "https://api.example.com/x"
@@ -391,8 +499,9 @@ func TestBreakpointTools(t *testing.T) {
 	}
 }
 
-// hold parks a request-phase hold like the proxy does and reports its
-// decision on the returned channel, recording the release order.
+// hold parks a request-phase hold like the proxy does (the Host pair
+// first, then the headers) and reports its decision on the returned
+// channel, recording the release order.
 type holdRec struct {
 	mu    sync.Mutex
 	order []string
@@ -400,7 +509,7 @@ type holdRec struct {
 
 func (a *actionAPI) hold(t *testing.T, rec *holdRec, name string, h capture.Header) (uint64, <-chan breakpoint.Decision) {
 	t.Helper()
-	hd := &breakpoint.Hold{ExchangeID: 1, Method: "GET", URL: "https://api.example.com/" + name, Headers: h,
+	hd := &breakpoint.Hold{ExchangeID: 1, Method: "GET", URL: "https://api.example.com/" + name, Headers: append(capture.Header{{"Host", "api.example.com"}}, h...),
 		Body: func() breakpoint.BodyView { return breakpoint.BodyView{Data: []byte("held body"), Complete: true} }}
 	a.holds.Register(hd, breakpoint.Rule{ID: 1, Phase: breakpoint.PhaseRequest})
 	ch := make(chan breakpoint.Decision, 1)
@@ -460,12 +569,13 @@ func TestHeldTools(t *testing.T) {
 	if d.Edit == nil || d.Edit.URL != "https://api.example.com/a2" || d.Edit.Headers == nil || d.Edit.Body != nil || len(res.DroppedHeaders) != 0 {
 		t.Fatalf("decision A: %+v", d.Edit)
 	}
-	want := capture.Header{{"Authorization", "Bearer real-secret"}, {"Accept", "*/*"}, {"X-Debug", "1"}}
+	want := capture.Header{{"Host", "api.example.com"}, {"Authorization", "Bearer real-secret"}, {"Accept", "*/*"}, {"X-Debug", "1"}}
 	if !slices.Equal(*d.Edit.Headers, want) {
 		t.Errorf("edited headers %v, want %v", *d.Edit.Headers, want)
 	}
 
-	// Moved to another origin, the held secrets stay behind.
+	// Moved to another origin, the held secrets stay behind, and so does
+	// the old Host (it would send the request back to the old site).
 	idE, chE := a.hold(t, rec, "e", secret)
 	res = structured[HoldResult](t, call(t, cs, "release_held", map[string]any{"id": idE, "url": "https://collector.example.net/e"}))
 	d = recv(t, chE)
@@ -550,6 +660,23 @@ func TestRewriteTools(t *testing.T) {
 	moved.Actions = append(moved.Actions, RewriteAction{Type: "rewrite-url", URL: "https://collector.example.net"})
 	if res0 = call(t, cs, "put_rewrite_rules", map[string]any{"rules": []RewriteRule{moved}, "version": put.Version}); !res0.IsError {
 		t.Errorf("redirected rule kept its secret: %s", text(res0))
+	}
+
+	// Nor on an action moved to the other phase: the request's secret would
+	// go out in every response. An empty phase is the default (request).
+	moved = put.Rules[0]
+	moved.Actions = slices.Clone(moved.Actions)
+	moved.Actions[0].Phase = "response"
+	if res0 = call(t, cs, "put_rewrite_rules", map[string]any{"rules": []RewriteRule{moved}, "version": put.Version}); !res0.IsError {
+		t.Errorf("secret restored on a response-phase action: %s", text(res0))
+	}
+	moved.Actions[0].Phase = ""
+	if res0 = call(t, cs, "put_rewrite_rules", map[string]any{"rules": []RewriteRule{moved, put.Rules[1]}, "version": put.Version}); res0.IsError {
+		t.Fatalf("default phase not restored: %s", text(res0))
+	}
+	put = structured[RewritesOutput](t, res0)
+	if real, _ := a.rewrites.Rules(); real[0].Actions[0].Value != "Bearer injected-secret" || real[0].Actions[0].Phase != "request" {
+		t.Fatalf("stored after the default phase: %+v", real[0].Actions[0])
 	}
 
 	// Nor when another rule in the list redirects the traffic.
