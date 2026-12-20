@@ -17,6 +17,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/url"
@@ -40,6 +41,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "record" {
+		os.Exit(runRecord(os.Args[2:], osRecordIO()))
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
@@ -210,14 +214,14 @@ func protocolsDesc(m *decode.Manager) string {
 // warnNonLoopback prints a WARN: banner for every listener bound beyond
 // loopback. That is an explicit opt-in (for phones or other machines on the
 // LAN), and the user should know what it exposes.
-func warnNonLoopback(cfg config.Config, token string) {
+func warnNonLoopback(w io.Writer, cfg config.Config, token string) {
 	if !config.IsLoopbackAddr(cfg.ProxyAddr) {
-		fmt.Fprintf(os.Stderr, "WARN: proxy listening on %s, beyond loopback. Anyone who can reach it can use it as an open HTTP / SOCKS5 proxy, and their traffic is captured.\n", cfg.ProxyAddr)
+		fmt.Fprintf(w, "WARN: proxy listening on %s, beyond loopback. Anyone who can reach it can use it as an open HTTP / SOCKS5 proxy, and their traffic is captured.\n", cfg.ProxyAddr)
 	}
-	if !config.IsLoopbackAddr(cfg.APIAddr) {
-		fmt.Fprintf(os.Stderr, "WARN: API listening on %s, beyond loopback. It serves decrypted traffic; other devices need the API token.\n", cfg.APIAddr)
+	if cfg.APIAddr != "" && !config.IsLoopbackAddr(cfg.APIAddr) {
+		fmt.Fprintf(w, "WARN: API listening on %s, beyond loopback. It serves decrypted traffic; other devices need the API token.\n", cfg.APIAddr)
 		for _, u := range lanGUIURLs(cfg.APIAddr, token) {
-			fmt.Fprintf(os.Stderr, "      open on another device: %s\n", u)
+			fmt.Fprintf(w, "      open on another device: %s\n", u)
 		}
 	}
 }

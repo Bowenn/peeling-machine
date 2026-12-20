@@ -39,6 +39,12 @@ type headlessOpts struct {
 	noAPI bool
 	// summary: counts by status to stderr when the instance stops.
 	summary bool
+
+	// stderr gets the warnings and the summary (default os.Stderr).
+	stderr io.Writer
+	// upstream replaces the upstream the flags describe (tests: an origin
+	// with its own certificate). It is still wrapped by GuardSelf.
+	upstream transport.RoundTripper
 }
 
 // proxyFlags defines the flags of a proxy instance (run and record).
@@ -98,6 +104,9 @@ func startInstance(cfg config.Config, o headlessOpts, logger *slog.Logger) (in *
 	if cfg.BodyCap < 0 {
 		return nil, errors.New("--body-cap must not be negative")
 	}
+	if o.stderr == nil {
+		o.stderr = os.Stderr
+	}
 	in = &instance{cfg: cfg, opts: o, logger: logger}
 	defer func() {
 		if err != nil {
@@ -142,9 +151,11 @@ func startInstance(cfg config.Config, o headlessOpts, logger *slog.Logger) (in *
 		in.cfg.APIAddr = ""
 	}
 
-	upstream, upstreamKind, err := buildUpstream(in.cfg, logger)
-	if err != nil {
-		return in, fmt.Errorf("upstream: %w", err)
+	upstream, upstreamKind, err := o.upstream, "given", error(nil)
+	if upstream == nil {
+		if upstream, upstreamKind, err = buildUpstream(in.cfg, logger); err != nil {
+			return in, fmt.Errorf("upstream: %w", err)
+		}
 	}
 	// Never forward to our own listeners: the API trusts loopback peers with
 	// the GUI cookie, and proxied requests arrive from loopback.
@@ -207,7 +218,7 @@ func startInstance(cfg config.Config, o headlessOpts, logger *slog.Logger) (in *
 	}
 	in.addrs = proxyenv.NewAddrs(in.cfg.ProxyAddr, in.cfg.APIAddr, in.cfg.CADir, in.ca.CertPath(), bundle, api.TokenPath(in.cfg.CADir))
 
-	warnNonLoopback(in.cfg, in.token)
+	warnNonLoopback(o.stderr, in.cfg, in.token)
 	attrs := []any{"proxy", in.cfg.ProxyAddr + " (http, socks5)"}
 	if in.api != nil {
 		attrs = append(attrs, "api", in.cfg.APIAddr, "gui", in.addrs.APIURL+"/", "token", api.TokenPath(in.cfg.CADir))
@@ -285,9 +296,9 @@ func (in *instance) stop() error {
 	if in.opts.summary {
 		line := summarize(in.store)
 		if in.opts.harPath != "" && harErr == nil {
-			line += fmt.Sprintf("; HAR %s (%d entries)", in.opts.harPath, st.Entries)
+			line += fmt.Sprintf("; HAR %s (%s)", in.opts.harPath, plural(st.Entries, "entry", "entries"))
 		}
-		fmt.Fprintln(os.Stderr, "peeling-machine: "+line)
+		fmt.Fprintln(in.opts.stderr, "peeling-machine: "+line)
 	}
 	in.close()
 	return harErr
@@ -378,12 +389,16 @@ func summarize(store capture.Store) string {
 			parts = append(parts, fmt.Sprintf("%d %s", kinds[k], k))
 		}
 	}
-	line := fmt.Sprintf("%d exchanges", total)
-	if total == 1 {
-		line = "1 exchange"
-	}
+	line := plural(total, "exchange", "exchanges")
 	if len(parts) > 0 {
 		line += " (" + strings.Join(parts, ", ") + ")"
 	}
 	return line
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
