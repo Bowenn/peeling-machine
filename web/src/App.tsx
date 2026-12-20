@@ -15,7 +15,7 @@ import { ShortcutRail } from './components/shortcuts/ShortcutRail';
 import { ShortcutEditor } from './components/shortcuts/ShortcutEditor';
 import { CheatSheet, ManageShortcuts } from './components/shortcuts/ShortcutModals';
 import { ShortcutsContext, useShortcuts } from './components/shortcuts/useShortcuts';
-import { isEditableTarget } from './components/shortcuts/keys';
+import { isEditableTarget, modalOpen } from './components/shortcuts/keys';
 import { DiffTagsContext } from './views/diffTags';
 import { useHoldQueue } from './components/breakpoints/useHoldQueue';
 import { RulesPanel } from './components/rules/RulesPanel';
@@ -141,7 +141,7 @@ export function App() {
         return;
       }
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) return;
-      if (document.querySelector('.modal-backdrop')) return;
+      if (modalOpen()) return;
       if (e.key === '?') k.sc.setCheatOpen(true);
       else if (e.key === 't') k.toggleTab('tools');
       else if (e.key === 'd' && k.selectedId != null) {
