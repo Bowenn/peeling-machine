@@ -11,6 +11,12 @@ describe('redact', () => {
     expect(redact(`the token is ${tok}.`, [tok])).toBe('the token is ***.');
   });
 
+  it('masks credentials in URLs', () => {
+    expect(redact('run --upstream-http http://me:s3cret@corp:3128 --x')).toBe('run --upstream-http http://***@corp:3128 --x');
+    expect(redact('socks5h://u:p@h:1080')).toBe('socks5h://***@h:1080');
+    expect(redact('http://user@host/ and a@b.c')).toBe('http://user@host/ and a@b.c');
+  });
+
   it('leaves ordinary lines alone', () => {
     const l = 'time=… level=INFO msg="peeling-machine starting" proxy=127.0.0.1:53211';
     expect(redact(l, [tok])).toBe(l);

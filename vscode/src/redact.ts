@@ -1,7 +1,8 @@
 // What goes into the output channel. The instance prints token links only
 // on a terminal (its stderr here is a pipe), so this is a second line of
 // defence: the token itself, `token=` query values and bearer headers are
-// masked in anything logged. No vscode import: unit-tested with vitest.
+// masked in anything logged, and so are credentials in URLs. No vscode
+// import: unit-tested with vitest.
 
 const mask = '***';
 
@@ -13,7 +14,9 @@ export function redact(text: string, tokens: readonly string[] = []): string {
   return out
     .replace(/([?&]token=)[^&\s"'#]+/gi, `$1${mask}`)
     .replace(/(\bBearer\s+)[A-Za-z0-9._~+/=-]+/gi, `$1${mask}`)
-    .replace(/(PEELING_MACHINE_API_TOKEN=)\S+/g, `$1${mask}`);
+    .replace(/(PEELING_MACHINE_API_TOKEN=)\S+/g, `$1${mask}`)
+    // Credentials in a URL (--upstream-http http://user:pass@proxy:3128 in extraArgs).
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]*:[^\s/@]*@/gi, `$1${mask}@`);
 }
 
 /** LineBuffer splits a process's output into whole lines for the log. */
