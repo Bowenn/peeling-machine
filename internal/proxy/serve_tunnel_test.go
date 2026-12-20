@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/bowen/peeling-machine/internal/breakpoint"
+	"github.com/bowen/peeling-machine/internal/capture"
 )
 
 // rawClient is a hand-driven client connection through the proxy: either a
@@ -261,6 +262,42 @@ func TestResponseEditToBodilessStatus(t *testing.T) {
 			if ex.Status != status || len(ex.RespBody) != 0 {
 				t.Fatalf("capture: %d %q", ex.Status, ex.RespBody)
 			}
+		}
+	})
+}
+
+// Moving a held request to another host while editing its headers sends it
+// with the new Host: the held header list still carries the old one.
+func TestRequestEditURLToAnotherHost(t *testing.T) {
+	forBoth(t, func(t *testing.T, tlsOrigin bool) {
+		o1 := newRecordingOrigin(t, tlsOrigin)
+		o2 := headerOrigin(tlsOrigin)
+		t.Cleanup(o2.Close)
+		r := newHoldRig(t, o1.Server, time.Minute)
+		r.rule(t, breakpoint.Rule{Phase: breakpoint.PhaseRequest, Path: "/a"})
+		ch := r.get(r.client(), "GET", o1.URL+"/a", "")
+		item := r.waitHeld(t, 1)[0]
+		full, _ := r.bp.Get(item.ID)
+		hdr := append(capture.Header{}, full.Headers...)
+		hdr = append(hdr, [2]string{"X-Debug", "1"})
+		if _, err := r.bp.Release(item.ID, &breakpoint.Edit{URL: o2.URL + "/b", Headers: &hdr}); err != nil {
+			t.Fatal(err)
+		}
+		g := recv(t, ch)
+		o2u, _ := url.Parse(o2.URL)
+		if g.err != nil || g.header.Get("X-Seen-Host") != o2u.Host || g.header.Get("X-Seen-Debug") != "1" {
+			t.Fatalf("response: %+v", g)
+		}
+
+		// A Host other than the old one is an explicit override and wins.
+		ch = r.get(r.client(), "GET", o1.URL+"/a", "")
+		item = r.waitHeld(t, 1)[0]
+		hdr = capture.Header{{"Host", "override.test"}}
+		if _, err := r.bp.Release(item.ID, &breakpoint.Edit{URL: o2.URL + "/b", Headers: &hdr}); err != nil {
+			t.Fatal(err)
+		}
+		if g := recv(t, ch); g.err != nil || g.header.Get("X-Seen-Host") != "override.test" {
+			t.Fatalf("override: %+v", g)
 		}
 	})
 }

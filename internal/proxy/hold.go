@@ -168,7 +168,8 @@ func holdInfo(h *breakpoint.Hold) capture.HoldInfo {
 }
 
 // applyRequestEdit applies a validated edit to req. Headers replace the
-// header set (a Host pair sets req.Host; Content-Length and
+// header set (a Host pair sets req.Host, unless the URL moved the request
+// to another host and the pair still names the old one; Content-Length and
 // Transfer-Encoding are dropped since the body decides them), then
 // hop-by-hop headers are stripped again. It returns the scheme and, when the
 // body was replaced, the new body for the capture.
@@ -176,10 +177,12 @@ func applyRequestEdit(req *http.Request, e *breakpoint.Edit, upgrade bool) (stri
 	if e.Method != "" {
 		req.Method = e.Method
 	}
+	oldHost, moved := req.Host, false
 	if e.URL != "" {
 		if u, err := url.Parse(e.URL); err == nil { // validated by the manager
 			req.URL = u
 			req.Host = u.Host
+			moved = !strings.EqualFold(u.Host, oldHost)
 		}
 	}
 	if e.Headers != nil {
@@ -187,7 +190,12 @@ func applyRequestEdit(req *http.Request, e *breakpoint.Edit, upgrade bool) (stri
 		for _, kv := range *e.Headers {
 			switch strings.ToLower(kv[0]) {
 			case "host":
-				req.Host = kv[1]
+				// The held headers list the Host the request had; once the
+				// URL names another host, that stale pair must not send
+				// the request back. A different value is an override.
+				if !moved || !strings.EqualFold(kv[1], oldHost) {
+					req.Host = kv[1]
+				}
 			case "content-length", "transfer-encoding":
 			default:
 				h.Add(kv[0], kv[1])
