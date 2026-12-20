@@ -5,6 +5,7 @@ import { kindLabel } from '../stream';
 import { StreamView } from './stream/StreamView';
 import { ApiError, replayExchange } from '../api';
 import { useDecodedBodies } from '../useDecodedBodies';
+import { useDecodedFrames } from '../useDecodedFrames';
 import { useNow } from '../useNow';
 import { BodyViewer } from './viewers/BodyViewer';
 import { CopyCurlButton } from './CopyCurlButton';
@@ -291,6 +292,7 @@ function StreamDetail({
 }) {
   const kind = kindOf(exchange);
   const s = exchange.stream;
+  const frames = useDecodedFrames(exchange);
   return (
     <div className="detail">
       <div className="detail-header">
@@ -330,7 +332,15 @@ function StreamDetail({
           )}
         </div>
       </div>
-      <StreamView key={exchange.id} exchange={exchange} live={live} loading={bodiesLoading} loadError={bodiesError} />
+      {frames.error && <div className="viewer-notice warn st-notice">Decoded frames not available: {frames.error}</div>}
+      <StreamView
+        key={exchange.id}
+        exchange={exchange}
+        live={live}
+        loading={bodiesLoading}
+        loadError={bodiesError}
+        decoded={frames.data}
+      />
     </div>
   );
 }
