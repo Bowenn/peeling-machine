@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"time"
@@ -55,28 +56,79 @@ func (s *Server) exportHAR(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	ids, streams, err := s.matchingIDs(q)
+	e, err := planHAR(s.Store, q)
 	if err != nil {
 		http.Error(w, "search: "+err.Error(), http.StatusInternalServerError)
 		return
-	}
-	slices.Reverse(ids) // oldest first
-	comment := ""
-	if streams > 0 {
-		comment = fmt.Sprintf("%d raw TCP / UDP exchanges matched and are not in this file: HAR describes HTTP", streams)
 	}
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition",
 		fmt.Sprintf(`attachment; filename="peeling-machine-%s.har"`, time.Now().Format("20060102-150405")))
-	w.Header().Set("X-Total-Count", fmt.Sprint(len(ids)))
-	if streams > 0 {
-		w.Header().Set("X-Skipped-Count", fmt.Sprint(streams))
+	w.Header().Set("X-Total-Count", fmt.Sprint(len(e.ids)))
+	if e.skipped > 0 {
+		w.Header().Set("X-Skipped-Count", fmt.Sprint(e.skipped))
+	}
+	if _, err := e.write(w); errors.Is(err, ErrHARStore) {
+		// The headers are out: break the response rather than end it as a
+		// valid but incomplete file.
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// ErrHARStore is wrapped by WriteHAR's error when the store failed part
+// way: what was written is not a complete file.
+var ErrHARStore = errors.New("har export: store search failed")
+
+// HARStats says what WriteHAR wrote.
+type HARStats struct {
+	Entries int // exchanges written
+	// Skipped counts the raw TCP / UDP exchanges that matched: HAR has no
+	// entry for them.
+	Skipped int
+}
+
+// WriteHAR writes the exchanges q matches to w as a HAR file, oldest first:
+// the body of GET /api/export.har, for callers without an HTTP request
+// (the record command, a HAR written on shutdown).
+func WriteHAR(w io.Writer, store capture.Store, q capture.Query) (HARStats, error) {
+	e, err := planHAR(store, q)
+	if err != nil {
+		return HARStats{}, fmt.Errorf("%w: %w", ErrHARStore, err)
+	}
+	n, err := e.write(w)
+	return HARStats{Entries: n, Skipped: e.skipped}, err
+}
+
+// harExport is an export whose matching ids are known (the first pass).
+type harExport struct {
+	store   capture.Store
+	q       capture.Query
+	ids     []uint64 // oldest first
+	skipped int
+}
+
+func planHAR(store capture.Store, q capture.Query) (*harExport, error) {
+	ids, streams, err := matchingIDs(store, q)
+	if err != nil {
+		return nil, err
+	}
+	slices.Reverse(ids) // oldest first
+	return &harExport{store: store, q: q, ids: ids, skipped: streams}, nil
+}
+
+// write is the second pass: the exchanges, a chunk at a time. It returns
+// how many entries it wrote; a store error wraps ErrHARStore.
+func (e *harExport) write(w io.Writer) (int, error) {
+	comment := ""
+	if e.skipped > 0 {
+		comment = fmt.Sprintf("%d raw TCP / UDP exchanges matched and are not in this file: HAR describes HTTP", e.skipped)
 	}
 	hw, err := har.NewWriter(w, Creator, comment)
 	if err != nil {
-		return
+		return 0, err
 	}
+	ids := e.ids
 	for len(ids) > 0 {
 		chunk := ids[:min(harChunk, len(ids))]
 		ids = ids[len(chunk):]
@@ -84,35 +136,33 @@ func (s *Server) exportHAR(w http.ResponseWriter, r *http.Request) {
 		for _, id := range chunk {
 			want[id] = true
 		}
-		page, err := s.Store.Search(capture.Query{
-			Filter:   q.Filter,
-			Now:      q.Now,
+		page, err := e.store.Search(capture.Query{
+			Filter:   e.q.Filter,
+			Now:      e.q.Now,
 			AfterID:  chunk[0] - 1,
 			BeforeID: chunk[len(chunk)-1] + 1,
 		})
 		if err != nil {
-			// The headers are out: break the response rather than end it
-			// as a valid but incomplete file.
-			panic(http.ErrAbortHandler)
+			return hw.Count(), fmt.Errorf("%w: %w", ErrHARStore, err)
 		}
 		for i := len(page.Exchanges) - 1; i >= 0; i-- {
 			ex := page.Exchanges[i]
 			if !want[ex.ID] {
 				continue
 			}
-			e := har.FromExchange(ex)
-			if err := hw.Write(&e); err != nil {
-				return
+			entry := har.FromExchange(ex)
+			if err := hw.Write(&entry); err != nil {
+				return hw.Count(), err
 			}
 		}
 	}
-	_ = hw.Close()
+	return hw.Count(), hw.Close()
 }
 
 // matchingIDs is export's first pass: every id q matches (q.Limit caps
 // it to the newest), newest first, leaving out the exchanges HAR cannot
 // hold (tcp, udp), which it counts.
-func (s *Server) matchingIDs(q capture.Query) ([]uint64, int, error) {
+func matchingIDs(store capture.Store, q capture.Query) ([]uint64, int, error) {
 	var ids []uint64
 	streams := 0
 	before := q.BeforeID
@@ -121,7 +171,7 @@ func (s *Server) matchingIDs(q capture.Query) ([]uint64, int, error) {
 		if q.Limit > 0 {
 			n = min(n, q.Limit-len(ids))
 		}
-		page, err := s.Store.Search(capture.Query{
+		page, err := store.Search(capture.Query{
 			Filter: q.Filter, Now: q.Now, BeforeID: before, AfterID: q.AfterID, Limit: n, NoBodies: true,
 		})
 		if err != nil {
