@@ -55,7 +55,7 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 7 | ✅ **B2** Richer filters + saved searches | |
 | 8 | ✅ **B3** Alternate views (designed in Claude Design first) | |
 | 9 | ✅ **A4** SQLite persistence | Pays off once there is a lot of history to search |
-| 10 | ✅ **B2b** History search: server-side search + "load older" in the GUI | Finishes B2 now that A4 can search the whole history; the GUI still sees only the newest 500 |
+| 10 | ✅ **B2b** History search: server-side search + "load older" in the GUI | Finishes B2 now that A4 can search the whole history; until then the GUI saw only the newest 500 |
 | 11 | ✅ **C2** HAR import/export, copy as cURL, MCP actions | |
 | 12 | ✅ **B4** Toolbox + custom shortcut buttons | Needs the actions from A1–A3 to exist |
 | 13 | ✅ **A5** Inbound SOCKS5 + raw TCP/UDP streams | |
@@ -85,7 +85,8 @@ API has no authentication. Fix that before the tracks add more consumers.
   in that session; document it in `docs/api.md`.
 - Fix the data race in `TestWatchedRulesPoll` (`go test -race ./...` must pass)
   and add `-race` to the testing conventions in `CLAUDE.md`.
-- Fix the doc drift listed in `docs/walkthrough/07-infra-decisions.md`
+- Fix the doc drift listed in `docs/walkthrough/07-infra-decisions.md` (the
+  walkthrough is local only, excluded from git)
   ("过期或冲突的条目"), in particular: header ordering in `docs/api.md`, the
   `web/dist` stub, the Go version in README, `.pem` vs `.crt` CA filename,
   and the stale "Out of scope" list in `docs/api.md`.
@@ -143,8 +144,8 @@ conditions.
   "release in this order" action, paused badge in the list.
 
 **Files:** `internal/proxy` (pause/resume plumbing), `internal/api/breakpoints.go`
-*(new)* + tests, `web/src/components/BreakpointsPanel.tsx`, `HoldQueue.tsx`
-*(new)*, `docs/api.md`.
+*(new)* + tests, `web/src/components/breakpoints/` (`BreakpointsPanel.tsx`,
+`HoldQueue.tsx`) *(new)*, `docs/api.md`.
 
 ### A3 — Rewrite rules + throttling
 
@@ -164,7 +165,7 @@ streaming.
   and quick on/off toggles for throttle profiles.
 
 **Files:** `internal/rewrite/` *(new)*, `internal/proxy`, `internal/api`,
-`web/src/components/RulesPanel.tsx` *(new)*, `docs/rewrites.md` *(new)*.
+`web/src/components/rules/RulesPanel.tsx` *(new)*, `docs/rewrites.md` *(new)*.
 
 ### A4 — Persistent capture store (SQLite)
 
@@ -311,7 +312,8 @@ The remainder of B2, unblocked by A4.
   a saved filter, toggle a throttle profile, toggle a breakpoint, clear.
 - Shortcut config persisted (localStorage first, server-side later as in B2).
 
-**Files:** `web/src/components/Toolbox.tsx`, `ShortcutBar.tsx` *(new)*.
+**Files:** `web/src/components/toolbox/`, `web/src/components/diff/`,
+`web/src/components/shortcuts/` *(new)*.
 
 ### B5 — Phone pairing page
 
@@ -373,9 +375,10 @@ Scoped to a web page only (no companion native app), per decision on 2026-04-23.
 Gaps the item sessions left on purpose. Small ones get picked up next to
 related work; bigger ones become items.
 
-- **A2/A3, client gone inside HTTPS tunnels:** holds, delays and throttle waits
-  don't notice a client that leaves inside a CONNECT tunnel; only timeouts end
-  them.
+- **A2/A3, client gone inside tunnels:** holds, delays and throttle waits
+  don't notice a client that leaves inside a CONNECT tunnel (HTTPS or plain
+  HTTP) or a SOCKS5 connection; only timeouts end them, and a request-phase
+  hold that times out still sends the request upstream.
 - **A2:** breakpoint rules are in memory only; no staged edits inside an
   ordered batch release.
 - **A3:** rules match only the request (no response status / content type, no
@@ -414,7 +417,8 @@ related work; bigger ones become items.
 
 ## Shipped
 
-Details live in `CLAUDE.md` (architecture) and `docs/walkthrough/` (history).
+Details live in `CLAUDE.md` (architecture) and `docs/walkthrough/` (history;
+a local, untracked walkthrough in Chinese, excluded from git).
 
 | Phase | Commit | What shipped |
 | --- | --- | --- |
@@ -431,10 +435,11 @@ Details live in `CLAUDE.md` (architecture) and `docs/walkthrough/` (history).
 | A2 — Breakpoints + hold queue | PR #6 (`36c5617`) | `internal/breakpoint` rules pause requests before upstream and/or responses before the client; `/api/breakpoints` CRUD, `/api/held` with edit / release / abort and ordered batch release; `state:"held"`, `--hold-timeout` (default 2 min); breakpoints drawer, hold queue and held badges in the GUI. |
 | A3 — Rewrite rules + throttling | PR #9 (`10b4161`) | `internal/rewrite` rules (match on method / host / path / headers) with `set-header`, `remove-header`, `rewrite-url`, `delay`, `bandwidth`, `return-status`, `mock-body`; `--rewrites` file hot-reloaded through the shared `internal/filewatch`; rewrites run before breakpoints at each pause point; `GET/PUT /api/rewrites` with a `version` check; `rewrites` field on exchanges; GUI ⇄ Rules panel with throttle profiles. Schema in `docs/rewrites.md`. |
 | B2 — Filters + saved searches | PR #8 (`0c42a44`) | Filter bar with chips and a typed query (`host:*.api.dev status:5xx`) that share the MCP filter's field names, filter kept in `?q=` so views are shareable links, recent and named saved filters in `localStorage`, Vitest added to the GUI. Client-side only until A4. |
-| A4 — SQLite capture store | PR #11 (`2d44598`) | `capture.Store` interface with `RingStore` and `SQLiteStore` (`modernc.org/sqlite`, no CGO); in-flight exchanges stay in memory and finished ones go through a bounded write queue (drop-oldest, counted), so the proxy never waits on disk; `--store`, `--store-path`, `--store-max-rows`, `--store-max-age`; DB file 0600; one `capture.Filter` shared by the API, MCP and the GUI's `toServerFilter`; `GET /api/exchanges` filter params, `before_id` / `after_id` paging and `total`. GUI "load older" not done yet. |
+| A4 — SQLite capture store | PR #11 (`2d44598`) | `capture.Store` interface with `RingStore` and `SQLiteStore` (`modernc.org/sqlite`, no CGO); in-flight exchanges stay in memory and finished ones go through a bounded write queue (drop-oldest, counted), so the proxy never waits on disk; `--store`, `--store-path`, `--store-max-rows`, `--store-max-age`; DB file 0600; one `capture.Filter` shared by the API, MCP and the GUI's `toServerFilter`; `GET /api/exchanges` filter params, `before_id` / `after_id` paging and `total`. GUI "load older" not done yet (shipped in B2b). |
 | B3 — Alternate views | PR #12 (`03683d6`), follow-ups PR #14 (`4bbadf5`) | View switcher with List, Timeline (lanes per host, compressible gaps, held / in-flight bars) and Domains (host → path tree with counts and error badges), designed in Claude Design; all views share B2's filtered list and the selection. Follow-ups: held / in-flight exchanges kept past the 1000 cap, response-phase hold drawing, re-closable gaps, "hidden by the current filter" note. |
 | Fix — SSE subscribe race + hygiene | PR #13 (`e87430f`) | Stream handlers subscribe before flushing headers; GUI backfill waits for the stream to open and merges in id order; gofmt; `*.tsbuildinfo` untracked. |
 | C2 — HAR, copy as cURL, MCP write tools | PR #15 (`7c005fc`) | `GET /api/export.har` (same filter params as the list) and `POST /api/import.har` (fresh ids through the store's queue, marked imported); Copy as cURL plus Export / Import HAR in the GUI; MCP write tools (replay, edit & resend, breakpoints, hold queue incl. ordered release, rewrite rules with the `version` check) listed only with `--mcp-allow-write`, results redacted like reads. |
+| Fix — C2 security | PR #17 (`7224205`) | Copy as cURL sends text bodies with `--data-raw`, so a body starting with `@` no longer makes curl read a local file; MCP replays and resends keep masked headers out of requests that a rewrite rule may send to another origin. |
 | B2b — History search | PR #16 (`c5caa5e`) | `capture.Filter` widened (status lists and ranges, `state`, `has_body`) in both stores and the MCP tools; "load older" in all three views pages the saved history with the current filter and shows `total`; list and paging use `bodies=0`, the detail pane loads bodies on demand. |
 | B4 — Toolbox + shortcut buttons | PR #18 (`33105f3`) | Tools tab in the drawer (codecs, JWT decode, timestamps, values found in the selected exchange, in-context decode chips); diff of two exchanges in the detail pane (split / unified, volatile headers ignored); shortcut buttons in the filter bar bound to replay, saved filters, throttle profiles, breakpoints and clear, with checked key bindings. GUI only. |
 | A5 — Inbound SOCKS5 + raw streams | PR #19 (`7a2232a`) | SOCKS5 sniffed on the proxy port (first byte `0x05`); CONNECT tunnels routed by their first bytes (TLS → MITM, HTTP → HTTP path, else raw `tcp`, also server-speaks-first); `UDP ASSOCIATE` flows; exchanges gain `kind` (`http` / `ws` / `tcp` / `udp`) and capped messages (`--message-cap`), incl. WebSocket frames (permessage-deflate inflated, bounded); `--tls-passthrough` / `--tls-passthrough-file`; SQLite schema v2 upgraded in place; HAR keeps WebSocket messages, skips tcp / udp; MCP and GUI message views, kind filter. |
