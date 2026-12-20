@@ -59,7 +59,7 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 11 | ✅ **C2** HAR import/export, copy as cURL, MCP actions | |
 | 12 | ✅ **B4** Toolbox + custom shortcut buttons | Needs the actions from A1–A3 to exist |
 | 13 | ✅ **A5** Inbound SOCKS5 + raw TCP/UDP streams | |
-| 14 | **A6** JSON-defined protocol decoders | Builds on A5's raw streams |
+| 14 | ✅ **A6** JSON-defined protocol decoders | Builds on A5's raw streams |
 | 15 | **C3** Headless/CI mode, then VS Code extension | The extension mostly wraps the GUI and MCP, so it comes late |
 | 16 | **B5** Phone pairing page | Needs the LAN opt-in from item 0 |
 | — | **A7** Packet-level capture | Separate program; unscheduled |
@@ -412,6 +412,19 @@ related work; bigger ones become items.
   inside them); no SOCKS5 username/password auth, no SOCKS `BIND`; UDP goes
   direct only (fails with an HTTP / SOCKS5 upstream). Optional Claude Design
   pass on the stream view: brief in the side-session notes, `a5-design/`.
+- **A6:** decoding covers `tcp` streams only; WebSocket messages and UDP
+  datagrams could reuse the same field lists, one message per frame, with no
+  framing step. Proposed schema extensions, in order:
+  - layouts chosen by a type byte;
+  - varint lengths;
+  - signed and float numbers;
+  - fields counted from the end of the frame (trailing checksums);
+  - protobuf payloads via a compiled descriptor set (`dynamicpb`, pure Go);
+  - optional `description` on protocols and fields.
+
+  The A6 session advised against a YAML / TOML form of the file: `PUT
+  /api/protocols` writes it back and would lose comments, and every other
+  config file is JSON. No decision yet.
 - **B4:** an editor opened from a pin or a broken button is anchored at the
   rail's left edge; very crowded Timeline bars show no A / B diff tag; shortcut
   targets changed elsewhere reach the buttons within about 4 s.
@@ -465,3 +478,4 @@ a local, untracked walkthrough in Chinese, excluded from git).
 | B2b — History search | PR #16 (`c5caa5e`) | `capture.Filter` widened (status lists and ranges, `state`, `has_body`) in both stores and the MCP tools; "load older" in all three views pages the saved history with the current filter and shows `total`; list and paging use `bodies=0`, the detail pane loads bodies on demand. |
 | B4 — Toolbox + shortcut buttons | PR #18 (`33105f3`) | Tools tab in the drawer (codecs, JWT decode, timestamps, values found in the selected exchange, in-context decode chips); diff of two exchanges in the detail pane (split / unified, volatile headers ignored); shortcut buttons in the filter bar bound to replay, saved filters, throttle profiles, breakpoints and clear, with checked key bindings. GUI only. |
 | A5 — Inbound SOCKS5 + raw streams | PR #19 (`7a2232a`) | SOCKS5 sniffed on the proxy port (first byte `0x05`); CONNECT tunnels routed by their first bytes (TLS → MITM, HTTP → HTTP path, else raw `tcp`, also server-speaks-first); `UDP ASSOCIATE` flows; exchanges gain `kind` (`http` / `ws` / `tcp` / `udp`) and capped messages (`--message-cap`), incl. WebSocket frames (permessage-deflate inflated, bounded); `--tls-passthrough` / `--tls-passthrough-file`; SQLite schema v2 upgraded in place; HAR keeps WebSocket messages, skips tcp / udp; MCP and GUI message views, kind filter. |
+| A6 — JSON-defined protocol decoders | PR #25 (`1aa9d97`) | `--protocols` file (hot-reloaded, strict parsing, `GET` / `PUT /api/protocols` with a `version` check) splits captured `tcp` streams into frames (fixed, length-prefixed, delimiter) with typed fields (`uint8`–`uint64`, `bytes`, `string`, `json`); decoded on read via `?decode=1`, never on the proxy path, so an edited file re-decodes old captures; bad and partial frames shown raw with the reason; bounded by 10 000 frames and `max_frame`; fuzz-tested; MCP `get_exchange` and a GUI Frames view show the fields; `docs/protocols.md`. |
