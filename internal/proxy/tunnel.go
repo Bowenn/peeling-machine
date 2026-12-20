@@ -40,6 +40,11 @@ const (
 	protoClosed // the client left without sending anything
 )
 
+// tlsHandshakeTimeout bounds the client's TLS handshake in interceptTLS, so
+// a client that sends the first byte of a ClientHello and stalls is not
+// kept forever (tunnel contexts have no deadline).
+const tlsHandshakeTimeout = 30 * time.Second
+
 // sniffLimit is how many bytes sniff looks at to recognize HTTP.
 const sniffLimit = 24
 
@@ -165,10 +170,12 @@ func (s *Server) interceptTLS(ctx context.Context, conn net.Conn, authority stri
 		},
 	}
 	tlsConn := tls.Server(conn, tlsConf)
+	_ = conn.SetDeadline(time.Now().Add(tlsHandshakeTimeout))
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		s.Logger.Debug("tls handshake", "host", host, "err", err)
 		return
 	}
+	_ = conn.SetDeadline(time.Time{})
 	defer tlsConn.Close()
 	s.serveTunnel(ctx, tlsConn, "https", authority)
 }
