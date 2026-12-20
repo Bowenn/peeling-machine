@@ -49,7 +49,7 @@ export class Supervisor {
   private state: State = { status: 'stopped' };
   private child: ChildProcess | undefined;
   private listeners: ((s: State) => void)[] = [];
-  private binary: string | undefined;
+  private disposed = false;
 
   constructor(
     private readonly storageDir: string,
@@ -85,9 +85,11 @@ export class Supervisor {
     try {
       const found = await findInstance(
         {
-          addrFileSetting: expandHome(s.addrFile),
+          // At activation (attachOnly) only an instance another window
+          // started is picked up; the others wait for Start.
+          addrFileSetting: attachOnly ? '' : expandHome(s.addrFile),
           ownAddrFile: this.ownAddrFile,
-          attachDefault: s.attachDefault,
+          attachDefault: attachOnly ? false : s.attachDefault,
           defaultProxyAddr: '127.0.0.1:8080',
           defaultApiAddr: '127.0.0.1:9090',
           defaultCaDir: path.join(os.homedir(), '.peeling-machine'),
@@ -150,7 +152,6 @@ export class Supervisor {
       },
     });
     if (b instanceof Error) throw b;
-    this.binary = b;
     return b;
   }
 
@@ -158,6 +159,7 @@ export class Supervisor {
     const bad = checkExtraArgs(s.extraArgs);
     if (bad) throw new Error(bad);
     const bin = await this.findBinary(s);
+    if (this.disposed) throw new Error('the extension is shutting down');
     await fs.mkdir(this.storageDir, { recursive: true, mode: 0o700 });
     const file = this.ownAddrFile;
     await fs.rm(file, { force: true });
@@ -184,10 +186,12 @@ export class Supervisor {
       child.on('exit', (code, sig) => resolve(sig ?? code ?? 0));
     });
     exited.then((how) => {
-      if (this.child === child) this.child = undefined;
       this.log(`peeling-machine exited (${how})`);
+      // A child killed by a failed start must not stop a newer instance.
+      if (this.child !== child) return;
+      this.child = undefined;
       const st = this.state;
-      if (st.status === 'running' && st.spawnedHere) this.set({ status: 'stopped' });
+      if (st.status === 'running' && st.spawnedHere && st.candidate.addrs.pid === child.pid) this.set({ status: 'stopped' });
     });
 
     const exitedEarly = exited.then((how) => {
@@ -200,7 +204,13 @@ export class Supervisor {
     });
     const c: Candidate = { source: 'own', addrs, addrFile: file };
     this.log(`started: proxy ${addrs.proxy_url}, API ${addrs.api_url}`);
-    await this.running(c, true, s);
+    try {
+      await this.running(c, true, s);
+    } catch (e) {
+      // Never leave an instance behind that the UI says is not running.
+      await terminate(child, this.log);
+      throw e;
+    }
   }
 
   private async running(c: Candidate, spawnedHere: boolean, s: Settings): Promise<void> {
@@ -228,7 +238,7 @@ export class Supervisor {
 
   /** envOutput is `peeling-machine env` in a shell's syntax, for the clipboard. */
   async envOutput(c: Candidate, s: Settings, shell: Shell): Promise<string> {
-    const bin = this.binary ?? (await this.findBinary(s));
+    const bin = await this.findBinary(s);
     const args = envArgs(c, { shell, proxyLoopback: s.proxyLoopback });
     return new Promise((resolve, reject) => {
       execFile(bin, args, { timeout: 10_000, windowsHide: true, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
@@ -278,6 +288,7 @@ export class Supervisor {
 
   /** dispose stops an instance this window started (VS Code closing or the extension unloading). */
   async dispose(): Promise<void> {
+    this.disposed = true;
     const st = this.state;
     if (st.status === 'running' && st.spawnedHere) await this.stop();
     else if (this.child) await terminate(this.child, this.log);
