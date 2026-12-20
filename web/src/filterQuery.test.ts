@@ -221,17 +221,34 @@ describe('compileGlob (Go path.Match)', () => {
     expect(compileGlob('api[^0-9].dev')!.test('api7.dev')).toBe(false);
     expect(compileGlob('a.b')!.test('axb')).toBe(false);
   });
-  it('rejects malformed patterns', () => {
+  it('rejects malformed patterns where Go does', () => {
     expect(compileGlob('[abc')).toBeNull();
     expect(compileGlob('[]')).toBeNull();
-    expect(compileGlob('a]')).toBeNull();
+    expect(compileGlob('[a]')).not.toBeNull();
+    expect(compileGlob('[a')).toBeNull(); // a class character may not end the pattern
     expect(compileGlob('a\\')).toBeNull();
+    // '-' and ']' must be escaped where a class character is expected.
+    expect(compileGlob('[-a]')).toBeNull();
+    expect(compileGlob('[a-]')).toBeNull();
+    expect(compileGlob('[a-b-c]')).toBeNull();
+    expect(compileGlob('[]a]')).toBeNull();
+    expect(compileGlob('[\\-a]')!.test('-')).toBe(true);
+    expect(compileGlob('[\\]]')!.test(']')).toBe(true);
+    // Valid in Go: a stray ']' is a literal, a reversed range matches nothing.
+    expect(compileGlob('a]')!.test('a]')).toBe(true);
+    expect(compileGlob('[z-a]')!.test('m')).toBe(false);
+  });
+  it("negates with '^' only; '!' is a literal", () => {
+    expect(compileGlob('[!a]x')!.test('ax')).toBe(true);
+    expect(compileGlob('[!a]x')!.test('!x')).toBe(true);
+    expect(compileGlob('[!a]x')!.test('bx')).toBe(false);
+    expect(compileGlob('[^a]x')!.test('bx')).toBe(true);
   });
   it('handles escapes, ranges and literal slashes', () => {
     expect(compileGlob('a\\*b')!.test('a*b')).toBe(true);
     expect(compileGlob('a\\*b')!.test('axb')).toBe(false);
-    expect(compileGlob('[a-c-]x')!.test('-x')).toBe(true);
-    expect(compileGlob('[z-a]')).toBeNull();
+    expect(compileGlob('[a-c\\-]x')!.test('-x')).toBe(true);
+    expect(compileGlob('a[/]b')!.test('a/b')).toBe(true); // a class may match '/'
     expect(compileGlob('a/*')!.test('a/b')).toBe(true);
     expect(compileGlob('*b*d')!.test('abcbcd')).toBe(true);
     expect(compileGlob('**')!.test('')).toBe(true);

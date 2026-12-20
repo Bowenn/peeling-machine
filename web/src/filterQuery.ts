@@ -407,9 +407,14 @@ export interface Glob {
 }
 
 // Go's path.Match: '*' is any run of non-'/' characters (so it spans dots),
-// '?' one non-'/' character, '[...]' a class ('^' or '!' negates, 'a-z'
-// ranges), '\' escapes. Returns null for a malformed pattern
-// (path.ErrBadPattern).
+// '?' one non-'/' character, '[...]' a class ('^' negates, 'a-z' ranges),
+// '\' escapes. Returns null exactly where Go returns path.ErrBadPattern, so
+// a glob the live list takes never makes the server search answer 400: in a
+// class, '-' and ']' must be escaped wherever a character is expected
+// ('[-a]', '[a-]', '[a-b-c]', '[]a]' are bad), and a class may not end the
+// pattern unclosed. As in Go, '!' is a literal (no negation), a reversed
+// range ('[z-a]') is valid and matches nothing, a ']' outside a class is a
+// literal, and a class can match '/'.
 //
 // Not a RegExp on purpose: patterns arrive from shareable ?q= links, and a
 // backtracking regex for '*a*a*a…' can hang the tab. This matcher merges runs
@@ -427,33 +432,34 @@ export function compileGlob(g: string): Glob | null {
     } else if (c === '[') {
       let j = i + 1;
       let neg = false;
-      if (g[j] === '^' || g[j] === '!') {
+      if (g[j] === '^') {
         neg = true;
         j++;
       }
       const ranges: [string, string][] = [];
-      const readChar = (): string | null => {
-        if (j >= g.length) return null;
-        if (g[j] === '\\') j++;
-        return j < g.length ? g[j++] : null;
+      // Go's getEsc: one class character, which must not be '-' or ']'
+      // unescaped, nor the end of the pattern.
+      const getEsc = (): string | null => {
+        if (j >= g.length || g[j] === '-' || g[j] === ']') return null;
+        if (g[j] === '\\' && ++j >= g.length) return null;
+        const ch = g[j++];
+        return j < g.length ? ch : null;
       };
-      while (j < g.length && g[j] !== ']') {
-        const lo = readChar();
+      for (;;) {
+        if (g[j] === ']' && ranges.length > 0) break;
+        const lo = getEsc();
         if (lo === null) return null;
         let hi = lo;
-        if (g[j] === '-' && g[j + 1] !== ']' && j + 1 < g.length) {
+        if (g[j] === '-') {
           j++;
-          const h = readChar();
-          if (h === null || h < lo) return null;
+          const h = getEsc();
+          if (h === null) return null;
           hi = h;
         }
         ranges.push([lo, hi]);
       }
-      if (j >= g.length || ranges.length === 0) return null;
       toks.push({ k: 'class', neg, ranges });
-      i = j;
-    } else if (c === ']') {
-      return null;
+      i = j; // the closing ']'
     } else toks.push({ k: 'lit', c });
   }
   return { test: (s) => globMatch(toks, s) };
@@ -466,7 +472,7 @@ function matchOne(t: GlobToken, c: string): boolean {
     case 'any':
       return c !== '/';
     case 'class': {
-      if (c === '/') return false;
+      // Unlike '?' and '*', a class can match '/' (as in Go).
       const inside = t.ranges.some(([lo, hi]) => c >= lo && c <= hi);
       return inside !== t.neg;
     }
