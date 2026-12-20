@@ -27,9 +27,10 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Captures go out and come in as HAR files (the current filter, from the toolbar or `GET /api/export.har`; imports are marked as such), and any request copies as a `curl` command. See [HAR and cURL](#har-and-curl).
 - **Headless and CI**: `peeling-machine record --har traffic.har -- npm test` runs a command through the proxy on free ports, with the proxy and CA variables set for it (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, …), and leaves a HAR file behind when it exits, passing its exit code through. A long-running instance writes its HAR on `SIGTERM`, `peeling-machine env` prints the variables for a shell, and a `Dockerfile` builds a minimal image for CI service containers. See [Headless and CI](#headless-and-ci).
 - A **VS Code extension** (`vscode/`) starts an instance or attaches to a running one, lists and filters its exchanges, opens and replays them, opens the GUI in the browser, and routes debug sessions and new terminals through the proxy with the CA trusted. See [VS Code](#vs-code).
+- **Phone pairing**: **Pair phone** in the toolbar opens `/pair`, a page with a QR code for the phone, the proxy address to enter, the CA's SHA-256 fingerprint and per-platform install steps. See [Phones and other devices](#phones-and-other-devices-lan-opt-in).
 - A toolbox decodes what you find in traffic, in the page only: base64 / base64url / URL / hex, JWTs (header, payload, claims with dates; never verified or sent anywhere) and timestamps. A **diff** of two exchanges shows what changed in the request line, headers and bodies. Shortcut buttons next to the filter replay the selection, apply a saved filter, toggle a throttle profile or a breakpoint, or clear, by click or by a key you bind. See [Toolbox, diff and shortcut buttons](#toolbox-diff-and-shortcut-buttons).
 
-Still planned: capture & network control (packet-level capture) and UI/UX (phone pairing). See [`docs/plan.md`](docs/plan.md).
+Still planned: capture & network control (packet-level capture). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
@@ -122,13 +123,34 @@ Both ports listen on loopback only, so other devices can't reach them by default
 go run ./cmd/peeling-machine --proxy-addr 0.0.0.0:8080 --api-addr 0.0.0.0:9090
 ```
 
-Startup prints a `WARN:` for each port and, in a terminal, one GUI link per LAN address, like `http://192.168.1.5:9090/?token=…` (when stderr is not a terminal, a log would keep the token, so it points to `peeling-machine api url` instead). Then, on the phone:
+Startup prints a `WARN:` for each port, the pairing page's address and, in a terminal, one GUI link per LAN address, like `http://192.168.1.5:9090/?token=…` (when stderr is not a terminal, a log would keep the token, so it points to `peeling-machine api url` instead).
 
-1. Set the Wi-Fi HTTP proxy to your computer's LAN address, port `8080`.
-2. Download the CA from `http://<your-ip>:9090/api/ca` (no token needed) and install it. Read [Security](#security) first.
-3. To use the GUI on the phone, open the printed link once. It swaps the token for a session cookie and drops it from the URL; after restarting Peeling Machine, open the link again. Without it the phone sees a "Token required" page. `peeling-machine api url --api-addr <your-ip>:9090` prints the link again.
+**The pairing page.** Click **Pair phone** in the GUI's toolbar, or open `http://127.0.0.1:9090/pair` on this computer. It works without the GUI bundle, needs the same access as the GUI (free on this machine, the token from other devices) and changes no setting. While a port is still on loopback it shows the command above instead. Otherwise it shows:
 
-Only do this on a network you trust: anyone who can reach the proxy port can use it as an open HTTP and SOCKS5 proxy, and their traffic is captured. Stop the process or go back to the defaults when you're done.
+- a QR code for the phone's camera, which opens `http://<your-ip>:9090/setup` on the phone. With several network interfaces, pick the address on the phone's network;
+- the proxy server and port to enter in the phone's Wi-Fi settings;
+- the CA's SHA-256 fingerprint, to compare on the phone and with `openssl x509 -noout -fingerprint -sha256 -in ~/.peeling-machine/ca.crt`;
+- the steps for iOS, Android and desktop browsers, and what the LAN opt-in exposes.
+
+`/setup` is the phone's page: the CA download, its fingerprint, the iOS and Android steps and the proxy to enter. It needs no token, since the phone has none yet, and shows nothing that `/api/ca` and the open proxy port don't already give away (no token, no traffic, no list of your addresses). It works before or after the phone's proxy is set.
+
+By hand, on the phone:
+
+1. Download the CA from `http://<your-ip>:9090/api/ca` (no token needed) and install it. Read [Security](#security) first.
+   - **iOS:** open it in Safari and allow the download, then Settings → General → VPN & Device Management → install the profile, then Settings → General → About → Certificate Trust Settings → turn on full trust. Without the last step HTTPS still fails.
+   - **Android:** Settings → Security & privacy → More security settings → Encryption & credentials → Install a certificate → CA certificate → pick the downloaded `peeling-machine-ca.crt` (menus differ between makers; search Settings for "CA certificate"). Since Android 7, apps trust user-installed CAs only if their network security config allows it: Chrome and debug builds that opt in (`<debug-overrides>` with `<certificates src="user"/>`) work, most other apps don't, and some pin certificates. Use `--tls-passthrough` for hosts that must keep working. Firefox for Android has its own store.
+   - **Firefox** (desktop) also keeps its own store: Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import, then tick "Trust this CA to identify websites".
+2. Set the Wi-Fi HTTP proxy to your computer's LAN address, port `8080`, no authentication.
+3. To use the GUI on the phone, run `peeling-machine api url --api-addr <your-ip>:9090` and open the link once on the phone. It swaps the token for a session cookie and drops it from the URL; after restarting Peeling Machine, open the link again. Without it the phone sees a "Token required" page. The pairing page doesn't show the token on purpose.
+
+`/api/ca` is served as `application/x-x509-ca-cert` (a PEM file named `peeling-machine-ca.crt`), the type iOS offers to install as a profile and Android's certificate installer accepts.
+
+Only do this on a network you trust, and stop the process or go back to the defaults when you're done:
+
+- The proxy port has no authentication: anyone who can reach it can use it as an open HTTP and SOCKS5 proxy, and their traffic is captured.
+- No idle timeouts: intercepted HTTPS sessions, tunnels and upgraded connections (WebSocket, raw TCP) stay open while silent.
+- No global cap on UDP associations (each holds up to 257 sockets).
+- A client that leaves inside a tunnel isn't noticed: holds, delays and throttles inside it end only at their timeouts.
 
 #### Installing the CA on macOS
 
@@ -480,7 +502,7 @@ Before you install the CA, understand:
 The API serves decrypted traffic, so it is locked down:
 
 - **Loopback by default.** `--proxy-addr` / `--api-addr` default to `127.0.0.1`. Other interfaces are an explicit opt-in that prints a `WARN:` (see [Phones and other devices](#phones-and-other-devices-lan-opt-in)).
-- **API token.** Generated on first run in `~/.peeling-machine/api-token` (mode `0600`) and required on `/api/*`, except `/api/ca` and `/api/health`. Scripts send `Authorization: Bearer $(peeling-machine api token)`. The GUI never sees the token: when a browser on the same machine opens a page, it gets an `HttpOnly`, `SameSite=Strict` session cookie holding a separate random secret that lives only as long as the server process. Other devices trade the token for that cookie by opening the token link once (again after each restart). Delete the file to rotate the token.
+- **API token.** Generated on first run in `~/.peeling-machine/api-token` (mode `0600`) and required on `/api/*`, except `/api/ca` and `/api/health` (outside `/api`, the phone's pairing page `/setup` is public too). Scripts send `Authorization: Bearer $(peeling-machine api token)`. The GUI never sees the token: when a browser on the same machine opens a page, it gets an `HttpOnly`, `SameSite=Strict` session cookie holding a separate random secret that lives only as long as the server process. Other devices trade the token for that cookie by opening the token link once (again after each restart). Delete the file to rotate the token.
 - **DNS-rebinding protection.** The API port only answers `Host` headers that are `localhost`, an IP address, or the `--api-addr` host.
 - **CORS.** Only exact `localhost` / `127.0.0.1` / `[::1]` origins, without credentials. `http://localhost.evil.com` doesn't match.
 - **CSRF.** The cookie only counts on same-origin requests (`Sec-Fetch-Site` / `Origin`), so a page on another `localhost` port can't act through it. The Vite dev proxy adds the token only to same-origin requests from this machine, so `vite --host` doesn't hand it to the LAN.
@@ -519,8 +541,10 @@ The contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 | `GET` | `/api/export.har` | yes | the matching exchanges as a HAR 1.2 file (same filter and paging parameters as `/api/exchanges`), streamed |
 | `POST` | `/api/import.har` | yes | add a HAR file's entries as new exchanges marked `imported` |
 | `GET` | `/api/stream` | yes | Server-Sent Events — one event per finished exchange; `?live=1` adds `exchange_started` / `exchange_updated` |
-| `GET` | `/api/ca` | no | download the root CA as PEM |
+| `GET` | `/api/ca` | no | download the root CA as PEM (`application/x-x509-ca-cert`, for phones too) |
 | `GET` | `/api/health` | no | liveness probe |
+| `GET` | `/pair` | as the GUI | pairing page for this computer: QR code, proxy address, CA fingerprint, steps (HTML) |
+| `GET` | `/setup` | no | the phone's page the QR code opens: CA download, fingerprint, steps (HTML) |
 
 ```bash
 # Follow new traffic live:

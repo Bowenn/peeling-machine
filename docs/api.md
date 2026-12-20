@@ -71,19 +71,25 @@ cat ~/.peeling-machine/api-token   # same thing
   or image tag on another page) is still served but gets no cookie. Clients
   that send neither header (`curl`, older browsers) get the cookie.
 - A **non-loopback** peer (a phone after the LAN opt-in) without a valid
-  cookie gets a `401` "Token required" HTML page instead of the GUI. Opening
+  cookie gets a `401` "Token required" HTML page instead of the GUI (and
+  instead of `/pair`). Opening
   `/?token=<token>` once (from any peer) exchanges the token for the session
   cookie and answers `303 See Other` to the
   same path without the `token` parameter (cleaned; a path that starts with
   `//` goes to `/`, so the link can't redirect off the site). A wrong token gets the `401` page
   again. `peeling-machine api url` prints this link, and startup prints one
   per LAN address when the API is bound beyond loopback.
-- `/assets/*` (hashed build output) is never gated.
+- `/assets/*` (hashed build output) is never gated, and neither is
+  `GET /setup`, the phone's side of
+  [pairing](#phone-pairing-get-pair-get-setup) (it sets no cookie). Every
+  other non-`/api` path follows the rules above, `/pair` included.
 - In the Vite dev server (`:5173`) the page isn't served by Go, so there is no
   cookie; the Vite proxy reads the token file and adds the `Authorization`
   header to `/api` requests instead, applying the same same-origin rule and
   only for peers on loopback (so `vite --host` doesn't hand the token to the
-  LAN). Other requests are forwarded without it and get `401`.
+  LAN). Other requests are forwarded without it and get `401`. `/pair` and
+  `/setup` are forwarded to Go as well, `/pair` only for loopback peers (Go
+  sees Vite's loopback address, so it would otherwise serve anyone).
 
 Because loopback peers are trusted with the cookie, the proxy never forwards
 into it:
@@ -929,8 +935,53 @@ trust store. No token required.
 
 Headers:
 
-- `Content-Type: application/x-pem-file`
+- `Content-Type: application/x-x509-ca-cert` (since B5; was
+  `application/x-pem-file`). iOS Safari offers this type for install as a
+  profile; Android installs the downloaded `.crt` from its settings. Both
+  accept PEM, and so does `curl --cacert`.
 - `Content-Disposition: attachment; filename="peeling-machine-ca.crt"`
+
+### Phone pairing: `GET /pair`, `GET /setup`
+
+Two server-rendered HTML pages (Go `html/template`, no scripts), so they work
+when the GUI bundle is missing or broken. Neither shows the token, and neither
+changes a setting: listen addresses and the token stay what the command line
+set. Both answer `200` with:
+
+- `Content-Type: text/html; charset=utf-8`
+- `Cache-Control: no-store`
+- `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
+- `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`
+
+**`GET /pair`** is for the computer running Peeling Machine and follows the
+GUI rule: free from loopback (a navigation sets the session cookie), the
+token or cookie from anywhere else (`/pair?token=…` swaps it like `/`).
+
+- While the proxy or the API listens on loopback only, it names the port(s)
+  still on loopback and shows the opt-in command
+  (`--proxy-addr 0.0.0.0:<port> --api-addr 0.0.0.0:<port>`) and the `WARN:`
+  lines it prints. There is no QR code then.
+- Otherwise it lists the addresses a phone can use. An API bound to one
+  address offers that one; a wildcard API offers the proxy's address when
+  the proxy is bound to one, else each IPv4 address of this machine's
+  interfaces that are up (no loopback or link-local, private ranges first),
+  with the interface name. `?ip=<address>` picks one; an address not on the
+  list falls back to the first. "No LAN address found" when there is none.
+- For the picked address: a QR code (inline SVG) holding
+  `http://<address>:<api-port>/setup`, the same URL as text, the proxy
+  server and port to enter on the phone, the CA's SHA-256 fingerprint (as
+  `openssl x509 -fingerprint -sha256` prints it), iOS / Android / desktop
+  steps, `peeling-machine api url --api-addr <address>:<api-port>` for the
+  GUI on the phone, and what the LAN opt-in exposes.
+
+**`GET /setup`** is public: the phone opens it from the QR code before it has
+any token. It shows the CA download (`/api/ca`) with the CA's SHA-256
+fingerprint, iOS and Android steps, and the proxy to enter: the host the
+request reached the API on when the proxy listens on every interface, else
+the proxy's bound address (a note instead when the proxy is on loopback). It
+reveals nothing a device that can reach the API port doesn't already get
+from `/api/ca` and the open proxy port: no token, no traffic, no list of this
+machine's addresses. The `Host` allowlist applies as everywhere.
 
 ### `GET /api/health`
 
