@@ -250,6 +250,10 @@ export function TimelineView(props: TimelineProps) {
   const sortedById = useMemo(() => [...exchanges].sort((a, b) => a.id - b.id), [exchanges]);
   const onKeyDown = (ev: React.KeyboardEvent) => {
     if (ev.metaKey || ev.ctrlKey) return;
+    // Alt combos belong to the shortcut buttons (⌥R, ⌥0, ⌥= … are valid
+    // on Windows / Linux, where e.key stays the plain key); only the
+    // Alt+arrow pan is the Timeline's.
+    if (ev.altKey && ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
     const sel = selectedId == null ? undefined : exchanges.find((e) => e.id === selectedId);
     const go = (e?: Exchange) => {
       if (e) onSelect(e.id);

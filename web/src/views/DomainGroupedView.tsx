@@ -224,7 +224,8 @@ export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onCl
     } else setOpen(r.node, !r.open);
   };
   const onKeyDown = (ev: React.KeyboardEvent) => {
-    if (ev.metaKey || ev.ctrlKey) return;
+    // Alt combos belong to the shortcut buttons (⌥⇧8 is * on Windows / Linux).
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
     const r = rows[focusIdx];
     const k = ev.key;
     let handled = true;
