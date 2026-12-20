@@ -4,11 +4,12 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 
 ## Status
 
-**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B2b (history search), B3 (alternate views), B4 (toolbox and shortcut buttons), A5 (inbound SOCKS5 and raw streams), C1 (read-only MCP) and C2 (HAR, copy as cURL, MCP actions) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
+**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B2b (history search), B3 (alternate views), B4 (toolbox and shortcut buttons), A5 (inbound SOCKS5 and raw streams), A6 (JSON-defined protocol decoders), C1 (read-only MCP) and C2 (HAR, copy as cURL, MCP actions) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
 
 - HTTP and HTTPS traffic routed through the proxy is captured with full headers and bodies (stored copy capped at 1 MiB per body, flagged `truncated`).
 - Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap.
 - The proxy port also speaks **SOCKS5**, so apps that only know SOCKS can use it too. Besides HTTP it records **WebSockets** (every frame, unmasked and inflated), **raw TCP streams** (anything in a SOCKS5 or `CONNECT` tunnel that is neither TLS nor HTTP, including protocols where the server speaks first) and **UDP datagrams** (SOCKS5 `UDP ASSOCIATE`), all as lists of messages with direction, time and bytes. Hosts on a **TLS passthrough** list (apps that pin certificates) are tunneled without decryption. See [SOCKS5, WebSockets and raw streams](#socks5-websockets-and-raw-streams).
+- **Protocol decoders** turn a raw TCP stream of a custom protocol into readable frames and fields: a JSON file (`--protocols`, hot-reloaded) says how to split it (fixed length, length-prefixed, delimiter) and which fields a frame holds (unsigned integers, bytes, strings, JSON). Decoding runs on the captured copy when you look at it, so an edited file re-decodes old captures. See [Protocol decoders](#protocol-decoders).
 - Captures are exposed over a REST + Server-Sent Events API on a second port.
 - Root CA is auto-generated on first run; per-host leaf certs are signed on demand. CA download is gated behind a two-checkbox interstitial and the CLI `ca export` emits a `WARN:` banner on stderr.
 - A React + TypeScript GUI (in `web/`) is embedded into the Go binary via `//go:embed` and served from the API port — `go build` ships a single self-contained binary.
@@ -71,6 +72,7 @@ The repo ships a placeholder `web/dist/index.html` (a page that says to build th
 | `--upstream-socks5` | *(none)* | chain through a SOCKS5 proxy (e.g. `host:1080` or `socks5://user:pass@host:1080`) |
 | `--proxies-config` | *(none)* | JSON rules file for per-host upstream dispatch — see [`docs/proxies.md`](docs/proxies.md). Overrides the two flags above. |
 | `--hold-timeout` | `2m` | how long a breakpoint hold waits before it is released unchanged (rules can set their own) |
+| `--protocols` | *(none)* | JSON protocol decoders file for raw TCP streams — see [`docs/protocols.md`](docs/protocols.md). Hot-reloaded; `PUT /api/protocols` saves to it; created on first save. Without it, decoders live in memory only |
 | `--rewrites` | *(none)* | JSON rewrite rules file — see [`docs/rewrites.md`](docs/rewrites.md). Hot-reloaded; GUI and API edits are saved to it; created on first save. Without it, rules live in memory only |
 
 ### Subcommands
@@ -157,6 +159,29 @@ nc -X 5 -x 127.0.0.1:8080 smtp.example 25
 # Only TCP and UDP exchanges
 curl -H "Authorization: Bearer $(peeling-machine api token)" 'http://127.0.0.1:9090/api/exchanges?kind=tcp,udp'
 ```
+
+## Protocol decoders
+
+A raw TCP stream is recorded as the chunks the network delivered. To read a custom protocol in it, describe the protocol in a JSON file and start with `--protocols`:
+
+```bash
+cat > ~/.peeling-machine/protocols.json <<'JSON'
+{"protocols": [
+  {"name": "kv", "match": {"host": "*:7000"},
+   "framing": {"type": "length-prefixed", "size": 2},
+   "fields": [
+     {"name": "len", "type": "uint16"},
+     {"name": "op", "type": "uint8"},
+     {"name": "key", "type": "string", "size": 6},
+     {"name": "value", "type": "json"}]}
+]}
+JSON
+peeling-machine --protocols ~/.peeling-machine/protocols.json
+```
+
+Each entry matches streams by destination (a host glob, with or without a port, optionally one direction only) and gives the **framing** (`fixed` length, `length-prefixed` with offset / size / endianness / whether the length counts the header / an adjustment, or a `delimiter`) and the **fields** (`uint8`–`uint64`, `bytes`, `string`, `json`, each at an offset, sized by the type, a number, another field, or to the end of the frame). The file is checked strictly (a bad entry is refused with a path to it) and reloaded when it changes; a broken edit keeps the previous decoders.
+
+Open a matching tcp exchange and the detail pane lists **Frames** instead of the raw **Chunks**: one row per frame with its fields, and the selected frame's fields as a table above its bytes. Frames split over many reads decode the same as whole ones. A frame that fails to decode is shown raw with the error; bytes after the last whole frame are marked incomplete (still arriving, cut off, or past the capture cap). Decoding is read-only and runs when you look, on the captured copy, never on the forwarded bytes, so editing the file re-decodes earlier captures. The same frames are in the API (`GET /api/exchanges/{id}?decode=1`, field `decoded`), the decoders themselves at `GET` / `PUT /api/protocols`, and MCP `get_exchange` shows them as text. Schema and worked examples: [`docs/protocols.md`](docs/protocols.md).
 
 ## Chaining through an upstream proxy
 

@@ -295,6 +295,8 @@ flow closes after 60 s without a datagram, or with its association).
   marked with an `error`, and with context takeover the later ones are shown
   as sent).
 - `messages` are left out with `bodies=0`, like bodies; `stream` stays.
+- A `tcp` stream that a protocol decoder matches can be read as frames and
+  fields with [`?decode=1`](#decoded-frames) (A6).
 - On the live stream a stream exchange gets `exchange_updated` frames as its
   messages arrive, throttled like body updates (one every 250 ms per
   exchange, with a trailing one).
@@ -410,6 +412,52 @@ Without the flag the response is unchanged.
   `"error": "unexpected EOF"`.
 - Decoding is a query flag rather than an always-present field so list and
   SSE payloads stay the size of the capture.
+
+#### Decoded frames
+
+With `?decode=1`, a `tcp` exchange that one of the protocol decoders
+([`protocols.md`](protocols.md)) matches also gets `decoded`: its captured
+messages joined per direction and cut into frames, each with its fields.
+Omitted when no decoder matches (and for every other kind, and for a TLS
+passthrough). `messages` is still there, unchanged.
+
+```jsonc
+{
+  /* ...Exchange fields, messages as captured... */
+  "decoded": {
+    "client": "kv-req",        // the protocol that decoded client → server bytes; omitted when none matched
+    "server": "kv-resp",       // the same for server → client
+    "frames": [                // both directions, in the order they were completed
+      {
+        "from": "client",      // "client" | "server"
+        "message": 5,          // index in messages of the message holding the frame's last byte
+        "t_us": 62703,         // that message's t_us
+        "offset": 0,           // where the frame starts in its direction's bytes
+        "size": 28,            // frame length (a delimiter is not counted)
+        "data": "ABoBAAAAAQZ1c2VyOjd7Im5hbWUiOiJBZGEifQ==", // the frame's bytes, base64
+        "fields": [
+          { "name": "op", "type": "uint8", "offset": 2, "size": 1, "value": 1 },
+          { "name": "key", "type": "string", "offset": 8, "size": 6, "value": "user:7" },
+          { "name": "value", "type": "json", "offset": 14, "size": 14, "value": { "name": "Ada" } }
+        ],
+        "error": "",           // set when the frame is not fully decoded; data is the raw bytes, fields those read before the error
+        "incomplete": false    // the bytes end before the frame does (stream open, ended inside it, or capture cut)
+      }
+    ],
+    "frames_truncated": false  // more than 10 000 frames: the rest are left out
+  }
+}
+```
+
+- Field `value`: a number for `uint8` / `uint16` / `uint32`, a decimal string
+  for `uint64`, base64 for `bytes`, text for `string`, the JSON value for
+  `json`.
+- A field that fails marks only its frame. A framing error (a bad length, no
+  delimiter within `max_frame`) makes the rest of that direction one raw frame
+  with `error`, since later frame boundaries are unknown.
+- Decoding runs here, on each request, over the stored capture: the proxy
+  never runs a decoder, a changed protocols file applies to earlier captures,
+  and only what was captured (`--body-cap`, `--message-cap`) can be decoded.
 
 ### `DELETE /api/exchanges`
 
@@ -708,6 +756,42 @@ With `--rewrites`, a successful PUT writes the rules to the file first
 (atomically), so the file always holds the active rules.
 
 `503` from both when the server runs without a rewrite manager (the binary
+always has one).
+
+### Protocol decoders
+
+Protocol decoders describe how a raw TCP stream splits into frames and
+fields; [`protocols.md`](protocols.md) has the schema. They are used by
+[`?decode=1`](#decoded-frames). The whole list is read and replaced at once,
+like the rewrite rules.
+
+#### `GET /api/protocols`
+
+```jsonc
+{
+  "protocols": [ /* Protocol, as in protocols.md, normalized: "enabled" explicit, endian and max_frame defaulted */ ],
+  "version": 9,                        // opaque; changes on every change (PUT or file reload), random start per process
+  "path": "/Users/me/protocols.json"   // the --protocols file; omitted when decoders live in memory only
+}
+```
+
+#### `PUT /api/protocols`
+
+Replaces every decoder. Body: `{"protocols": [...], "version": 9}`.
+`version` is optional: when sent, the PUT fails with `409` if the decoders
+changed since that version. Send `"protocols": []` to remove every decoder.
+
+- `200` with the same shape as `GET`. The new decoders apply to every
+  following `?decode=1`, earlier captures included.
+- `400 {"error": "..."}` for invalid JSON, an unknown field, a missing
+  `protocols`, or a decoder that fails validation (the message names the
+  protocol and the field). Nothing changes.
+- `409 {"error": "..."}` for a stale `version`. Nothing changes.
+- `500 {"error": "..."}` if the protocols file could not be written. Nothing
+  changes.
+
+With `--protocols`, a successful PUT writes the file first (atomically).
+`503` from both when the server runs without a decoder manager (the binary
 always has one).
 
 ### HAR

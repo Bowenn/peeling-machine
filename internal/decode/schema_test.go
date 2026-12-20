@@ -1,6 +1,7 @@
 package decode
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -158,6 +159,24 @@ func TestMatchHost(t *testing.T) {
 	for _, c := range cases {
 		if got := matchHost(c.glob, c.host); got != c.want {
 			t.Errorf("matchHost(%q, %q) = %v, want %v", c.glob, c.host, got, c.want)
+		}
+	}
+}
+
+// Every JSON example in docs/protocols.md is a valid protocols file.
+func TestDocsExamplesParse(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/protocols.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := strings.Split(string(raw), "```json\n")[1:]
+	if len(blocks) < 3 {
+		t.Fatalf("found %d json examples", len(blocks))
+	}
+	for i, b := range blocks {
+		b, _, _ = strings.Cut(b, "```")
+		if _, err := ParseFile([]byte(b)); err != nil {
+			t.Errorf("example %d: %v\n%s", i+1, err, b)
 		}
 	}
 }
