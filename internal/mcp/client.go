@@ -236,9 +236,10 @@ func (c *Client) Stream(ctx context.Context, ready func() bool, fn func(Event) b
 		return err
 	}
 	defer resp.Body.Close()
-	// The API flushes its headers and then subscribes, so a frame from the
-	// instant in between can be missed; callers backfill from List after
-	// ready to close that gap.
+	// The API subscribes before it sends its headers, so from here on the
+	// stream carries every event (short of one the non-blocking fan-out
+	// drops for a slow reader); callers backfill after ready for what was
+	// captured before.
 	if ready != nil && !ready() {
 		return nil
 	}
