@@ -123,8 +123,11 @@ export function App() {
 
   // Built-in keys (B4): t toggles Tools, d starts a diff, ? the cheat sheet,
   // Esc cancels picking / closes the diff.
-  const keyState = useRef({ selectedId, diffMenuOpen, diff, toggleTab, sc });
-  keyState.current = { selectedId, diffMenuOpen, diff, toggleTab, sc };
+  // d works only where the Diff… menu is drawn: not in diff mode, and not
+  // for tcp / udp (their detail pane has no diff).
+  const diffable = !diff.state.open && !!selected && kindOf(selected) !== 'tcp' && kindOf(selected) !== 'udp';
+  const keyState = useRef({ selectedId, diffMenuOpen, diff, toggleTab, sc, diffable });
+  keyState.current = { selectedId, diffMenuOpen, diff, toggleTab, sc, diffable };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = keyState.current;
@@ -144,7 +147,7 @@ export function App() {
       if (modalOpen()) return;
       if (e.key === '?') k.sc.setCheatOpen(true);
       else if (e.key === 't') k.toggleTab('tools');
-      else if (e.key === 'd' && k.selectedId != null) {
+      else if (e.key === 'd' && k.selectedId != null && k.diffable) {
         if (k.diffMenuOpen) {
           setDiffMenuOpen(false);
           k.diff.pick(k.selectedId);
