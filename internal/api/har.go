@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -219,16 +220,19 @@ func (s *Server) importHAR(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// capBodies applies the body cap to an imported exchange. What is kept is
+// copied: a short slice of the decoded body would keep all of it in the
+// store.
 func (s *Server) capBodies(ex *capture.Exchange) {
 	s.capMessages(ex)
 	if s.BodyCap <= 0 {
 		return
 	}
 	if int64(len(ex.ReqBody)) > s.BodyCap {
-		ex.ReqBody, ex.ReqTruncated = ex.ReqBody[:s.BodyCap], true
+		ex.ReqBody, ex.ReqTruncated = bytes.Clone(ex.ReqBody[:s.BodyCap]), true
 	}
 	if int64(len(ex.RespBody)) > s.BodyCap {
-		ex.RespBody, ex.RespTruncated = ex.RespBody[:s.BodyCap], true
+		ex.RespBody, ex.RespTruncated = bytes.Clone(ex.RespBody[:s.BodyCap]), true
 	}
 }
 
@@ -240,7 +244,7 @@ func (s *Server) capMessages(ex *capture.Exchange) {
 		count = capture.DefaultMaxMessages
 	}
 	if len(ex.Messages) > count {
-		ex.Messages, ex.MessagesTruncated = ex.Messages[:count], true
+		ex.Messages, ex.MessagesTruncated = slices.Clone(ex.Messages[:count]), true
 	}
 	if s.BodyCap <= 0 {
 		return
@@ -249,7 +253,7 @@ func (s *Server) capMessages(ex *capture.Exchange) {
 	for i := range ex.Messages {
 		m := &ex.Messages[i]
 		if int64(len(m.Data)) > room {
-			m.Data, m.Truncated, ex.MessagesTruncated = m.Data[:room], true, true
+			m.Data, m.Truncated, ex.MessagesTruncated = bytes.Clone(m.Data[:room]), true, true
 			if len(m.Data) == 0 {
 				m.Data = nil
 			}
