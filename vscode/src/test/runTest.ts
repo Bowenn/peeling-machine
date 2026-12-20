@@ -7,7 +7,8 @@
 // VSCODE_EXECUTABLE picks the VS Code binary; on macOS an installed
 // /Applications/Visual Studio Code.app is used, else test-electron
 // downloads one into .vscode-test/. PM_TEST_ONLINE=1 adds an HTTPS request
-// to example.com (checks the CA variables end to end).
+// to example.com (checks the CA variables end to end). PM_TEST_EXTENSION
+// loads the extension from another folder (an unpacked .vsix).
 
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -16,8 +17,10 @@ import * as path from 'node:path';
 import { runTests } from '@vscode/test-electron';
 
 async function main(): Promise<void> {
-  const extDir = path.resolve(__dirname, '../..');
-  const repo = path.resolve(extDir, '..');
+  // PM_TEST_EXTENSION runs the suite against another copy of the
+  // extension, e.g. an unpacked .vsix (its extension/ folder).
+  const repo = path.resolve(__dirname, '../../..');
+  const extDir = process.env.PM_TEST_EXTENSION ?? path.resolve(__dirname, '../..');
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-vscode-test-'));
   const bin = path.join(work, process.platform === 'win32' ? 'peeling-machine.exe' : 'peeling-machine');
   console.log(`building ${bin}`);

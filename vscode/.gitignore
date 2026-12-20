@@ -5,3 +5,5 @@ out/
 .vscode-test/
 *.tsbuildinfo
 node_modules
+# Copied from the repository root by `pnpm run package`.
+LICENSE

@@ -313,7 +313,7 @@
     "watch": "tsc -watch -p .",
     "test": "tsc -p tsconfig.test.json && vitest run",
     "test:integration": "pnpm run build && node ./out/test/runTest.js",
-    "package": "pnpm run build && vsce package --no-dependencies --out peeling-machine.vsix"
+    "package": "pnpm run build && node -e \"require('fs').copyFileSync('../LICENSE','LICENSE')\" && vsce package --no-dependencies --out peeling-machine.vsix"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
