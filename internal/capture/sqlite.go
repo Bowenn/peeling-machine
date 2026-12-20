@@ -781,11 +781,14 @@ func (s *SQLiteStore) Clear() error {
 // Close writes what is queued, stops the writer and closes the database.
 func (s *SQLiteStore) Close() error {
 	s.closeOnce.Do(func() {
-		close(s.stop)
-		<-s.done
+		// Closed first: from here on Finish discards instead of queueing,
+		// so the writer's last drain sees everything that will ever be
+		// queued and ends even while traffic goes on.
 		s.mu.Lock()
 		s.closed = true
 		s.mu.Unlock()
+		close(s.stop)
+		<-s.done
 		// Ids handed out to exchanges that are not saved (still in flight,
 		// dropped) must not be reused by the next run.
 		s.writeMu.Lock()

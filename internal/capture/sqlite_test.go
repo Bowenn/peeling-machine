@@ -282,3 +282,50 @@ func TestSQLiteMigratesV1(t *testing.T) {
 		t.Fatalf("user_version %d (%v), want %d", v, err, schemaVersion)
 	}
 }
+
+// An exchange that finishes while Close runs is either written or
+// discarded, never left in the queue after the writer has stopped; and
+// Close returns under traffic instead of draining a queue that keeps
+// filling.
+func TestSQLiteFinishRacingClose(t *testing.T) {
+	for i := range 50 {
+		s, err := OpenSQLite(filepath.Join(t.TempDir(), fmt.Sprintf("c%d.db", i)), SQLiteOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop := make(chan struct{})
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				ex := s.Begin("http", fakeReq("GET", "http://example.com/"))
+				s.SetReqBody(ex, nil, 0)
+				s.Finish(ex)
+				if i%2 == 1 {
+					time.Sleep(50 * time.Microsecond) // let the writer catch up: the queue empties while Close runs
+				}
+			}
+		}()
+		time.Sleep(time.Millisecond)
+		closed := make(chan struct{})
+		go func() { s.Close(); close(closed) }()
+		select {
+		case <-closed:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("round %d: Close still draining under traffic", i)
+		}
+		close(stop)
+		<-finished
+		s.mu.RLock()
+		left := len(s.pending)
+		s.mu.RUnlock()
+		if left != 0 {
+			t.Fatalf("round %d: %d finished exchanges queued after Close, never to be written", i, left)
+		}
+	}
+}
