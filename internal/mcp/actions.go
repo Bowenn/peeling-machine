@@ -145,7 +145,7 @@ func registerActionTools(s *mcp.Server, h *handlers, allowWrite bool) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "put_rewrite_rules",
 		Annotations: write("Replace the rewrite rules", true, true, true),
-		Description: `Replace the whole rewrite rule list (read it with get_rewrite_rules first, change it, send it back with the version you read; the write fails if the rules changed meanwhile, then read them again). Keep each rule's id when changing it; leave id empty for a new rule. Action fields by type: set-header {name, value, phase}, remove-header {name, phase}, rewrite-url {url} or {from, to} (regexp on the full URL), delay {ms, phase}, bandwidth {kbps, phase}, return-status {status}, mock-body {body, content_type}. phase is request (default for header and URL actions) or response. Values shown as "[redacted]" are restored to their real value when the rule id, action and header name are unchanged. With a rules file (--rewrites) the file is rewritten too.`,
+		Description: `Replace the whole rewrite rule list (read it with get_rewrite_rules first, change it, send it back with the version you read; the write fails if the rules changed meanwhile, then read them again). Keep each rule's id when changing it; leave id empty for a new rule. Action fields by type: set-header {name, value, phase}, remove-header {name, phase}, rewrite-url {url} or {from, to} (regexp on the full URL), delay {ms, phase}, bandwidth {kbps, phase}, return-status {status}, mock-body {body, content_type}. phase is request (default for header and URL actions) or response. Values shown as "[redacted]" are restored to their real value when the rule id, match, action (type and phase) and header name are unchanged. With a rules file (--rewrites) the file is rewritten too.`,
 		InputSchema: mustSchema[PutRewritesInput](func(s *jsonschema.Schema) {
 			limits(s, "version", 1, 0)
 		}),
@@ -939,9 +939,9 @@ func (h *handlers) maskRules(rules []RewriteRule) []RewriteRule {
 }
 
 // restoreRules puts the real values back where the agent sent a mask
-// unchanged: same rule id, same header name (and action type), and the
-// value is exactly what maskRules showed. Any other "[redacted]" is an
-// error rather than a literal value.
+// unchanged: same rule id, same header name (and action type and phase),
+// and the value is exactly what maskRules showed. Any other "[redacted]"
+// is an error rather than a literal value.
 func (h *handlers) restoreRules(in, cur []RewriteRule) error {
 	// Only a rule that still applies where it did may get its secrets
 	// back: same match (as shown, masks included) and the same URL
@@ -1005,18 +1005,28 @@ func (h *handlers) restoreRules(in, cur []RewriteRule) error {
 			found := false
 			if old != nil {
 				for _, oa := range old.Actions {
-					if oa.Type == "set-header" && strings.EqualFold(oa.Name, a.Name) && h.maskOne(oa.Name, oa.Value) == a.Value {
+					if oa.Type == "set-header" && strings.EqualFold(oa.Name, a.Name) && actionPhase(oa) == actionPhase(*a) && h.maskOne(oa.Name, oa.Value) == a.Value {
 						a.Value, found = oa.Value, true
 						break
 					}
 				}
 			}
 			if !found {
-				return fmt.Errorf("rule %q: set-header %s has a %q value: masks are restored only for an existing rule with the same match, when no rule's rewrite-url or Host actions changed; give the real value", r.ID, a.Name, redacted)
+				return fmt.Errorf("rule %q: set-header %s has a %q value: masks are restored only for an existing rule with the same match and a set-header of that name in the same phase, when no rule's rewrite-url or Host actions changed; give the real value", r.ID, a.Name, redacted)
 			}
 		}
 	}
 	return nil
+}
+
+// actionPhase is a header action's phase as the server stores it (empty is
+// request). A request secret moved to the response phase would be sent to
+// every client the rule answers, so restoring compares it.
+func actionPhase(a RewriteAction) string {
+	if p := strings.ToLower(strings.TrimSpace(a.Phase)); p != "" {
+		return p
+	}
+	return "request"
 }
 
 // normMatch makes an absent and an empty header list compare equal.

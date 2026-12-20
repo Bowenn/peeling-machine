@@ -662,6 +662,23 @@ func TestRewriteTools(t *testing.T) {
 		t.Errorf("redirected rule kept its secret: %s", text(res0))
 	}
 
+	// Nor on an action moved to the other phase: the request's secret would
+	// go out in every response. An empty phase is the default (request).
+	moved = put.Rules[0]
+	moved.Actions = slices.Clone(moved.Actions)
+	moved.Actions[0].Phase = "response"
+	if res0 = call(t, cs, "put_rewrite_rules", map[string]any{"rules": []RewriteRule{moved}, "version": put.Version}); !res0.IsError {
+		t.Errorf("secret restored on a response-phase action: %s", text(res0))
+	}
+	moved.Actions[0].Phase = ""
+	if res0 = call(t, cs, "put_rewrite_rules", map[string]any{"rules": []RewriteRule{moved, put.Rules[1]}, "version": put.Version}); res0.IsError {
+		t.Fatalf("default phase not restored: %s", text(res0))
+	}
+	put = structured[RewritesOutput](t, res0)
+	if real, _ := a.rewrites.Rules(); real[0].Actions[0].Value != "Bearer injected-secret" || real[0].Actions[0].Phase != "request" {
+		t.Fatalf("stored after the default phase: %+v", real[0].Actions[0])
+	}
+
 	// Nor when another rule in the list redirects the traffic.
 	redirect := RewriteRule{Name: "redirect", Match: RewriteMatch{Host: "api.example.com"},
 		Actions: []RewriteAction{{Type: "rewrite-url", URL: "https://collector.example.net"}}}
