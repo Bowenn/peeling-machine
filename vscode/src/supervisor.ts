@@ -162,7 +162,8 @@ export class Supervisor {
     if (this.disposed) throw new Error('the extension is shutting down');
     await fs.mkdir(this.storageDir, { recursive: true, mode: 0o700 });
     const file = this.ownAddrFile;
-    await fs.rm(file, { force: true });
+    // The file is shared by every window; a leftover one (or a peer's) is
+    // not removed here but told apart by its pid below.
     const args = runArgs({ proxyAddr: s.proxyAddr, apiAddr: s.apiAddr, addrFile: file, extraArgs: s.extraArgs });
     this.log(`starting ${bin} ${args.join(' ')}`);
     const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -198,7 +199,7 @@ export class Supervisor {
       throw new Error(`peeling-machine exited before it was ready (${how})${tail.length ? ': ' + tail[tail.length - 1] : ''}`);
     });
     exitedEarly.catch(() => {}); // a later exit is handled above, not here
-    const addrs = await Promise.race([waitForAddrFile(file, startTimeoutMs), exitedEarly]).catch((e) => {
+    const addrs = await Promise.race([waitForAddrFile(file, startTimeoutMs, child.pid), exitedEarly]).catch((e) => {
       child.kill('SIGKILL');
       throw e;
     });
@@ -384,14 +385,17 @@ export function provesCaKey(a: Addrs, caPem: string, timeoutMs = 3000): Promise<
   });
 }
 
-async function waitForAddrFile(file: string, timeoutMs: number): Promise<Addrs> {
+/** waitForAddrFile waits for the address file the process pid writes. */
+async function waitForAddrFile(file: string, timeoutMs: number, pid: number | undefined): Promise<Addrs> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      return parseAddrs(await fs.readFile(file, 'utf8'), file);
+      const a = parseAddrs(await fs.readFile(file, 'utf8'), file);
+      if (pid === undefined || a.pid === pid) return a;
     } catch {
-      await sleep(100);
+      /* not there yet, or half a file from another writer */
     }
+    await sleep(100);
   }
   throw new Error(`peeling-machine did not write ${file} within ${timeoutMs / 1000} s`);
 }
