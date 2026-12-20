@@ -66,6 +66,15 @@ export function addPage(p: OlderPages, before: number | null, page: SearchPage):
   };
 }
 
+// Marks the first page as asked for, before it arrives: the pages hang below
+// `before` from now on, so what the live list trims while the request is in
+// flight is handed over (handOver needs an anchor) instead of falling into a
+// gap above the page. A failed request retries from the same cursor.
+export function beginLoad(p: OlderPages, before: number | null): OlderPages {
+  if (p.anchor != null || before == null) return p;
+  return { ...p, anchor: before, cursor: before };
+}
+
 // Moves what the live list trimmed (finished exchanges between the old and
 // the new floor) into the older pages, so they stay listed. Only while pages
 // are loaded; `keep` filters what is worth keeping.
@@ -176,6 +185,7 @@ export function useHistoryPages(live: Exchange[], model: FilterModel): HistorySt
     inflight.current = ctl;
     setLoading(true);
     setError(null);
+    setPages((cur) => (cur.key === key ? { key, p: beginLoad(cur.p, before) } : cur));
     searchExchanges(filter, { beforeId: before ?? undefined, limit: PAGE_SIZE }, ctl.signal)
       .then(
         (page) => {
