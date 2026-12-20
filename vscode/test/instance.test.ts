@@ -25,7 +25,7 @@ const opts = (over: Partial<FindOptions> = {}): FindOptions => ({
 });
 
 /** A fake world: files by path, the proxy ports that answer. */
-function world(files: Record<string, string>, alive: string[], existing: string[] = []) {
+function world(files: Record<string, string>, alive: string[], existing: string[] = [], impostors: string[] = []) {
   const removed: string[] = [];
   const probed: string[] = [];
   const deps: FindDeps = {
@@ -35,6 +35,7 @@ function world(files: Record<string, string>, alive: string[], existing: string[
       probed.push(a.proxy);
       return alive.includes(a.proxy);
     },
+    verify: async (a) => !impostors.includes(a.api_url ?? ''),
     removeFile: async (p) => {
       removed.push(p);
       delete files[p];
@@ -114,6 +115,13 @@ describe('findInstance', () => {
 
     const ok = await findInstance(opts({ addrFileSetting: '/x/pm.json', allowNonLoopback: true }), world({ '/x/pm.json': far }, ['127.0.0.1:6000']).deps);
     expect(ok.kind).toBe('attach');
+  });
+
+  it('never attaches to an API that does not serve its CA (a squatted port)', async () => {
+    const w = world({}, ['127.0.0.1:8080'], ['/home/u/.peeling-machine/ca.crt'], ['http://127.0.0.1:9090']);
+    const r = await findInstance(opts(), w.deps);
+    expect(r.kind).toBe('spawn');
+    expect(r.notes.join()).toMatch(/does not serve the CA.*not sending it the token/);
   });
 
   it('skips an instance without an API', async () => {

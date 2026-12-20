@@ -104,6 +104,7 @@ export class Supervisor {
             () => false,
           ),
           probe,
+          verify: verifyCa,
           removeFile: async (f) => {
             await fs.rm(f, { force: true });
           },
@@ -265,7 +266,7 @@ export class Supervisor {
   async checkAlive(): Promise<boolean> {
     const st = this.state;
     if (st.status !== 'running') return false;
-    if (await probe(st.candidate.addrs)) return true;
+    if ((await probe(st.candidate.addrs)) && (await verifyCa(st.candidate.addrs))) return true;
     if (this.state === st) {
       this.log(`${describe(st.candidate)} stopped answering`);
       this.set({ status: 'stopped' });
@@ -303,6 +304,22 @@ export async function probe(a: Addrs): Promise<boolean> {
   });
   if (!ok || !a.api_url) return ok;
   return new ApiClient(a.api_url, a.token_file ?? '').health();
+}
+
+/**
+ * verifyCa: the API serves (GET /api/ca, no token) the CA certificate in
+ * a.ca_cert. See FindDeps.verify.
+ */
+export async function verifyCa(a: Addrs): Promise<boolean> {
+  if (!a.api_url) return false;
+  let mine: string;
+  try {
+    mine = await fs.readFile(a.ca_cert, 'utf8');
+  } catch {
+    return false;
+  }
+  const served = await new ApiClient(a.api_url, '').publicText('/api/ca');
+  return served !== undefined && served.trim() === mine.trim() && mine.includes('BEGIN CERTIFICATE');
 }
 
 async function waitForAddrFile(file: string, timeoutMs: number): Promise<Addrs> {

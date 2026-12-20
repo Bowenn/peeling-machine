@@ -69,6 +69,16 @@ export class ApiClient {
     }
   }
 
+  /** publicText is the body of a public endpoint (no token sent), or undefined. */
+  async publicText(path: string): Promise<string | undefined> {
+    try {
+      const r = await this.raw('GET', this.url(path), undefined, undefined, 2000);
+      return r.status === 200 ? r.body : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   async json<T>(method: string, path: string, query?: Record<string, string | number | undefined>, body?: unknown): Promise<T> {
     const tok = await this.token();
     const r = await this.raw(method, this.url(path, query), tok, body === undefined ? undefined : JSON.stringify(body));

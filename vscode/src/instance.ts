@@ -41,6 +41,13 @@ export interface FindDeps {
   exists(path: string): Promise<boolean>;
   /** Whether the instance answers: the proxy port accepts, the API is healthy. */
   probe(a: Addrs): Promise<boolean>;
+  /**
+   * Whether the API is the instance whose CA is in a.ca_cert: GET /api/ca
+   * (public) returns the same certificate. The CA directory is private
+   * (0700), so a process of another user squatting the port cannot pass
+   * this, and the token is only sent once it has.
+   */
+  verify(a: Addrs): Promise<boolean>;
   /** Removes a stale own address file (an instance that died without cleaning up). */
   removeFile(path: string): Promise<void>;
 }
@@ -91,6 +98,10 @@ export async function findInstance(o: FindOptions, d: FindDeps): Promise<FindRes
     if (!(await d.probe(c.addrs))) {
       notes.push(`${describe(c)}: not answering`);
       if (c.source === 'own' && c.addrFile) await d.removeFile(c.addrFile);
+      return undefined;
+    }
+    if (!(await d.verify(c.addrs))) {
+      notes.push(`${describe(c)}: the API on ${c.addrs.api_url} does not serve the CA in ${c.addrs.ca_cert}; not sending it the token`);
       return undefined;
     }
     return c;
