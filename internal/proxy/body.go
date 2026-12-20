@@ -204,7 +204,16 @@ var hopByHop = []string{
 	"Upgrade",
 }
 
+// stripHopByHop removes the hop-by-hop headers: the fixed list, and the
+// ones the Connection header names (RFC 7230 §6.1).
 func stripHopByHop(h http.Header) {
+	for _, v := range h.Values("Connection") {
+		for _, name := range strings.Split(v, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				h.Del(name)
+			}
+		}
+	}
 	for _, k := range hopByHop {
 		h.Del(k)
 	}

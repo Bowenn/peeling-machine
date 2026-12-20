@@ -325,3 +325,41 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	c.reads++
 	return c.r.Read(p)
 }
+
+// Headers the Connection header names are hop-by-hop too.
+func TestConnectionListedHeadersStripped(t *testing.T) {
+	h := http.Header{}
+	h.Set("Connection", "keep-alive, X-Hop")
+	h.Add("Connection", "x-other")
+	h.Set("X-Hop", "1")
+	h.Set("X-Other", "1")
+	h.Set("X-Kept", "1")
+	stripHopByHop(h)
+	if len(h) != 1 || h.Get("X-Kept") != "1" {
+		t.Fatalf("after strip: %v", h)
+	}
+
+	h = http.Header{}
+	h.Set("Connection", "Upgrade, X-Hop")
+	h.Set("Upgrade", "websocket")
+	h.Set("X-Hop", "1")
+	h.Set("Sec-WebSocket-Key", "k")
+	stripHopByHopKeepUpgrade(h)
+	if h.Get("X-Hop") != "" || h.Get("Upgrade") != "websocket" || h.Get("Connection") != "Upgrade" || h.Get("Sec-WebSocket-Key") != "k" {
+		t.Fatalf("after upgrade strip: %v", h)
+	}
+}
+
+func TestConnectionListedHeadersNotForwarded(t *testing.T) {
+	forBoth(t, func(t *testing.T, tlsOrigin bool) {
+		o := headerOrigin(tlsOrigin)
+		t.Cleanup(o.Close)
+		r := newHoldRig(t, o, time.Minute)
+		c := openTunnelOrPlain(t, r, o)
+		c.head("GET", "/x", "Connection: X-Debug", "X-Debug: hop")
+		resp, _ := c.response(t)
+		if resp.StatusCode != 200 || resp.Header.Get("X-Seen-Debug") != "" {
+			t.Fatalf("origin saw X-Debug %q", resp.Header.Get("X-Seen-Debug"))
+		}
+	})
+}
