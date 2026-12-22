@@ -365,7 +365,11 @@
     },
     "har.importing": "가져오는 중…",
     "lang.button-title": "언어",
+    "lang.completeness": "{pct}% 번역됨",
     "lang.note": "Claude가 번역함. 영어가 기준입니다",
+    "lang.overridden": "로컬 변경 포함",
+    "lang.user-note": "사용자 제공 언어는 이 서버의 locales 폴더에서 불러온 것으로, Claude가 번역하지 않았습니다.",
+    "lang.user-provided": "사용자 제공",
     "replay.add-header": "헤더 추가",
     "replay.binary": {
       "other": "바이너리 본문({n}바이트) — 변경 없이 전송됩니다. 바이너리 본문 편집은 지원되지 않습니다."
@@ -1557,7 +1561,11 @@
     "gui.har.imported-skipped": "1000460241e3",
     "gui.har.importing": "c01c4324f1fa",
     "gui.lang.button-title": "a4fe65264ef7",
+    "gui.lang.completeness": "7ceeef7d793d",
     "gui.lang.note": "2cd39ef00fae",
+    "gui.lang.overridden": "c5eaba8305cc",
+    "gui.lang.user-note": "bebf970f8e37",
+    "gui.lang.user-provided": "6351e758fb69",
     "gui.replay.add-header": "1192c90dd497",
     "gui.replay.binary": "02003846a69a",
     "gui.replay.body": "6ccaa6415b5e",

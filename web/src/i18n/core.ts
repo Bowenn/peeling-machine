@@ -33,6 +33,9 @@ export interface LangInfo {
   code: string;
   name: string; // in the language itself
   englishName: string;
+  builtin: boolean; // bundled with the GUI
+  userProvided: boolean; // from the server's --locales folder (for a built-in language: overrides)
+  completeness: number; // share of English keys translated, 0–1
 }
 
 // Built-in catalogs by code, in menu order.
@@ -48,6 +51,9 @@ export const BUILTIN: LangInfo[] = Object.values(CATALOGS).map((c) => ({
   code: c.meta.code,
   name: c.meta.name,
   englishName: c.meta.english_name,
+  builtin: true,
+  userProvided: false,
+  completeness: 1,
 }));
 
 /** The locale Intl formats a language in: Spanish is Latin American. */
@@ -97,9 +103,16 @@ export function translateIn(catalogs: Record<string, CatalogFile>, lang: string,
   return text.replace(PLACEHOLDER, (m, name: string) => (name in params ? String(params[name]) : m));
 }
 
-/** key's text in lang from the built-in catalogs. */
+let active: Record<string, CatalogFile> = CATALOGS;
+
+/** The catalogs translate() and t() use: the bundled ones plus the server's overlays; set by the provider. */
+export function setCatalogs(catalogs: Record<string, CatalogFile>): void {
+  active = catalogs;
+}
+
+/** key's text in lang from the active catalogs (the built-in ones until the provider adds overlays). */
 export function translate(lang: string, key: Key, params?: Params): string {
-  return translateIn(CATALOGS, lang, key, params);
+  return translateIn(active, lang, key, params);
 }
 
 let current = 'en';
