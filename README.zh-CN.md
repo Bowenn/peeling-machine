@@ -2,9 +2,9 @@
 
 [English](README.md) | 简体中文 | [日本語](README.ja.md) | [한국어](README.ko.md) | [Español](README.es.md)
 
-<!-- i18n-source: README.md sha256:5f79fccddf51 -->
+<!-- i18n-source: README.md sha256:8adee93d7031 -->
 > [!NOTE]
-> 本文由 Claude 从英文翻译，内容以英文原文为准：[README.md](README.md)（版本 `5f79fccddf51`，2026-12-21）。
+> 本文由 Claude 从英文翻译，内容以英文原文为准：[README.md](README.md)（版本 `8adee93d7031`，2026-12-21）。
 
 Peeling Machine 是一款用于捕获和检查本地 HTTP/HTTPS 网络流量的开发者工具。它作为本地 MITM 代理运行，使用自己的证书颁发机构（CA），拦截、解密并记录来自浏览器和移动设备的请求，方便调试 API 和分析网络。
 
@@ -63,7 +63,7 @@ curl --cacert "$(peeling-machine ca export)" -x http://127.0.0.1:8080 https://ex
 - **无界面与 CI**：`peeling-machine record --har traffic.har -- npm test`、`env`、容器镜像（[CI 和无界面使用](docs/guide/zh-CN/08-headless.md)）。
 - **VS Code 扩展**：启动或连接、浏览和重放请求、让调试会话和终端经由代理（[VS Code](docs/guide/zh-CN/09-vscode.md)）。
 - **AI 智能体（MCP）**：默认只读，写入工具需要开关启用，密钥会被脱敏（[AI 智能体](docs/guide/zh-CN/10-mcp.md)）。
-- **语言**：GUI、配对页面和扩展提供英语、简体中文、日语、韩语和西班牙语，还可以从文件夹加载你自己的语言（随多语言工作 B6 推出；[语言](docs/guide/zh-CN/12-languages.md)）。
+- **语言**：GUI、配对页面和扩展提供英语、简体中文、日语、韩语和西班牙语，还可以从文件夹加载你自己的语言（[语言](docs/guide/zh-CN/12-languages.md)）。
 
 仍在计划中的内容：见路线图 [`docs/plan.md`](docs/plan.md)。
 

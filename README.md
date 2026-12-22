@@ -59,7 +59,7 @@ Trusting the CA on macOS, Windows, Linux, Firefox and phones, and removing it ag
 - **Headless and CI**: `peeling-machine record --har traffic.har -- npm test`, `env`, a container image ([CI and headless use](docs/guide/en/08-headless.md)).
 - **VS Code extension**: start or attach, browse and replay exchanges, route debug sessions and terminals ([VS Code](docs/guide/en/09-vscode.md)).
 - **AI agents (MCP)**: read-only by default, write tools behind a flag, secrets redacted ([AI agents](docs/guide/en/10-mcp.md)).
-- **Languages**: the GUI, the pairing pages and the extension in English, Simplified Chinese, Japanese, Korean and Spanish, and your own from a folder (arriving with the multilingual work, B6; [Languages](docs/guide/en/12-languages.md)).
+- **Languages**: the GUI, the pairing pages and the extension in English, Simplified Chinese, Japanese, Korean and Spanish, and your own from a folder ([Languages](docs/guide/en/12-languages.md)).
 
 Still planned: see the roadmap, [`docs/plan.md`](docs/plan.md).
 
