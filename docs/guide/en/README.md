@@ -1,5 +1,7 @@
 # Peeling Machine user guide
 
+English | [简体中文](../zh-CN/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Español](../es/README.md)
+
 Peeling Machine is a local HTTP/HTTPS debugging proxy: point a browser, a command-line tool, an app or a phone at it, and it shows every request and response, decrypted, in a GUI in your browser. It also records WebSockets, raw TCP streams and UDP datagrams, lets you replay, pause and rewrite traffic, and runs headless in CI, inside VS Code and for AI agents.
 
 This guide is for developers using it. Each chapter starts from a task; the exact contracts (API endpoints, file schemas, every variable) live in the [developer docs](#developer-docs) it links to.
