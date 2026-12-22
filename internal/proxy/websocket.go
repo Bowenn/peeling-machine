@@ -90,11 +90,14 @@ func (s *Server) spliceWS(ex *capture.Exchange, client net.Conn, clientR io.Read
 	ext := parseWSDeflate(hdr)
 	var torn atomic.Bool
 	var once sync.Once
-	teardown := func(upstreamFailed error) {
+	// teardown ends both sides once (see pipe).
+	teardown := func(why error, resetClient bool) {
 		once.Do(func() {
 			torn.Store(true)
-			if upstreamFailed != nil {
-				s.Store.SetError(ex, upstreamFailed)
+			if why != nil {
+				s.Store.SetError(ex, why)
+			}
+			if resetClient {
 				abortConn(client)
 			} else {
 				client.Close()
@@ -102,24 +105,28 @@ func (s *Server) spliceWS(ex *capture.Exchange, client net.Conn, clientR io.Read
 			upstream.Close()
 		})
 	}
+	idle := newIdleWatch(s.StreamIdleTimeout, func() { teardown(idleErr(s.StreamIdleTimeout), false) })
+	defer idle.stop()
 	relay := func(dst io.Writer, src io.Reader, p *wsParser) {
 		buf := make([]byte, 32<<10)
 		for {
 			n, err := src.Read(buf)
 			if n > 0 {
+				idle.touch()
 				// Record first, so a reply is never recorded before the
 				// message it answers (see pipe).
 				s.Store.AddStreamData(ex, p.from, n, p.feed(buf[:n]), lim)
 				if _, werr := dst.Write(buf[:n]); werr != nil {
-					teardown(nil)
+					teardown(nil, false)
 					return
 				}
+				idle.touch()
 			}
 			if err != nil {
 				if err != io.EOF && p.from == capture.FromServer && !torn.Load() {
-					teardown(err)
+					teardown(err, true)
 				} else {
-					teardown(nil)
+					teardown(nil, false)
 				}
 				return
 			}

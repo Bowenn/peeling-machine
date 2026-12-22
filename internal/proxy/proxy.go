@@ -50,6 +50,16 @@ type Server struct {
 	// UDPIdleTimeout ends a SOCKS5 UDP flow after this long without a
 	// datagram; 0 means DefaultUDPIdleTimeout.
 	UDPIdleTimeout time.Duration
+	// KeepAliveTimeout closes an HTTP connection waiting for its next
+	// request (plain proxy keep-alive, an intercepted or plain-HTTP
+	// tunnel) after this long; 0: never. New sets
+	// DefaultKeepAliveTimeout. Set before Serve.
+	KeepAliveTimeout time.Duration
+	// StreamIdleTimeout closes a raw TCP stream, a TLS passthrough or an
+	// upgraded connection (WebSocket, other 101s) after this long with no
+	// bytes either way, recording ErrIdleTimeout; 0: never. New sets
+	// DefaultStreamIdleTimeout.
+	StreamIdleTimeout time.Duration
 
 	// headerTimeout overrides readHeaderTimeout (tests); set before Serve.
 	headerTimeout time.Duration
@@ -70,12 +80,14 @@ func New(addr string, c *ca.CA, store capture.Store, up transport.RoundTripper, 
 		log = slog.Default()
 	}
 	return &Server{
-		Addr:     addr,
-		CA:       c,
-		Store:    store,
-		Upstream: up,
-		BodyCap:  bodyCap,
-		Logger:   log,
+		Addr:              addr,
+		CA:                c,
+		Store:             store,
+		Upstream:          up,
+		BodyCap:           bodyCap,
+		Logger:            log,
+		KeepAliveTimeout:  DefaultKeepAliveTimeout,
+		StreamIdleTimeout: DefaultStreamIdleTimeout,
 	}
 }
 
@@ -98,7 +110,12 @@ func (s *Server) Serve(ln net.Listener) error {
 		if s.headerTimeout > 0 {
 			timeout = s.headerTimeout
 		}
-		s.http = &http.Server{Handler: http.HandlerFunc(s.serve), ReadHeaderTimeout: timeout}
+		s.http = &http.Server{
+			Handler:           http.HandlerFunc(s.serve),
+			ReadHeaderTimeout: timeout,
+			// 0 with no ReadTimeout: keep-alive connections never time out.
+			IdleTimeout: s.KeepAliveTimeout,
+		}
 	}
 	srv := s.http
 	s.mu.Unlock()
@@ -236,7 +253,7 @@ func (s *Server) spliceUpgrade(ex *capture.Exchange, resp *http.Response, client
 		s.spliceWS(ex, client, clientR, upstream, resp.Header)
 		return
 	}
-	splice(client, clientR, upstream)
+	splice(client, clientR, upstream, s.StreamIdleTimeout)
 }
 
 // handleConnect hijacks the client connection, answers the CONNECT and
@@ -284,14 +301,21 @@ func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authori
 // tunnel can serve another.
 func (s *Server) serveTunneled(ctx context.Context, conn *watchConn, br *bufio.Reader, scheme, authority string) bool {
 	t := trackedFrom(ctx)
+	// Waiting for the next request is bounded by the keep-alive timeout
+	// (and ctx's deadline); the request's body and everything after it
+	// are not.
 	var dl time.Time
-	if d, ok := ctx.Deadline(); ok {
+	if s.KeepAliveTimeout > 0 {
+		dl = time.Now().Add(s.KeepAliveTimeout)
+	}
+	if d, ok := ctx.Deadline(); ok && (dl.IsZero() || d.Before(dl)) {
 		dl = d
 	}
 	_ = conn.SetReadDeadline(dl)
 	t.setIdle(true)
 	req, err := http.ReadRequest(br)
 	t.setIdle(false)
+	_ = conn.SetReadDeadline(time.Time{})
 	if err != nil {
 		if err != io.EOF {
 			s.Logger.Debug("read tunneled req", "authority", authority, "err", err)

@@ -213,11 +213,15 @@ func (s *Server) pipe(ex *capture.Exchange, client, up net.Conn, record bool) {
 	lim := s.messageLimit()
 	var torn atomic.Bool
 	var once sync.Once
-	teardown := func(upstreamFailed error) {
+	// teardown ends both sides once, recording why: an upstream failure
+	// resets the client, an idle timeout closes it.
+	teardown := func(why error, resetClient bool) {
 		once.Do(func() {
 			torn.Store(true)
-			if upstreamFailed != nil {
-				s.Store.SetError(ex, upstreamFailed)
+			if why != nil {
+				s.Store.SetError(ex, why)
+			}
+			if resetClient {
 				abortConn(client)
 			} else {
 				client.Close()
@@ -225,11 +229,14 @@ func (s *Server) pipe(ex *capture.Exchange, client, up net.Conn, record bool) {
 			up.Close()
 		})
 	}
+	idle := newIdleWatch(s.StreamIdleTimeout, func() { teardown(idleErr(s.StreamIdleTimeout), false) })
+	defer idle.stop()
 	relay := func(dst, src net.Conn, from string) {
 		buf := make([]byte, 32<<10)
 		for {
 			n, err := src.Read(buf)
 			if n > 0 {
+				idle.touch()
 				// Record before forwarding: once dst has the bytes, the
 				// other side may answer, and its reply must not be
 				// recorded first.
@@ -239,9 +246,10 @@ func (s *Server) pipe(ex *capture.Exchange, client, up net.Conn, record bool) {
 				}
 				s.Store.AddStreamData(ex, from, n, msgs, lim)
 				if _, werr := dst.Write(buf[:n]); werr != nil {
-					teardown(nil)
+					teardown(nil, false)
 					return
 				}
+				idle.touch()
 			}
 			if err == io.EOF {
 				closeWrite(dst)
@@ -249,9 +257,9 @@ func (s *Server) pipe(ex *capture.Exchange, client, up net.Conn, record bool) {
 			}
 			if err != nil {
 				if from == capture.FromServer && !torn.Load() {
-					teardown(err)
+					teardown(err, true)
 				} else {
-					teardown(nil)
+					teardown(nil, false)
 				}
 				return
 			}
@@ -262,5 +270,5 @@ func (s *Server) pipe(ex *capture.Exchange, client, up net.Conn, record bool) {
 	go func() { defer wg.Done(); relay(up, client, capture.FromClient) }()
 	go func() { defer wg.Done(); relay(client, up, capture.FromServer) }()
 	wg.Wait()
-	teardown(nil)
+	teardown(nil, false)
 }
