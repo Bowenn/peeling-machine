@@ -1,8 +1,8 @@
 # 트래픽 캡처
 
-<!-- i18n-source: docs/guide/en/02-capturing.md sha256:81000d67d627 -->
+<!-- i18n-source: docs/guide/en/02-capturing.md sha256:014b79fde244 -->
 > [!NOTE]
-> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/02-capturing.md](../en/02-capturing.md) (버전 `81000d67d627`, 2026-12-21).
+> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/02-capturing.md](../en/02-capturing.md) (버전 `014b79fde244`, 2026-12-21).
 
 Peeling Machine은 프록시 포트 `127.0.0.1:8080`을 거쳐 보낸 것을 봅니다. 이 장에서는 명령줄 도구, 브라우저, 앱, 휴대폰이 이 포트를 거치도록 설정하는 방법, HTTP 외에 어떤 종류의 트래픽을 기록하는지, 인증서를 고정하는 앱을 건드리지 않는 방법, 그리고 다른 프록시 뒤에 연결하는 방법을 설명합니다.
 
@@ -52,7 +52,7 @@ curl --cacert ~/.peeling-machine/ca.crt --socks5-hostname 127.0.0.1:8080 https:/
 - **http**: HTTP 요청과 그 응답(헤더와 본문 포함). 평문 HTTP, HTTPS(CA로 복호화), 터널 안의 평문 HTTP.
 - **ws**: WebSocket(`ws://`, `wss://`, 아래의 어떤 경로로든): 핸드셰이크와 모든 프레임. 조각은 재조립되고, 마스크가 해제되며, `permessage-deflate`가 켜져 있으면 압축이 풀립니다. 요청은 소켓이 닫힐 때까지 실시간 상태로 유지됩니다.
 - **tcp**: 원시 TCP 스트림. SOCKS5 `CONNECT`나 HTTP `CONNECT` 터널은 클라이언트가 처음 보내는 내용에 따라 라우팅됩니다. TLS ClientHello는 HTTPS로 복호화되고, 평문 HTTP 요청은 HTTP 경로(재작성 규칙과 중단점 포함)를 거치며, 그 밖의 것이나 0.5초 안에 아무것도 오지 않는 경우(SMTP나 MySQL처럼 서버가 먼저 말하는 프로토콜)는 tcp 요청이 됩니다. 이 경우 그대로 전달되며, 읽을 때마다 메시지 하나로 기록됩니다.
-- **udp**: SOCKS5 `UDP ASSOCIATE`가 데이터그램을 중계합니다. 목적지마다 하나의 udp 요청이 되며, 그 메시지는 양방향의 데이터그램입니다. 1분 동안 트래픽이 없거나 클라이언트가 연결(association)을 끊으면 끝납니다. UDP는 업스트림 프록시를 거치지 않고 직접 연결로만 나갑니다.
+- **udp**: SOCKS5 `UDP ASSOCIATE`가 데이터그램을 중계합니다. 목적지마다 하나의 udp 요청이 되며, 그 메시지는 양방향의 데이터그램입니다. 1분 동안 트래픽이 없거나 클라이언트가 연결(association)을 끊으면 끝납니다. UDP는 업스트림 프록시를 거치지 않고 직접 연결로만 나가며, 동시에 열 수 있는 연결(association)은 최대 `--max-udp-associations`개입니다([유휴 연결과 제한](#유휴-연결과-제한)).
 
 ```bash
 # A raw TCP stream (here an echo server) and a server-first protocol through SOCKS5
@@ -63,6 +63,21 @@ nc -X 5 -x 127.0.0.1:8080 smtp.example 25
 전달되는 내용은 절대 잘리거나 바뀌지 않습니다. 캡처된 사본만 제한됩니다. 본문은 `--body-cap` 바이트(기본 1 MiB, 더 길면 `truncated`로 표시), 스트림은 `--message-cap`개의 메시지와 `--body-cap` 바이트까지이며, 개수는 항상 전체를 셉니다. server-sent events, 롱 폴링, 대용량 다운로드는 상한과 관계없이 도착하는 대로 클라이언트에 전달됩니다.
 
 GUI에서 스트림을 읽는 방법은 [스트림](03-reading.md#스트림)에서 다룹니다.
+
+## 유휴 연결과 제한
+
+아무도 쓰지 않는 연결은 닫히므로, 기기가 잊어버린 연결이 영원히 열려 있지 않습니다. 프록시를 [네트워크에 열어 둔](#휴대폰과-기타-기기) 뒤에 특히 중요합니다.
+
+- `--keepalive-timeout`(기본 5분): 다음 요청을 기다리는 HTTP 연결입니다. keep-alive로 유지되는 일반 프록시 연결이든, HTTPS나 일반 HTTP를 실어 나르는 터널이든 같습니다. 진행 중인 요청은 아무리 오래 걸려도 유휴 상태가 아닙니다. 롱 폴링, server-sent events, 느린 다운로드는 영향을 받지 않습니다. 클라이언트는 알아서 다시 연결합니다.
+- `--stream-idle-timeout`(기본 1시간): 원시 TCP 스트림, TLS 패스스루 터널, WebSocket이나 그 밖의 업그레이드된 연결이 양방향 모두 바이트 없이 이만큼 지나면 닫힙니다. 어느 방향이든 트래픽이 있으면 열린 채로 남으므로, 아직 흐르는 스트림은 절대 끊기지 않습니다. 해당 요청은 `closed: idle timeout: no bytes either way for 1h0m0s` 오류로 끝납니다.
+- `--max-udp-associations`(기본 32): 동시에 열린 SOCKS5 `UDP ASSOCIATE` 수로, 모든 클라이언트를 합쳐 셉니다. 이를 넘는 요청은 하나가 끝날 때까지 SOCKS5 실패 응답으로 거부됩니다.
+
+`0`으로 각각을 끌 수 있습니다.
+
+```bash
+# Quiet WebSockets that must survive a lunch break; keep-alive connections never closed
+peeling-machine --stream-idle-timeout 3h --keepalive-timeout 0
+```
 
 ## TLS 패스스루
 

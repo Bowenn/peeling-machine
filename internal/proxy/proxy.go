@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bowen/peeling-machine/internal/breakpoint"
@@ -50,6 +51,23 @@ type Server struct {
 	// UDPIdleTimeout ends a SOCKS5 UDP flow after this long without a
 	// datagram; 0 means DefaultUDPIdleTimeout.
 	UDPIdleTimeout time.Duration
+	// KeepAliveTimeout closes an HTTP connection waiting for its next
+	// request (plain proxy keep-alive, an intercepted or plain-HTTP
+	// tunnel) after this long; 0: never. New sets
+	// DefaultKeepAliveTimeout. Set before Serve.
+	KeepAliveTimeout time.Duration
+	// StreamIdleTimeout closes a raw TCP stream, a TLS passthrough or an
+	// upgraded connection (WebSocket, other 101s) after this long with no
+	// bytes either way, recording ErrIdleTimeout; 0: never. New sets
+	// DefaultStreamIdleTimeout.
+	StreamIdleTimeout time.Duration
+	// MaxUDPAssociations caps concurrent SOCKS5 UDP associations (each
+	// holds up to maxUDPFlows+1 sockets); more are refused. 0: no limit.
+	// New sets DefaultMaxUDPAssociations.
+	MaxUDPAssociations int
+
+	udpAssocs     atomic.Int32 // associations open now
+	udpRefusedLog atomic.Int64 // unix ns of the last refusal logged
 
 	// headerTimeout overrides readHeaderTimeout (tests); set before Serve.
 	headerTimeout time.Duration
@@ -70,12 +88,15 @@ func New(addr string, c *ca.CA, store capture.Store, up transport.RoundTripper, 
 		log = slog.Default()
 	}
 	return &Server{
-		Addr:     addr,
-		CA:       c,
-		Store:    store,
-		Upstream: up,
-		BodyCap:  bodyCap,
-		Logger:   log,
+		Addr:               addr,
+		CA:                 c,
+		Store:              store,
+		Upstream:           up,
+		BodyCap:            bodyCap,
+		Logger:             log,
+		KeepAliveTimeout:   DefaultKeepAliveTimeout,
+		StreamIdleTimeout:  DefaultStreamIdleTimeout,
+		MaxUDPAssociations: DefaultMaxUDPAssociations,
 	}
 }
 
@@ -98,7 +119,12 @@ func (s *Server) Serve(ln net.Listener) error {
 		if s.headerTimeout > 0 {
 			timeout = s.headerTimeout
 		}
-		s.http = &http.Server{Handler: http.HandlerFunc(s.serve), ReadHeaderTimeout: timeout}
+		s.http = &http.Server{
+			Handler:           http.HandlerFunc(s.serve),
+			ReadHeaderTimeout: timeout,
+			// 0 with no ReadTimeout: keep-alive connections never time out.
+			IdleTimeout: s.KeepAliveTimeout,
+		}
 	}
 	srv := s.http
 	s.mu.Unlock()
@@ -149,7 +175,7 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp, plan, err := s.requestPhase(ex, out, upgrade)
-	if errors.Is(err, errHoldAborted) {
+	if errors.Is(err, errDropClient) {
 		panic(http.ErrAbortHandler) // drop the client connection
 	}
 	if err != nil {
@@ -236,7 +262,7 @@ func (s *Server) spliceUpgrade(ex *capture.Exchange, resp *http.Response, client
 		s.spliceWS(ex, client, clientR, upstream, resp.Header)
 		return
 	}
-	splice(client, clientR, upstream)
+	splice(client, clientR, upstream, s.StreamIdleTimeout)
 }
 
 // handleConnect hijacks the client connection, answers the CONNECT and
@@ -271,103 +297,131 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 // serveTunnel reads cleartext HTTP requests in a loop off a tunnel (the
 // decrypted TLS conn, or a tunnel carrying plain HTTP), forwards each, and
 // writes responses back. scheme is "https" or "http"; authority is the
-// tunnel's host:port, which every request is sent to.
+// tunnel's host:port, which every request is sent to. Reads go through a
+// watchConn, which ends an exchange's context when the client leaves.
 func (s *Server) serveTunnel(ctx context.Context, conn net.Conn, scheme, authority string) {
-	br := bufio.NewReader(conn)
-	t := trackedFrom(ctx)
-	for {
-		if dl, ok := ctx.Deadline(); ok {
-			_ = conn.SetReadDeadline(dl)
-		}
-		t.setIdle(true)
-		req, err := http.ReadRequest(br)
-		t.setIdle(false)
-		if err != nil {
-			if err != io.EOF {
-				s.Logger.Debug("read tunneled req", "authority", authority, "err", err)
-			}
-			return
-		}
-		req.URL.Scheme = scheme
-		req.URL.Host = authority
-		req.RequestURI = ""
-		var tb *tunnelBody // nil for a request without a body
-		if req.Body != http.NoBody {
-			if expectsContinue(req) {
-				// The client sends the body only after this, and the capture
-				// peek is about to read it (net/http's server answers the
-				// same on the plain path).
-				if _, err := io.WriteString(conn, "HTTP/1.1 100 Continue\r\n\r\n"); err != nil {
-					return
-				}
-			}
-			tb = &tunnelBody{rc: req.Body, length: req.ContentLength}
-			req.Body = tb
-		}
-		req = req.WithContext(withTunnelBody(ctx, tb))
-
-		ex, upgrade, berr := s.beginExchange(scheme, req, 0, true)
-		if berr != nil {
-			return
-		}
-		// Answered above (or moot without a body); the capture keeps it.
-		req.Header.Del("Expect")
-		resp, plan, err := s.requestPhase(ex, req, upgrade)
-		if errors.Is(err, errHoldAborted) {
-			return // closing the conn is the abort
-		}
-		if err != nil {
-			writeBadGateway(conn, err)
-			return
-		}
-
-		if upgrade && resp.StatusCode == http.StatusSwitchingProtocols {
-			upstream, ok := resp.Body.(io.ReadWriteCloser)
-			if !ok {
-				resp.Body.Close()
-				err := errors.New("upstream 101 response body is not writable")
-				s.Store.SetError(ex, err)
-				s.Store.Finish(ex)
-				writeBadGateway(conn, err)
-				return
-			}
-			if !tb.finish() {
-				// The upgraded stream would start inside the body.
-				upstream.Close()
-				s.Store.SetError(ex, errors.New("request body not fully sent before the protocol switch"))
-				s.Store.Finish(ex)
-				return
-			}
-			if s.upgradeCapture(ex, resp) {
-				defer s.Store.Finish(ex)
-			}
-			if err := writeHandshake(conn, resp); err != nil {
-				upstream.Close()
-				return
-			}
-			// br may already hold bytes the client sent after the handshake.
-			s.spliceUpgrade(ex, resp, conn, br, upstream)
-			s.recordCut(t, ex)
-			return
-		}
-
-		resp, handoff, err := s.responsePhase(ex, req, resp, plan)
-		if err != nil {
-			return
-		}
-		// A local answer that could not discard the request body ends the
-		// tunnel (see send), and tells the client so.
-		keep := s.writeStreamedResponse(conn, req, resp, ex, tb.gaveUp())
-		if handoff != nil {
-			handoff()
-		}
-		// The next request starts where this one's body ends. If the body
-		// was not read to its end (an early answer, a replaced body), only a
-		// small rest is discarded; otherwise the tunnel ends here.
-		if !keep || !tb.finish() {
-			return
-		}
+	wc := newWatchConn(conn, trackedFrom(ctx))
+	br := bufio.NewReader(wc)
+	for s.serveTunneled(ctx, wc, br, scheme, authority) {
 	}
+}
+
+// serveTunneled serves the tunnel's next request and reports whether the
+// tunnel can serve another.
+func (s *Server) serveTunneled(ctx context.Context, conn *watchConn, br *bufio.Reader, scheme, authority string) bool {
+	t := trackedFrom(ctx)
+	// Waiting for the next request is bounded by the keep-alive timeout
+	// (and ctx's deadline); the request's body and everything after it
+	// are not.
+	var dl time.Time
+	if s.KeepAliveTimeout > 0 {
+		dl = time.Now().Add(s.KeepAliveTimeout)
+	}
+	if d, ok := ctx.Deadline(); ok && (dl.IsZero() || d.Before(dl)) {
+		dl = d
+	}
+	_ = conn.SetReadDeadline(dl)
+	t.setIdle(true)
+	req, err := http.ReadRequest(br)
+	t.setIdle(false)
+	_ = conn.SetReadDeadline(time.Time{})
+	if err != nil {
+		if err != io.EOF {
+			s.Logger.Debug("read tunneled req", "authority", authority, "err", err)
+		}
+		return false
+	}
+	// The exchange's context ends when the client goes away (conn's
+	// background read), as net/http's does on the plain path.
+	reqCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	conn.setRequest(cancel)
+	defer func() {
+		conn.disarm()
+		conn.setRequest(nil)
+	}()
+
+	req.URL.Scheme = scheme
+	req.URL.Host = authority
+	req.RequestURI = ""
+	var tb *tunnelBody // nil for a request without a body
+	if req.Body != http.NoBody {
+		if expectsContinue(req) {
+			// The client sends the body only after this, and the capture
+			// peek is about to read it (net/http's server answers the
+			// same on the plain path).
+			if _, err := io.WriteString(conn, "HTTP/1.1 100 Continue\r\n\r\n"); err != nil {
+				return false
+			}
+		}
+		tb = &tunnelBody{rc: req.Body, length: req.ContentLength, onEOF: conn.arm}
+		req.Body = tb
+	}
+	req = req.WithContext(withTunnelBody(reqCtx, tb))
+
+	ex, upgrade, berr := s.beginExchange(scheme, req, 0, true)
+	if berr != nil {
+		return false
+	}
+	// From here on nothing reads the tunnel until the body is forwarded
+	// (whose reads stop the watch; its end starts it again) or the next
+	// request: watch for the client leaving.
+	conn.arm()
+	// Answered above (or moot without a body); the capture keeps it.
+	req.Header.Del("Expect")
+	resp, plan, err := s.requestPhase(ex, req, upgrade)
+	if errors.Is(err, errDropClient) {
+		return false // closing the conn is the abort
+	}
+	if err != nil {
+		writeBadGateway(conn, err)
+		return false
+	}
+
+	if upgrade && resp.StatusCode == http.StatusSwitchingProtocols {
+		upstream, ok := resp.Body.(io.ReadWriteCloser)
+		if !ok {
+			resp.Body.Close()
+			err := errors.New("upstream 101 response body is not writable")
+			s.Store.SetError(ex, err)
+			s.Store.Finish(ex)
+			writeBadGateway(conn, err)
+			return false
+		}
+		if !tb.finish() {
+			// The upgraded stream would start inside the body.
+			upstream.Close()
+			s.Store.SetError(ex, errors.New("request body not fully sent before the protocol switch"))
+			s.Store.Finish(ex)
+			return false
+		}
+		if s.upgradeCapture(ex, resp) {
+			defer s.Store.Finish(ex)
+		}
+		if err := writeHandshake(conn, resp); err != nil {
+			upstream.Close()
+			return false
+		}
+		// br may already hold bytes the client sent after the handshake.
+		s.spliceUpgrade(ex, resp, conn, br, upstream)
+		s.recordCut(t, ex)
+		return false
+	}
+
+	resp, handoff, err := s.responsePhase(ex, req, resp, plan)
+	if err != nil {
+		return false
+	}
+	// A local answer that could not discard the request body ends the
+	// tunnel (see send), and tells the client so.
+	keep := s.writeStreamedResponse(conn, req, resp, ex, tb.gaveUp())
+	if handoff != nil {
+		handoff()
+	}
+	// The next request starts where this one's body ends. If the body
+	// was not read to its end (an early answer, a replaced body), only a
+	// small rest is discarded; otherwise the tunnel ends here.
+	return keep && tb.finish()
 }
 
 // expectsContinue reports whether req waits for a 100 Continue before

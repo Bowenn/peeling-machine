@@ -155,3 +155,19 @@ func TestTimeoutAndHandoffTimeout(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 }
+
+// A client that left by the time the deadline passes is gone, not timed
+// out: a timed-out request hold is sent upstream, a gone one never.
+func TestTimedOutRequestHoldOfGoneClientNotSent(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		m := NewManager(time.Minute)
+		h := &Hold{ExchangeID: 1, Method: "GET", URL: "http://a/"}
+		m.Register(h, Rule{ID: 1, Phase: PhaseRequest, TimeoutMS: 1})
+		time.Sleep(5 * time.Millisecond)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if got := m.Wait(ctx, h).Outcome; got != OutcomeClientGone {
+			t.Fatalf("round %d: %s", i, got)
+		}
+	}
+}
