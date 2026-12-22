@@ -16,10 +16,9 @@ before:
   hooks:
     - go mod download
     # The GUI, built once and embedded into every binary (web/embed.go).
-    - cmd: pnpm install --frozen-lockfile
-      dir: web
-    - cmd: pnpm run build
-      dir: web
+    # (Plain strings: hooks with cmd / dir are GoReleaser Pro only.)
+    - pnpm --dir web install --frozen-lockfile
+    - pnpm --dir web run build
     # The licences of what this release bundles, from its own dependencies.
     - go run ./scripts/notices -o THIRD_PARTY_NOTICES.txt
 
