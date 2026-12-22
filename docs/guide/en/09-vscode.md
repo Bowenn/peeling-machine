@@ -1,6 +1,6 @@
 # VS Code
 
-The Peeling Machine extension for VS Code starts an instance or attaches to a running one, lists and filters its exchanges in a view of its own, opens and replays them, opens the GUI in your browser, and can route debug sessions and new terminals through the proxy with the CA trusted. Its own reference, with every setting and the security details, is [`vscode/README.md`](../../../vscode/README.md).
+The Peeling Machine extension for VS Code starts an instance or attaches to a running one, lists and filters its exchanges in a view of its own, opens and replays them, opens the GUI in your browser, and can route debug sessions and new terminals through the proxy with the CA trusted. Its own reference, with every setting and the security details, is [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md).
 
 ## Install
 
@@ -53,7 +53,7 @@ The variables are those of `peeling-machine env --shell json` ([The variables](0
 - Only loopback instances, unless `peelingMachine.allowNonLoopback` is set.
 - Settings that pick the binary, its arguments or an instance are machine-scoped, so a workspace's `.vscode/settings.json` can't set them: opening a repository can't make the extension run a program or send the token somewhere.
 
-On a machine shared with other users, read the notes in [`vscode/README.md`](../../../vscode/README.md#start-attach-stop).
+On a machine shared with other users, read the notes in [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md#start-attach-stop).
 
 ## Language
 

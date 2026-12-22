@@ -1,0 +1,9 @@
+# GitHub Pages: this folder is published from master (Settings → Pages →
+# Deploy from a branch → master, /docs). Jekyll runs with GitHub's default
+# plugins: README.md is a folder's index page and links to .md files point at
+# the built pages. Anything that is not user documentation stays out.
+title: Peeling Machine
+description: A local HTTP/HTTPS debugging proxy
+exclude:
+  - superpowers
+  - plan.md

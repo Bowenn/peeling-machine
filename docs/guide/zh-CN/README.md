@@ -2,9 +2,9 @@
 
 [English](../en/README.md) | 简体中文 | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Español](../es/README.md)
 
-<!-- i18n-source: docs/guide/en/README.md sha256:24d3fd748416 -->
+<!-- i18n-source: docs/guide/en/README.md sha256:650613977c45 -->
 > [!NOTE]
-> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/README.md](../en/README.md)（版本 `24d3fd748416`，2026-12-21）。
+> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/README.md](../en/README.md)（版本 `650613977c45`，2026-12-21）。
 
 Peeling Machine 是一个本地 HTTP/HTTPS 调试代理：让浏览器、命令行工具、应用或手机经由它，它就会在浏览器中的 GUI 里显示每一个解密后的请求和响应。它还记录 WebSocket、原始 TCP 流和 UDP 数据报，让你重放、暂停和重写流量，并能在 CI 中无界面运行、在 VS Code 中使用以及供 AI 智能体使用。
 
@@ -35,4 +35,4 @@ Peeling Machine 是一个本地 HTTP/HTTPS 调试代理：让浏览器、命令�
 - [`docs/rewrites.md`](../../rewrites.md)：重写规则文件。
 - [`docs/proxies.md`](../../proxies.md)：逐 host 的上游代理规则。
 - [`docs/protocols.md`](../../protocols.md)：协议解码器。
-- [`vscode/README.md`](../../../vscode/README.md)：VS Code 扩展。
+- [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md)：VS Code 扩展。
