@@ -8,6 +8,7 @@ import { EmptyState } from './EmptyState';
 import { HeldChip, Icon } from './icons';
 import { DiffTag } from './diffTags';
 import { isStream, methodClass, methodLabel, streamSummary } from '../stream';
+import { useT } from '../i18n';
 
 interface Props {
   /** The filtered exchanges, newest first. */
@@ -22,6 +23,7 @@ interface Props {
 }
 
 export function ListView({ exchanges, total, selectedId, onSelect, onClearFilter, footer }: Props) {
+  const { t } = useT();
   const anyLive = exchanges.some((ex) => !isDone(ex));
   const now = useNow(anyLive, 1000);
   const body = useRef<HTMLDivElement>(null);
@@ -52,16 +54,16 @@ export function ListView({ exchanges, total, selectedId, onSelect, onClearFilter
   return (
     <div className="list">
       <div className="list-header">
-        <span className="col-method">Method</span>
-        <span className="col-status">Status</span>
-        <span className="col-host">Host</span>
-        <span className="col-path">Path</span>
+        <span className="col-method">{t('views.list.method')}</span>
+        <span className="col-status">{t('views.list.status')}</span>
+        <span className="col-host">{t('views.list.host')}</span>
+        <span className="col-path">{t('views.list.path')}</span>
         <span className="col-dur">ms</span>
       </div>
       {exchanges.length === 0 ? (
         <EmptyState total={total} onClearFilter={onClearFilter} />
       ) : (
-        <div className="list-body" ref={body} tabIndex={0} onKeyDown={onKeyDown} aria-label="Exchanges">
+        <div className="list-body" ref={body} tabIndex={0} onKeyDown={onKeyDown} aria-label={t('views.list.aria')}>
           {exchanges.map((ex) => {
             const live = !isDone(ex);
             return (
@@ -83,12 +85,12 @@ export function ListView({ exchanges, total, selectedId, onSelect, onClearFilter
                   {ex.state === 'held' ? (
                     <HeldChip phase={ex.hold?.phase} />
                   ) : (
-                    live && <span className="live-dot" title={ex.state === 'pending' ? 'waiting for response' : 'streaming'} />
+                    live && <span className="live-dot" title={ex.state === 'pending' ? t('views.list.waiting') : t('views.list.streaming')} />
                   )}
                 </span>
                 <span className="col-host" title={ex.host}>
                   {ex.replay_of ? (
-                    <span className="replay-badge" title={`Replay of #${ex.replay_of}`}>
+                    <span className="replay-badge" title={t('views.replay-of', { id: ex.replay_of })}>
                       <Icon name="replay" size={11} sw={1.8} />
                     </span>
                   ) : null}

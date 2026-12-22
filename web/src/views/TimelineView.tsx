@@ -19,6 +19,7 @@ import { Badges } from './Badges';
 import { HeldChip, Icon } from './icons';
 import { Menu } from './Menu';
 import { EmptyState } from './EmptyState';
+import { useT } from '../i18n';
 
 const PRESETS = [5_000, 30_000, 120_000, 600_000];
 
@@ -50,6 +51,7 @@ export interface TimelineProps {
 
 export function TimelineView(props: TimelineProps) {
   const { exchanges, total, selectedId, onSelect, onClearFilter } = props;
+  const { t } = useT();
   const [st, setSt] = useStoredState<TlSettings>('pm.tl', DEFAULTS);
   const [pinnedEnd, setPinnedEnd] = useState<number | null>(null);
   const [openGaps, setOpenGaps] = useState<ReadonlySet<number>>(new Set());
@@ -321,18 +323,18 @@ export function TimelineView(props: TimelineProps) {
   const hoverGeom = hover != null ? geomById.get(hover) : undefined;
 
   const liveBtn = following ? (
-    <button type="button" className="sbtn on" aria-pressed="true" title="Following now (End)" onClick={() => pin(w1)}>
+    <button type="button" className="sbtn on" aria-pressed="true" title={t('views.tl.following-title')} onClick={() => pin(w1)}>
       <i className="ld" />
-      Following
+      {t('views.tl.following')}
     </button>
   ) : (
-    <button type="button" className="sbtn" aria-pressed="false" title="Jump to now and follow (End / F)" onClick={follow}>
-      <Icon name="follow" size={12} sw={1.8} /> Live <span className="dim">+{formatMinSec(ahead)}</span>
+    <button type="button" className="sbtn" aria-pressed="false" title={t('views.tl.live-title')} onClick={follow}>
+      <Icon name="follow" size={12} sw={1.8} /> {t('views.tl.live')} <span className="dim">+{formatMinSec(ahead)}</span>
     </button>
   );
   const presetMenu = (
     <Menu
-      label="Window length"
+      label={t('views.tl.window')}
       button={
         <>
           {formatWindow(span)} <Icon name="chevd" size={10} />
@@ -341,44 +343,44 @@ export function TimelineView(props: TimelineProps) {
       items={[
         ...PRESETS.map((ms) => ({ label: formatWindow(ms), checked: Math.abs(span - ms) < 1, onSelect: () => setPreset(ms) })),
         'sep' as const,
-        { label: 'Fit all (0)', onSelect: fit },
+        { label: t('views.tl.fit-all'), onSelect: fit },
       ]}
     />
   );
   const sortItems = (['first', 'count', 'alpha'] as LaneSort[]).map((s) => ({
-    label: { first: 'First seen', count: 'Most traffic', alpha: 'A → Z' }[s],
+    label: t(`views.tl.sort.${s}`),
     checked: st.sort === s,
     onSelect: () => setSt((p) => ({ ...p, sort: s })),
   }));
 
   return (
-    <div className="tl pmv" ref={rootRef} tabIndex={0} onKeyDown={onKeyDown} aria-label="Timeline">
+    <div className="tl pmv" ref={rootRef} tabIndex={0} onKeyDown={onKeyDown} aria-label={t('views.tl.aria')}>
       <div className="vbar">
         {liveBtn}
         {!compact && <span className="vsep" />}
-        <button type="button" className="sbtn ico" aria-label="Zoom out (−)" title="Zoom out (−)" onClick={() => zoom(1.5)}>
+        <button type="button" className="sbtn ico" aria-label={t('views.tl.zoom-out')} title={t('views.tl.zoom-out')} onClick={() => zoom(1.5)}>
           <Icon name="zout" size={13} />
         </button>
         {presetMenu}
-        <button type="button" className="sbtn ico" aria-label="Zoom in (+)" title="Zoom in (+)" onClick={() => zoom(1 / 1.5)}>
+        <button type="button" className="sbtn ico" aria-label={t('views.tl.zoom-in')} title={t('views.tl.zoom-in')} onClick={() => zoom(1 / 1.5)}>
           <Icon name="zin" size={13} />
         </button>
-        <button type="button" className="sbtn" title="Fit all (0)" onClick={fit}>
-          <Icon name="fit" size={12} sw={1.8} /> Fit
+        <button type="button" className="sbtn" title={t('views.tl.fit-all')} onClick={fit}>
+          <Icon name="fit" size={12} sw={1.8} /> {t('views.tl.fit')}
         </button>
         {compact ? (
           <>
             <span className="sp" />
             <Menu
-              label="More options"
+              label={t('views.tl.more')}
               className="sbtn ico"
               align="right"
               button={<Icon name="more" />}
               items={[
                 ...sortItems,
                 'sep',
-                { label: 'Compress gaps', checked: st.gaps, onSelect: () => setSt((s) => ({ ...s, gaps: !s.gaps })) },
-                { label: 'Relative time (R)', checked: st.relative, onSelect: () => setSt((s) => ({ ...s, relative: !s.relative })) },
+                { label: t('views.tl.compress-gaps'), checked: st.gaps, onSelect: () => setSt((s) => ({ ...s, gaps: !s.gaps })) },
+                { label: t('views.tl.relative'), checked: st.relative, onSelect: () => setSt((s) => ({ ...s, relative: !s.relative })) },
               ]}
             />
           </>
@@ -386,10 +388,10 @@ export function TimelineView(props: TimelineProps) {
           <>
             <span className="vsep" />
             <Menu
-              label="Lane order"
+              label={t('views.tl.lane-order')}
               button={
                 <>
-                  <Icon name="sort" size={12} /> Lanes: {sortItems.find((s) => s.checked)?.label} <Icon name="chevd" size={10} />
+                  <Icon name="sort" size={12} /> {t('views.tl.lanes', { order: sortItems.find((s) => s.checked)?.label ?? '' })} <Icon name="chevd" size={10} />
                 </>
               }
               items={sortItems}
@@ -397,15 +399,15 @@ export function TimelineView(props: TimelineProps) {
             <span className="sp" />
             <button type="button" className={st.gaps ? 'sw on' : 'sw'} role="switch" aria-checked={st.gaps} onClick={() => setSt((s) => ({ ...s, gaps: !s.gaps }))}>
               <i />
-              Compress gaps
+              {t('views.tl.compress-gaps')}
             </button>
             <span className="vsep" />
-            <span className="vseg tight" role="group" aria-label="Axis labels">
+            <span className="vseg tight" role="group" aria-label={t('views.tl.axis-labels')}>
               <button type="button" aria-pressed={!st.relative} onClick={() => setSt((s) => ({ ...s, relative: false }))}>
-                Clock
+                {t('views.tl.clock')}
               </button>
               <button type="button" aria-pressed={st.relative} onClick={() => setSt((s) => ({ ...s, relative: true }))}>
-                Rel
+                {t('views.tl.rel')}
               </button>
             </span>
           </>
@@ -514,6 +516,7 @@ function Axis({
   onPointerMove: (e: React.PointerEvent) => void;
   onPointerUp: (e: React.PointerEvent) => void;
 }) {
+  const { t } = useT();
   const { step, list } = ticks(scale);
   const frac = tickFrac(step);
   let first = true;
@@ -546,7 +549,7 @@ function Axis({
           type="button"
           className="gapl"
           style={{ left: g.x0, width: g.x1 - g.x0 }}
-          title={`${formatMinSec(g.to - g.from)} idle, compressed. Click to show at true scale.`}
+          title={t('views.tl.gap-closed', { duration: formatMinSec(g.to - g.from) })}
           onClick={() => onGap(g.from, true)}
         >
           {formatMinSec(g.to - g.from)}
@@ -562,14 +565,14 @@ function Axis({
             type="button"
             className="gapo"
             style={{ left: x0, width: x1 - x0 }}
-            title={`${formatMinSec(g.to - g.from)} idle, shown at true scale. Click to compress it again.`}
+            title={t('views.tl.gap-open', { duration: formatMinSec(g.to - g.from) })}
             onClick={() => onGap(g.from, false)}
           />
         );
       })}
       {nowX >= 0 && nowX <= scale.width && (
         <span className="nowf" style={{ left: nowX }}>
-          now
+          {t('views.tl.now')}
         </span>
       )}
       {cursorX != null && cursorT != null && (
@@ -602,6 +605,7 @@ const Lane = memo(function Lane({
   onEnter: (id: number) => void;
   onLeave: () => void;
 }) {
+  const { t } = useT();
   const compact = width < TL.COMPACT_W;
   const off = [lane.before ? `◂ ${lane.before}` : '', lane.after ? `${lane.after} ▸` : ''].filter(Boolean).join(' · ');
   const open = lane.mode === 'open';
@@ -611,7 +615,7 @@ const Lane = memo(function Lane({
       role="button"
       tabIndex={-1}
       aria-expanded={open}
-      title="Collapse / expand (Alt-click: collapse all others)"
+      title={t('views.tl.lane-toggle')}
       onClick={(ev) => onToggle(lane.host, ev.altKey)}
     >
       <span className={open ? 'chev open' : 'chev'}>
@@ -671,7 +675,7 @@ const Lane = memo(function Lane({
           <i
             key={d.x}
             className={d.tone ? `dens ${d.tone}` : 'dens'}
-            title={`${d.n} exchanges`}
+            title={t('views.tl.density', { n: d.n })}
             style={{ left: d.x, top: TL.PAD_Y + TL.BAR_H - Math.min(16, 5 + 3 * d.n), height: Math.min(16, 5 + 3 * d.n) }}
           />
         ))}
@@ -679,7 +683,7 @@ const Lane = memo(function Lane({
           <Bar key={g.e.id} g={g} scale={scale} now={now} width={width} selected={g.e.id === selectedId} onSelect={onSelect} onEnter={onEnter} onLeave={onLeave} />
         ))}
         {lane.overflow > 0 && (
-          <span className="moreb" title="More concurrent exchanges than rows. Zoom in to separate them.">
+          <span className="moreb" title={t('views.tl.overflow')}>
             +{lane.overflow}
           </span>
         )}
@@ -701,6 +705,7 @@ function Bar({
   onEnter: (id: number) => void;
   onLeave: () => void;
 }) {
+  const { t } = useT();
   const { e, x, w } = g;
   const y = TL.PAD_Y + g.row * TL.PITCH;
   const kind = barKind(e);
@@ -725,8 +730,8 @@ function Bar({
   if (e.resp_timing?.length) {
     waitW = Math.max(0, Math.min(w, scale.x(s + e.resp_timing[0][1]) - x));
     let last = -Infinity;
-    for (const [, t] of e.resp_timing) {
-      const tx = scale.x(s + t) - x;
+    for (const [, at] of e.resp_timing) {
+      const tx = scale.x(s + at) - x;
       if (tx > w) break;
       if (tx >= 2 && tx - last >= 6) {
         chunks.push(tx);
@@ -751,7 +756,11 @@ function Bar({
       ? Math.max(0, Math.min(w, scale.x(isoMs(e.hold.held_at)) - x))
       : 0;
 
-  const aria = `${methodLabel(e)} ${e.host}${e.path}, ${statusText(e)}, ${formatMs(ms)} ms${e.state !== 'done' ? `, ${e.state}` : ''}`;
+  const ariaParams = { label: `${methodLabel(e)} ${e.host}${e.path}`, status: statusText(e), ms: formatMs(ms) };
+  const aria =
+    e.state && e.state !== 'done'
+      ? t('views.tl.bar-aria-state', { ...ariaParams, state: t(`views.state.${e.state}`) })
+      : t('views.tl.bar-aria', ariaParams);
   const room = Math.min(150, g.room, width - (x + w + 5) - 4);
   const end = x + w;
 
@@ -766,7 +775,7 @@ function Bar({
           <i className={e.hold.phase === 'response' ? 'hx resp' : 'hx'} style={{ left: end, top: y + 8, width: xe - end }} />
           {xe - end > 70 && (
             <span className="hxl" style={{ left: end + 8, top: y }}>
-              auto-release {formatMinSec(exp - now)}
+              {t('views.tl.auto-release', { time: formatMinSec(exp - now) })}
             </span>
           )}
         </>
@@ -860,6 +869,7 @@ function ReplayLinks({
 
 // ============================================================ tooltip
 function Tooltip({ g, width, now, scrollTop, viewH }: { g: { lane: LaneGeom; bar: BarGeom }; width: number; now: number; scrollTop: number; viewH: number }) {
+  const { t } = useT();
   const e = g.bar.e;
   const barTop = g.lane.top + TL.LANE_HEAD + TL.PAD_Y + g.bar.row * TL.PITCH;
   let top = barTop + TL.BAR_H + 8;
@@ -875,40 +885,43 @@ function Tooltip({ g, width, now, scrollTop, viewH }: { g: { lane: LaneGeom; bar
       <div className="t2">
         <span className={statusTone(e)}>{statusText(e)}</span>
         <span className="dim">{formatMs(ms)} ms</span>
-        <span className="dim">{e.state === 'done' ? 'done' : e.state}</span>
+        <span className="dim">{e.state && t(`views.state.${e.state}`)}</span>
       </div>
       <dl>
-        <dt>Started</dt>
+        <dt>{t('views.tl.tip.started')}</dt>
         <dd>{formatClock(startMs(e), 3)}</dd>
         {e.error && (
           <>
-            <dt>Error</dt>
+            <dt>{t('views.tl.tip.error')}</dt>
             <dd className="r">{e.error}</dd>
           </>
         )}
         {e.hold && (
           <>
-            <dt>Held</dt>
+            <dt>{t('views.tl.tip.held')}</dt>
             <dd>
-              {e.hold.phase} phase · {formatMinSec(now - isoMs(e.hold.held_at))} · release in {formatMinSec(isoMs(e.hold.expires_at) - now)}
+              {t(e.hold.phase === 'response' ? 'views.tl.tip.held-response' : 'views.tl.tip.held-request', {
+                held: formatMinSec(now - isoMs(e.hold.held_at)),
+                left: formatMinSec(isoMs(e.hold.expires_at) - now),
+              })}
             </dd>
           </>
         )}
         {!e.hold && !!e.holds?.length && (
           <>
-            <dt>Holds</dt>
-            <dd>{e.holds.map((h) => `${h.phase} · ${h.outcome}`).join(', ')}</dd>
+            <dt>{t('views.tl.tip.holds')}</dt>
+            <dd>{e.holds.map((h) => t('views.tl.tip.hold', { phase: t(`views.phase.${h.phase}`), outcome: t(`views.outcome.${h.outcome}`) })).join(', ')}</dd>
           </>
         )}
         {e.replay_of != null && (
           <>
-            <dt>Replay</dt>
-            <dd>of #{e.replay_of}</dd>
+            <dt>{t('views.tl.tip.replay')}</dt>
+            <dd>{t('views.tl.tip.replay-of', { id: e.replay_of })}</dd>
           </>
         )}
-        <dt>Rewrites</dt>
-        <dd>{e.rewrites?.length ? e.rewrites.map((r) => r.name || r.rule_id).join(', ') : 'none'}</dd>
-        <dt>Id</dt>
+        <dt>{t('views.tl.tip.rewrites')}</dt>
+        <dd>{e.rewrites?.length ? e.rewrites.map((r) => r.name || r.rule_id).join(', ') : t('views.tl.tip.rewrites-none')}</dd>
+        <dt>{t('views.tl.tip.id')}</dt>
         <dd>
           #{e.id} · {e.scheme}
         </dd>
@@ -931,6 +944,7 @@ function Overview({
   onMove: (end: number) => void;
   onResize: (w0: number, w1: number) => void;
 }) {
+  const { t } = useT();
   const [ref, size, el] = useSize<HTMLDivElement>();
   const canvas = useRef<HTMLCanvasElement>(null);
   const pad = Math.max(1000, (s1 - s0) * 0.02);
@@ -969,11 +983,11 @@ function Overview({
       className="ov"
       onPointerDown={(ev) => {
         if (ev.button !== 0) return;
-        const t = toT(ev.clientX);
+        const at = toT(ev.clientX);
         const span = w1 - w0;
         if (!(ev.target as HTMLElement).classList.contains('vp')) {
-          onMove(t + span / 2); // click outside the brush centres the window there
-          drag.current = { mode: 'move', x: ev.clientX, w0: t - span / 2, w1: t + span / 2 };
+          onMove(at + span / 2); // click outside the brush centres the window there
+          drag.current = { mode: 'move', x: ev.clientX, w0: at - span / 2, w1: at + span / 2 };
         } else {
           const r = (ev.target as HTMLElement).getBoundingClientRect();
           const mode = ev.clientX - r.left < 6 ? 'l' : r.right - ev.clientX < 6 ? 'r' : 'move';
@@ -995,7 +1009,7 @@ function Overview({
       <div className="otrk" ref={ref}>
         <canvas ref={canvas} aria-hidden="true" />
         <i className="nw" style={{ left: (now - a) * sc }} />
-        <i className="vp" style={{ left: vpLeft, width: vpW }} title="Drag to pan, drag an edge to zoom" />
+        <i className="vp" style={{ left: vpLeft, width: vpW }} title={t('views.tl.brush')} />
       </div>
     </div>
   );
