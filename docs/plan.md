@@ -62,6 +62,7 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 14 | ✅ **A6** JSON-defined protocol decoders | Builds on A5's raw streams |
 | 15 | ✅ **C3** Headless/CI mode (C3a), then VS Code extension (C3b) | The extension mostly wraps the GUI and MCP, so it comes late |
 | 16 | ✅ **B5** Phone pairing page | Needs the LAN opt-in from item 0 |
+| 17 | **B6** Multilingual: English, Simplified Chinese, Japanese, Korean, Spanish; outside languages via `--locales`; user guide | Developers in Asia and Latin America; decided 2026-12-21 |
 | — | **A7** Packet-level capture | Separate program; unscheduled |
 
 ---
@@ -314,6 +315,26 @@ The remainder of B2, unblocked by A4.
 
 **Files:** `web/src/components/toolbox/`, `web/src/components/diff/`,
 `web/src/components/shortcuts/` *(new)*.
+
+### B6 — Multilingual
+
+Design: [`docs/superpowers/specs/2026-12-21-i18n-design.md`](superpowers/specs/2026-12-21-i18n-design.md),
+delivery plan: [`docs/superpowers/plans/2026-12-21-i18n-delivery.md`](superpowers/plans/2026-12-21-i18n-delivery.md)
+(approved 2026-12-21).
+
+**Scope**
+- GUI, pairing pages and VS Code extension in `en`, `zh-CN`, `ja`, `ko`, `es`;
+  Claude translates, English is the only source of truth, every translation
+  says so.
+- A user guide (`docs/guide/`) holds the user-facing detail; `README.md`
+  becomes a short overview; both in the five languages.
+- Users add or override languages with JSON files in `--locales <dir>`
+  (GUI and pairing pages; not the extension).
+- CLI, logs, API errors, MCP output and developer docs stay English.
+
+**Deliveries:** 1 English guide + short README · 3a catalogs, GUI, pairing
+pages · 3c VS Code extension (these three in parallel) · then 2 doc
+translations (after 1) and 3b outside languages (after 3a).
 
 ### B5 — Phone pairing page
 
