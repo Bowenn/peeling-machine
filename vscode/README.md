@@ -88,7 +88,8 @@ updates as it goes on.
 
 - **Filter** (funnel icon, or *Peeling Machine: Filter Exchanges…*) takes
   the GUI's typed query (`host:*.example.com status:4xx,5xx method:POST
-  last:5m`, see the main README), checked by the server; the last ten
+  last:5m`, see the guide's
+  [query syntax](../docs/guide/en/04-finding.md#query-syntax)), checked by the server; the last ten
   filters are offered again. The GUI's own saved filters live in the
   browser's storage and are not visible here.
 - **Replay** (on a row, or *Replay Exchange…* with an id) resends the
