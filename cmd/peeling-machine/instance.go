@@ -128,19 +128,23 @@ func startInstance(cfg config.Config, o headlessOpts, logger *slog.Logger) (in *
 		}
 	}()
 
+	// Ephemeral CA directories of instances that were killed outright.
+	sweepEphemeral(os.TempDir(), logger)
 	if o.ephemeralCA {
 		if cfg.Store == "sqlite" && cfg.StorePath == "" {
 			return in, errors.New("--ephemeral-ca removes its directory on exit, and with it the default --store-path: give --store-path to keep the database")
 		}
-		dir, err := os.MkdirTemp("", "peeling-machine-ca-*") // 0700
+		dir, release, err := makeEphemeralDir("")
 		if err != nil {
 			return in, fmt.Errorf("ephemeral ca: %w", err)
 		}
+		// Closers run last first: the owner file is unlocked and closed
+		// (Windows can't delete an open file) before the removal.
 		in.closers = append(in.closers, func() {
 			if err := os.RemoveAll(dir); err != nil {
 				logger.Warn("removing the ephemeral CA", "dir", dir, "err", err)
 			}
-		})
+		}, release)
 		in.cfg.CADir = dir
 	}
 
