@@ -180,9 +180,6 @@ To start over with a new CA, stop Peeling Machine, delete `ca.crt` and `ca.key` 
 | `--upstream-socks5` | *(none)* | chain through a SOCKS5 proxy (e.g. `host:1080` or `socks5://user:pass@host:1080`) |
 | `--proxies-config` | *(none)* | JSON rules file for per-host upstream dispatch ([`docs/proxies.md`](../../proxies.md)); overrides the two flags above |
 | `--hold-timeout` | `2m` | how long a breakpoint hold waits before it is released unchanged (rules can set their own) |
-| `--keepalive-timeout` | `5m` | close an HTTP connection (plain, or an intercepted / plain-HTTP tunnel) after this long without a new request (`0`: never); see [Idle connections and limits](02-capturing.md#idle-connections-and-limits) |
-| `--stream-idle-timeout` | `1h` | close a raw TCP, TLS passthrough or WebSocket / upgraded connection after this long with no bytes either way (`0`: never) |
-| `--max-udp-associations` | `32` | concurrent SOCKS5 UDP associations; more are refused (`0`: no limit) |
 | `--rewrites` | *(none)* | JSON rewrite rules file ([`docs/rewrites.md`](../../rewrites.md)): hot-reloaded, GUI and API edits are saved to it, created on first save. Without it, rules live in memory only |
 | `--protocols` | *(none)* | JSON protocol decoders file for raw TCP streams ([`docs/protocols.md`](../../protocols.md)): hot-reloaded, `PUT /api/protocols` saves to it, created on first save. Without it, decoders live in memory only |
 | `--har` | *(none)* | write the captured HTTP and WebSocket exchanges to this HAR file on exit (`SIGTERM` / `SIGINT`); `0600`. See [CI and headless use](08-headless.md) |

@@ -1,8 +1,8 @@
 # Instalación y primera ejecución
 
-<!-- i18n-source: docs/guide/en/01-install.md sha256:ba300797d9b9 -->
+<!-- i18n-source: docs/guide/en/01-install.md sha256:b9fb16e44cb1 -->
 > [!NOTE]
-> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/01-install.md](../en/01-install.md) (versión `ba300797d9b9`, 2026-12-21).
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/01-install.md](../en/01-install.md) (versión `b9fb16e44cb1`, 2026-12-21).
 
 Este capítulo te ayuda a compilar Peeling Machine, ejecutarlo y hacer que tu computadora confíe en él: los dos puertos que abre, el certificado raíz (CA) que usa para descifrar HTTPS, cómo confiar en esa CA en cada sistema y navegador, y cómo volver a quitarla. Termina con todos los flags de línea de comandos.
 
@@ -184,9 +184,6 @@ Para empezar de cero con una CA nueva, detén Peeling Machine, elimina `ca.crt` 
 | `--upstream-socks5` | *(ninguno)* | encadenar a través de un proxy SOCKS5 (p. ej. `host:1080` o `socks5://user:pass@host:1080`) |
 | `--proxies-config` | *(ninguno)* | archivo JSON de reglas para elegir el upstream por host ([`docs/proxies.md`](../../proxies.md)); tiene prioridad sobre los dos flags anteriores |
 | `--hold-timeout` | `2m` | cuánto espera una retención de breakpoint antes de liberarse sin cambios (las reglas pueden definir la suya) |
-| `--keepalive-timeout` | `5m` | cierra una conexión HTTP (normal, o un túnel interceptado / de HTTP en claro) tras este tiempo sin una petición nueva (`0`: nunca); consulta [Conexiones inactivas y límites](02-capturing.md#conexiones-inactivas-y-límites) |
-| `--stream-idle-timeout` | `1h` | cierra una conexión TCP cruda, de TLS passthrough o WebSocket / actualizada tras este tiempo sin bytes en ninguna dirección (`0`: nunca) |
-| `--max-udp-associations` | `32` | asociaciones UDP de SOCKS5 simultáneas; las demás se rechazan (`0`: sin límite) |
 | `--rewrites` | *(ninguno)* | archivo JSON de reglas de reescritura ([`docs/rewrites.md`](../../rewrites.md)): se recarga en caliente, las ediciones de la GUI y la API se guardan en él, y se crea al guardar por primera vez. Sin él, las reglas viven solo en memoria |
 | `--protocols` | *(ninguno)* | archivo JSON de decodificadores de protocolo para flujos TCP sin procesar ([`docs/protocols.md`](../../protocols.md)): se recarga en caliente, `PUT /api/protocols` guarda en él, y se crea al guardar por primera vez. Sin él, los decodificadores viven solo en memoria |
 | `--har` | *(ninguno)* | al salir (`SIGTERM` / `SIGINT`), escribe en este archivo HAR los intercambios HTTP y WebSocket capturados; `0600`. Consulta [Uso en CI y sin interfaz (headless)](08-headless.md) |

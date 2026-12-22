@@ -1,8 +1,8 @@
 # インストールと初回起動
 
-<!-- i18n-source: docs/guide/en/01-install.md sha256:ba300797d9b9 -->
+<!-- i18n-source: docs/guide/en/01-install.md sha256:b9fb16e44cb1 -->
 > [!NOTE]
-> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/01-install.md](../en/01-install.md)（バージョン `ba300797d9b9`、2026-12-21）。
+> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/01-install.md](../en/01-install.md)（バージョン `b9fb16e44cb1`、2026-12-21）。
 
 この章では、Peeling Machine をビルドして起動し、マシンに信頼させるまでを説明します。開く 2 つのポート、HTTPS の復号に使うルート証明書（CA）、各システムとブラウザでその CA を信頼する方法、そして再び削除する方法です。最後にすべてのコマンドラインフラグを載せています。
 
@@ -184,9 +184,6 @@ Firefox はどのシステムでも独自の証明書ストアを持っていま
 | `--upstream-socks5` | *（なし）* | SOCKS5 プロキシを経由する（例: `host:1080` または `socks5://user:pass@host:1080`） |
 | `--proxies-config` | *（なし）* | ホストごとに上流を振り分ける JSON ルールファイル（[`docs/proxies.md`](../../proxies.md)）。上の 2 つのフラグより優先されます |
 | `--hold-timeout` | `2m` | ブレークポイントの保留が、変更なしで解放されるまで待つ時間（ルールごとに設定することもできます） |
-| `--keepalive-timeout` | `5m` | HTTP 接続（通常の接続、またはインターセプトした / 平文 HTTP のトンネル）を、新しいリクエストがないままこの時間が経つと閉じます（`0`：閉じない）。[アイドル接続と上限](02-capturing.md#アイドル接続と上限)を参照 |
-| `--stream-idle-timeout` | `1h` | 生の TCP、TLS パススルー、WebSocket / アップグレードされた接続を、どちらの方向にもバイトがないままこの時間が経つと閉じます（`0`：閉じない） |
-| `--max-udp-associations` | `32` | 同時に開ける SOCKS5 UDP アソシエーションの数。超えた分は拒否されます（`0`：無制限） |
 | `--rewrites` | *（なし）* | JSON の書き換えルールファイル（[`docs/rewrites.md`](../../rewrites.md)）: ホットリロードされ、GUI や API での編集はここに保存され、最初の保存時に作成されます。指定しない場合、ルールはメモリ内にのみ存在します |
 | `--protocols` | *（なし）* | 生の TCP ストリーム用の JSON プロトコルデコーダーファイル（[`docs/protocols.md`](../../protocols.md)）: ホットリロードされ、`PUT /api/protocols` はここに保存し、最初の保存時に作成されます。指定しない場合、デコーダーはメモリ内にのみ存在します |
 | `--har` | *（なし）* | 終了時（`SIGTERM` / `SIGINT`）に、キャプチャした HTTP と WebSocket の通信をこの HAR ファイルに書き出します。`0600`。[CI とヘッドレスでの利用](08-headless.md)を参照 |
