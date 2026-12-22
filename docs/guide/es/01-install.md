@@ -1,0 +1,204 @@
+# Instalación y primera ejecución
+
+<!-- i18n-source: docs/guide/en/01-install.md sha256:b9fb16e44cb1 -->
+> [!NOTE]
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/01-install.md](../en/01-install.md) (versión `b9fb16e44cb1`, 2026-12-21).
+
+Este capítulo te ayuda a compilar Peeling Machine, ejecutarlo y hacer que tu computadora confíe en él: los dos puertos que abre, el certificado raíz (CA) que usa para descifrar HTTPS, cómo confiar en esa CA en cada sistema y navegador, y cómo volver a quitarla. Termina con todos los flags de línea de comandos.
+
+## Requisitos
+
+- Go 1.26.2 o posterior (la versión de `go.mod`).
+- Para la GUI, que se compila una vez: Node 20.19+ o 22.12+ con [pnpm](https://pnpm.io).
+
+## Compilar
+
+Desde un clon del repositorio:
+
+```bash
+# Build the React GUI once (produces web/dist, which the Go binary embeds).
+cd web && pnpm install && pnpm run build && cd ..
+
+# Build the single self-contained Go binary.
+go build ./...
+```
+
+La GUI se integra en el binario, así que una compilación es un solo archivo, sin nada más que instalar. Sin compilar la GUI, el binario sigue funcionando, pero el navegador muestra una página que dice que la GUI no está compilada; vuelve a compilar el binario de Go después de cada compilación de la GUI para incluir el nuevo paquete.
+
+Para tener `peeling-machine` en tu `PATH` (la extensión de VS Code, los clientes MCP y los comandos de esta guía lo esperan ahí):
+
+```bash
+go build -o ~/.local/bin/peeling-machine ./cmd/peeling-machine
+```
+
+Desde el repositorio, `go run ./cmd/peeling-machine` funciona en cualquier lugar donde esta guía escribe `peeling-machine`.
+
+## Primera ejecución
+
+```bash
+peeling-machine
+```
+
+Abre dos puertos, ambos en loopback (solo esta computadora):
+
+| Puerto | Qué es |
+| --- | --- |
+| `127.0.0.1:8080` | el **proxy**: dirige aquí tu navegador, tus herramientas y tus apps. Habla proxy HTTP y SOCKS5 en el mismo puerto |
+| `127.0.0.1:9090` | la **API y la GUI**: abre `http://127.0.0.1:9090/` en un navegador |
+
+El puerto del proxy nunca sirve la GUI, y el puerto de la API nunca hace de proxy.
+
+En la primera ejecución crea `~/.peeling-machine` (o la carpeta que indiques con `--ca-dir`), que contiene:
+
+- `ca.crt` y `ca.key`: la CA raíz, generada una vez y conservada;
+- `api-token`: el token que usan los scripts y otros dispositivos para la API (consulta [Acceso a la API](11-security.md#acceso-a-la-api)).
+
+Abre la GUI:
+
+```bash
+open http://127.0.0.1:9090/        # macOS; xdg-open on Linux, start on Windows
+```
+
+No hay ningún token que pegar: un navegador en la misma computadora recibe una cookie de sesión al abrir la página.
+
+Luego confía en la CA (siguiente sección) y envía tráfico a través del proxy ([Capturar tráfico](02-capturing.md)).
+
+## Confiar en la CA
+
+Para mostrar el tráfico HTTPS, Peeling Machine lo descifra con certificados firmados por su propia CA raíz, `Peeling Machine Root CA`. Un cliente los acepta solo si confía en esa CA. **Lee primero [La CA raíz](11-security.md#la-ca-raíz):** un dispositivo que confía en esta CA acepta los certificados que este proceso falsifica para cualquier sitio.
+
+Dos formas de obtener el archivo de la CA:
+
+- En la GUI, **Descargar CA** en la barra de herramientas. Dos casillas te piden confirmar que entiendes lo que permite la CA antes de que empiece la descarga.
+- En la línea de comandos, `peeling-machine ca export` imprime la ruta de `ca.crt` (con un aviso `WARN:` en stderr):
+
+  ```bash
+  peeling-machine ca export
+  ```
+
+`http://127.0.0.1:9090/api/ca` sirve el mismo archivo sin token, para scripts y teléfonos.
+
+También puedes confiar en ella para un solo comando, sin instalarla en ningún lado:
+
+```bash
+curl --cacert "$(peeling-machine ca export)" -x http://127.0.0.1:8080 https://example.com/
+```
+
+Los teléfonos y las tabletas se tratan en [Teléfonos y otros dispositivos](02-capturing.md#teléfonos-y-otros-dispositivos).
+
+### macOS
+
+Usa la línea de comandos. Al hacer doble clic en el `.crt`, se importa en el llavero que esté seleccionado en la barra lateral de Acceso a Llaveros; si es **iCloud** o **Ítems locales**, la importación falla con `Error: -25294` ("The specified keychain could not be found").
+
+```bash
+# All users (System keychain, asks for your admin password):
+sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ~/.peeling-machine/ca.crt
+
+# Or only your user (login keychain, macOS shows a password prompt):
+security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db ~/.peeling-machine/ca.crt
+
+# Verify: should report success, not CSSMERR_TP_NOT_TRUSTED
+security verify-cert -c ~/.peeling-machine/ca.crt
+```
+
+Si prefieres la GUI: abre Acceso a Llaveros y selecciona primero **Inicio de sesión** en la barra lateral. Luego usa Archivo → Importar ítems, haz doble clic en el certificado importado y configura Confiar en **Confiar siempre**.
+
+Safari, Chrome, Edge y la mayoría de las herramientas de línea de comandos usan este almacén de confianza. Firefox no (consulta [Firefox](#firefox)).
+
+### Windows
+
+En un Símbolo del sistema:
+
+```bat
+rem All users (run as Administrator):
+certutil -addstore -f Root %USERPROFILE%\.peeling-machine\ca.crt
+
+rem Or only your user:
+certutil -user -addstore Root %USERPROFILE%\.peeling-machine\ca.crt
+```
+
+O haz doble clic en `ca.crt` → **Instalar certificado** → elige tú mismo el almacén → **Entidades de certificación raíz de confianza**. Edge y Chrome usan este almacén; Firefox no.
+
+### Linux
+
+El almacén del sistema, que usan la mayoría de las herramientas de línea de comandos:
+
+```bash
+# Debian, Ubuntu
+sudo cp ~/.peeling-machine/ca.crt /usr/local/share/ca-certificates/peeling-machine.crt
+sudo update-ca-certificates
+
+# RHEL, Fedora
+sudo cp ~/.peeling-machine/ca.crt /etc/pki/ca-trust/source/anchors/peeling-machine.crt
+sudo update-ca-trust
+```
+
+Chrome y Chromium en Linux tienen su propio almacén (NSS). Impórtala ahí con `certutil` del paquete `libnss3-tools` / `nss-tools`, o en Configuración de Chrome → Privacidad y seguridad → Seguridad → Administrar certificados:
+
+```bash
+certutil -d sql:$HOME/.pki/nssdb -A -t C,, -n "Peeling Machine Root CA" -i ~/.peeling-machine/ca.crt
+```
+
+### Firefox
+
+Firefox tiene su propio almacén de certificados en todos los sistemas: Configuración → Privacidad y seguridad → Certificados → Ver certificados → Autoridades → Importar, y luego marca "Confiar en esta CA para identificar sitios web". En macOS y Windows, Firefox puede usar en su lugar el almacén del sistema cuando su opción de raíces empresariales (`security.enterprise_roots.enabled`) está activada.
+
+### Programas con su propio almacén de confianza
+
+Algunos entornos de ejecución ignoran el almacén del sistema o necesitan una variable: Node (`NODE_EXTRA_CA_CERTS`), Python (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`), Java (un almacén de confianza propio), Go y .NET en macOS / Windows (solo el almacén del sistema). `peeling-machine env` imprime todas estas variables para una instancia en ejecución; consulta [Las variables](08-headless.md#las-variables) y [HTTPS falla en un programa](11-security.md#https-falla-en-un-programa).
+
+## Quitar la CA
+
+Cuando termines, quita la CA de cada lugar donde la instalaste.
+
+| Plataforma | Cómo |
+| --- | --- |
+| macOS | `security delete-certificate -c "Peeling Machine Root CA"` (antepón `sudo` si se instaló en el llavero Sistema), o Acceso a Llaveros → Sistema/Inicio de sesión → elimina el certificado `Peeling Machine`. [Documentación de Apple](https://support.apple.com/guide/keychain-access/remove-a-certificate-kyca3004/mac) |
+| Windows | `certmgr.msc` → Entidades de certificación raíz de confianza → Certificados → eliminar. [Documentación de Microsoft](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/trusted-root-certification-authorities-certificate-store) |
+| Linux | Quita el PEM de `/usr/local/share/ca-certificates/` (Debian/Ubuntu) o de `/etc/pki/ca-trust/source/anchors/` (RHEL/Fedora), y luego `update-ca-certificates` / `update-ca-trust`. [Documentación de Ubuntu](https://ubuntu.com/server/docs/security-trust-store) |
+| iOS | Configuración → General → VPN y administración de dispositivos → elimina el perfil; desactiva también la confianza total en Configuración → General → Información → Configuración de confianza de certificados. [Documentación de Apple](https://support.apple.com/guide/iphone/install-or-remove-configuration-profiles-iph6c493b19/ios) |
+| Android | Configuración → Seguridad → Encriptación y credenciales → Credenciales de usuario → quitar. [Documentación de Google](https://support.google.com/pixelphone/answer/2844832) |
+| Firefox | Configuración → Privacidad y seguridad → Certificados → Ver certificados → Autoridades → selecciona `Peeling Machine` → Eliminar o dejar de confiar |
+
+Para empezar de cero con una CA nueva, detén Peeling Machine, elimina `ca.crt` y `ca.key` de la carpeta de la CA, vuelve a iniciarlo e instala el nuevo `ca.crt`.
+
+## Flags y subcomandos
+
+`peeling-machine --help` lista los flags de `run`; `peeling-machine record --help`, `env --help`, `ca export --help`, `api token --help` y `mcp --help`, los de los demás comandos.
+
+| Flag | Valor predeterminado | Propósito |
+| --- | --- | --- |
+| `--proxy-addr` | `127.0.0.1:8080` | dirección de escucha del proxy, proxy HTTP y SOCKS5 en el mismo puerto (puerto `0`: un puerto libre). Cualquier cosa más allá de loopback es una activación explícita e imprime un `WARN:` |
+| `--api-addr` | `127.0.0.1:9090` | dirección de escucha de la API, el flujo en vivo y la GUI. Misma regla de activación |
+| `--ca-dir` | `~/.peeling-machine` | dónde están la CA raíz y el token de la API (`api-token`) |
+| `--buffer-size` | `1000` | tamaño del búfer circular de capturas, con `--store=ring` |
+| `--store` | `ring` | dónde se guardan las capturas: `ring` (en memoria, se pierden al salir) o `sqlite` (se conservan entre reinicios); consulta [Almacenamiento](07-storage.md#conservar-el-historial-en-sqlite) |
+| `--store-path` | `<ca-dir>/captures.db` | la base de datos SQLite para `--store=sqlite`. Contiene tráfico descifrado |
+| `--store-max-rows` | `100000` | `--store=sqlite`: conserva como máximo esta cantidad de intercambios y descarta los más antiguos (`0`: sin límite) |
+| `--store-max-age` | `168h` | `--store=sqlite`: descarta los intercambios más antiguos que esto (`0`: conservar para siempre) |
+| `--body-cap` | `1048576` | límite de bytes por cuerpo en las capturas; también el límite de bytes de los mensajes de un flujo |
+| `--message-cap` | `10000` | mensajes conservados por intercambio WebSocket / TCP / UDP (el resto se cuenta) |
+| `--tls-passthrough` | *(ninguno)* | globs de host separados por comas cuyo TLS se tuneliza sin descifrar (apps que fijan sus certificados), p. ej. `*.apple.com,pinned.example.com` |
+| `--tls-passthrough-file` | *(ninguno)* | un archivo con esos globs, uno por línea (comentarios con `#`), que se recarga cuando cambia; se suma a `--tls-passthrough` |
+| `--upstream-http` | *(ninguno)* | encadenar a través de un proxy upstream HTTP (p. ej. `http://user:pass@host:8080`) |
+| `--upstream-socks5` | *(ninguno)* | encadenar a través de un proxy SOCKS5 (p. ej. `host:1080` o `socks5://user:pass@host:1080`) |
+| `--proxies-config` | *(ninguno)* | archivo JSON de reglas para elegir el upstream por host ([`docs/proxies.md`](../../proxies.md)); tiene prioridad sobre los dos flags anteriores |
+| `--hold-timeout` | `2m` | cuánto espera una retención de breakpoint antes de liberarse sin cambios (las reglas pueden definir la suya) |
+| `--rewrites` | *(ninguno)* | archivo JSON de reglas de reescritura ([`docs/rewrites.md`](../../rewrites.md)): se recarga en caliente, las ediciones de la GUI y la API se guardan en él, y se crea al guardar por primera vez. Sin él, las reglas viven solo en memoria |
+| `--protocols` | *(ninguno)* | archivo JSON de decodificadores de protocolo para flujos TCP sin procesar ([`docs/protocols.md`](../../protocols.md)): se recarga en caliente, `PUT /api/protocols` guarda en él, y se crea al guardar por primera vez. Sin él, los decodificadores viven solo en memoria |
+| `--har` | *(ninguno)* | al salir (`SIGTERM` / `SIGINT`), escribe en este archivo HAR los intercambios HTTP y WebSocket capturados; `0600`. Consulta [Uso en CI y sin interfaz (headless)](08-headless.md) |
+| `--addr-file` | *(ninguno)* | una vez escuchando, escribe las direcciones vinculadas y las rutas de la CA como JSON (`-`: una línea en stdout); se elimina al salir. Útil con el puerto `0` |
+| `--ephemeral-ca` | desactivado | una CA y un token de API nuevos en un directorio temporal, que se elimina al salir, en lugar de `--ca-dir` |
+| `--summary` | desactivado | al salir, imprime en stderr los conteos por estado |
+
+| Comando | Propósito |
+| --- | --- |
+| `peeling-machine [run] [flags]` | ejecuta el proxy y la API (`run` es opcional) |
+| `peeling-machine record [flags] -- command [args…]` | ejecuta un comando a través del proxy en puertos libres y escribe un HAR cuando termina; sale con el código del comando ([Grabar un comando](08-headless.md#grabar-un-comando)) |
+| `peeling-machine env [--shell sh\|fish\|powershell\|dotenv\|json]` | imprime las variables del proxy y de la CA para una instancia en ejecución (`eval "$(peeling-machine env)"`) |
+| `peeling-machine ca export` | imprime la ruta de la CA raíz, con un aviso `WARN:` en stderr |
+| `peeling-machine api token` | imprime el token de la API, y lo crea si hace falta (para curl, scripts, el servidor MCP) |
+| `peeling-machine api url` | imprime el enlace de la GUI con el token, para un navegador en otro dispositivo |
+| `peeling-machine mcp` | servidor MCP en stdio para agentes de IA contra una instancia en ejecución; solo lectura salvo con `--mcp-allow-write` ([Agentes de IA](10-mcp.md)) |
+
+`ca` y `api` aceptan `--ca-dir`; `api url` también acepta `--api-addr`.

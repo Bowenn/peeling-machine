@@ -380,7 +380,11 @@
     },
     "har.importing": "Importing…",
     "lang.button-title": "Language",
+    "lang.completeness": "{pct}% translated",
     "lang.note": "Translations by Claude; English is authoritative",
+    "lang.overridden": "with local changes",
+    "lang.user-note": "User-provided languages come from this server's locales folder; Claude didn't translate them.",
+    "lang.user-provided": "user-provided",
     "replay.add-header": "Add header",
     "replay.binary": {
       "one": "Binary body ({n} bytes) — sent unchanged; editing binary bodies is not supported.",

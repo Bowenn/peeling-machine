@@ -62,7 +62,7 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 14 | ✅ **A6** JSON-defined protocol decoders | Builds on A5's raw streams |
 | 15 | ✅ **C3** Headless/CI mode (C3a), then VS Code extension (C3b) | The extension mostly wraps the GUI and MCP, so it comes late |
 | 16 | ✅ **B5** Phone pairing page | Needs the LAN opt-in from item 0 |
-| 17 | **B6** Multilingual: English, Simplified Chinese, Japanese, Korean, Spanish; outside languages via `--locales`; user guide | Developers in Asia and Latin America; decided 2026-12-21 |
+| 17 | ✅ **B6** Multilingual: English, Simplified Chinese, Japanese, Korean, Spanish; outside languages via `--locales`; user guide | Developers in Asia and Latin America; decided 2026-12-21 |
 | — | **A7** Packet-level capture | Separate program; unscheduled |
 
 ---
@@ -474,6 +474,14 @@ related work; bigger ones become items.
 - **Tests:** `TestOrderedReleaseReachesOriginInOrder` (`internal/proxy`)
   failed once on 2026-12-20 while a web build ran alongside; 20 reruns
   passed. Likely a timing flake under load.
+- **B6:** translations are Claude's; the user reviews Chinese after merging
+  (not a merge gate), and the `b6-*-handover.md` notes list terms for native
+  readers (e.g. TLS 透传, OS / browser menu names written from memory, phone
+  menu names). Not checked in a browser: Chinese and Korean GUI layout,
+  Firefox, Safari, a real phone. The guide website (VitePress + GitHub Pages)
+  and live language reload in an open tab are deferred (spec "Later").
+  Completeness counts only values that differ from English, so built-in
+  languages show 93–97 % (identical terms like "JSON").
 - **B5:** not yet tried on a real phone: whether iOS offers to install the
   profile from `application/x-x509-ca-cert`, the Android installer with the
   PEM `.crt`, and the steps as written. The GUI on a phone still comes from
@@ -535,3 +543,4 @@ a local, untracked walkthrough in Chinese, excluded from git).
 | C3a — Headless / CI mode | PR #26 (`3235aba`) | `peeling-machine record -- <cmd>` runs a command through the proxy (free loopback ports, proxy + CA variables, signals forwarded, HAR on exit, the command's exit code); `run --har / --addr-file / --ephemeral-ca / --summary`, port 0; `peeling-machine env` (sh, fish, PowerShell, dotenv, JSON; CA bundle = system roots + ours) in `internal/proxyenv` for the VS Code extension; shutdown waits for tunnels and SOCKS5 connections and records open streams as cut; token links only on a terminal; distroless non-root `Dockerfile`; `docs/ci.md`. |
 | C3b — VS Code extension | PR #27 (`6251c65`) | `vscode/` (TypeScript, own pnpm project, no runtime dependencies): start or attach to an instance (address file, another window's, or the default ports; the instance must prove it holds the CA key before the token is sent), Stop with SIGTERM, status bar, a live Exchanges view filtered on the server with replay, Open GUI in Browser, copy `env` output, open the CA; routing of `launch` debug configurations and terminals through the proxy (off by default, from `peeling-machine env --shell json`); machine-only settings, no webview; 98 unit tests and an integration suite in VS Code; local `.vsix`, not published. |
 | B5 — Phone pairing page | PR #28 (`7fa7234`) | `/pair` (server-rendered, same access as the GUI): the LAN opt-in flags while ports are on loopback, else a QR code to the phone-facing `/setup`, an address picker, the CA fingerprint, iOS / Android / desktop / Firefox steps and LAN warnings (unauthenticated proxy port, the open robustness gaps); public `/setup` (CA download, fingerprint, steps, proxy address; no token, no cookie, nothing a LAN device can't already learn); `/api/ca` typed `application/x-x509-ca-cert`; Pair phone link in the toolbar; token form posts only to fixed targets with `form-action 'self'`; `skip2/go-qrcode`. |
+| B6 — Multilingual | PRs #31 (`e99a3e8`), #32 (`778f7cd`), #33 (`4b2c1e9`), #35 (`1c1e906`), #36 (`14df452`) | English, Simplified Chinese, Japanese, Korean, Spanish (Claude translates, English authoritative, declared on every translation). #31: user guide `docs/guide/en/` (12 chapters), README trimmed to an overview. #32: `internal/i18n` (embedded JSON catalogs with `source` hashes, matching, plurals), GUI `t()` + language menu, multilingual `/pair` / `/setup` / token page. #33: VS Code extension via `package.nls` + `l10n` with a hash check. #35: README and guide in four languages, `TestTranslatedDocs`, `i18n-status`. #36: outside languages in `--locales` (hot-reloaded, merged key by key), `GET /api/locales[/{code}]`, `peeling-machine locales template|check|list`, `docs/i18n.md`. Design and plans in `docs/superpowers/`. |

@@ -53,6 +53,16 @@ func (st *setState) match(tags ...language.Tag) (string, bool) {
 			}
 		}
 	}
+	// The first preference that matches well wins: the matcher alone
+	// would take "zh-HK, zh" to zh-CN (an exact match for the later
+	// "zh") over zh-TW (a High one for "zh-HK").
+	if len(tags) > 1 {
+		for _, t := range tags {
+			if _, i, conf := st.matcher.Match(t); conf >= language.High && i >= 0 && i < len(st.order) {
+				return st.order[i], true
+			}
+		}
+	}
 	_, i, conf := st.matcher.Match(tags...)
 	if conf == language.No || i < 0 || i >= len(st.order) {
 		return "", false

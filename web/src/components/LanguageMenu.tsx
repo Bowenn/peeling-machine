@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { useT } from '../i18n';
+import { useT, type LangInfo } from '../i18n';
 
 /**
  * The toolbar's language picker: the languages by their own names (English
  * name beside), the current one checked, and the note that Claude
- * translated them from English, which stays authoritative.
+ * translated them from English, which stays authoritative. Languages from
+ * the server's --locales folder follow the built-in ones, marked
+ * user-provided with their completeness; a built-in language with
+ * overrides there is marked "with local changes".
  */
 export function LanguageMenu() {
   const { t, lang, setLang, languages } = useT();
@@ -23,6 +26,39 @@ export function LanguageMenu() {
     };
   }, [open]);
   const current = languages.find((l) => l.code === lang);
+  const builtin = languages.filter((l) => l.builtin);
+  const outside = languages.filter((l) => !l.builtin);
+  const item = (l: LangInfo) => {
+    const tag = l.builtin
+      ? l.userProvided
+        ? t('lang.overridden')
+        : ''
+      : `${t('lang.user-provided')} · ${t('lang.completeness', { pct: Math.floor(l.completeness * 100 + 1e-9) })}`;
+    return (
+      <button
+        key={l.code}
+        type="button"
+        role="menuitemradio"
+        aria-checked={l.code === lang}
+        lang={l.code}
+        onClick={() => {
+          setLang(l.code);
+          setOpen(false);
+        }}
+      >
+        <span className="mk">{l.code === lang ? '✓' : ''}</span>
+        <span className="lang-label">
+          <span className="lang-name">{l.name}</span>
+          {tag && (
+            <span className="lang-tag" lang={lang}>
+              {tag}
+            </span>
+          )}
+        </span>
+        {l.englishName !== l.name && <span className="lang-en">{l.englishName}</span>}
+      </button>
+    );
+  };
   return (
     <div className="lang-menu" ref={ref}>
       <button
@@ -42,24 +78,11 @@ export function LanguageMenu() {
       </button>
       {open && (
         <div className="lang-pop" role="menu" aria-label={t('lang.button-title')}>
-          {languages.map((l) => (
-            <button
-              key={l.code}
-              type="button"
-              role="menuitemradio"
-              aria-checked={l.code === lang}
-              lang={l.code}
-              onClick={() => {
-                setLang(l.code);
-                setOpen(false);
-              }}
-            >
-              <span className="mk">{l.code === lang ? '✓' : ''}</span>
-              <span className="lang-name">{l.name}</span>
-              {l.englishName !== l.name && <span className="lang-en">{l.englishName}</span>}
-            </button>
-          ))}
+          {builtin.map(item)}
+          {outside.length > 0 && <div className="lang-sep" role="separator" />}
+          {outside.map(item)}
           <div className="lang-note">{t('lang.note')}</div>
+          {outside.length > 0 && <div className="lang-note lang-user-note">{t('lang.user-note')}</div>}
         </div>
       )}
     </div>

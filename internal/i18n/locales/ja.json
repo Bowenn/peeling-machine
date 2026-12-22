@@ -365,7 +365,11 @@
     },
     "har.importing": "インポート中…",
     "lang.button-title": "言語",
+    "lang.completeness": "{pct}% 翻訳済み",
     "lang.note": "翻訳は Claude によるもので、英語版が正式です",
+    "lang.overridden": "ローカルの変更あり",
+    "lang.user-note": "ユーザー提供の言語はこのサーバーの locales フォルダーから読み込まれたもので、Claude による翻訳ではありません。",
+    "lang.user-provided": "ユーザー提供",
     "replay.add-header": "ヘッダーを追加",
     "replay.binary": {
       "other": "バイナリボディ（{n} バイト）— 変更せずに送信します。バイナリボディの編集には対応していません。"
@@ -1557,7 +1561,11 @@
     "gui.har.imported-skipped": "1000460241e3",
     "gui.har.importing": "c01c4324f1fa",
     "gui.lang.button-title": "a4fe65264ef7",
+    "gui.lang.completeness": "7ceeef7d793d",
     "gui.lang.note": "2cd39ef00fae",
+    "gui.lang.overridden": "c5eaba8305cc",
+    "gui.lang.user-note": "bebf970f8e37",
+    "gui.lang.user-provided": "6351e758fb69",
     "gui.replay.add-header": "1192c90dd497",
     "gui.replay.binary": "02003846a69a",
     "gui.replay.body": "6ccaa6415b5e",

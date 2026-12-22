@@ -54,8 +54,9 @@ type Server struct {
 	// (/pair, /setup): the address a phone enters and whether the proxy is
 	// on the LAN at all.
 	ProxyAddr string
-	// Locales are the languages of the pairing and token pages; nil means
-	// i18n.Builtin().
+	// Locales are the languages of the pairing and token pages and of
+	// /api/locales (the GUI's outside languages); nil means
+	// i18n.Builtin(). i18n.FromDir adds the --locales folder.
 	Locales *i18n.Set
 
 	// lanAddrs lists this machine's interface addresses for /pair; nil
@@ -100,6 +101,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/rewrites", s.putRewrites)
 	mux.HandleFunc("GET /api/protocols", s.getProtocols)
 	mux.HandleFunc("PUT /api/protocols", s.putProtocols)
+	mux.HandleFunc("GET /api/locales", s.getLocales)
+	mux.HandleFunc("GET /api/locales/{code}", s.getLocale)
 	mux.HandleFunc("GET /api/stream", s.streamExchanges)
 	mux.HandleFunc("GET /api/ca", s.downloadCA)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {

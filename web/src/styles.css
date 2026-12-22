@@ -282,6 +282,23 @@ pre,
   color: var(--text-dim);
   font-size: 11px;
 }
+.lang-pop .lang-label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.lang-pop .lang-tag {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.lang-sep {
+  margin: 4px 0;
+  border-top: 1px solid var(--border);
+}
+.lang-user-note {
+  margin-top: 0;
+  border-top: 0;
+}
 .lang-note {
   margin-top: 4px;
   padding: 6px 8px 4px;
