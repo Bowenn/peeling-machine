@@ -69,6 +69,9 @@ func proxyFlags(fs *flag.FlagSet, cfg *config.Config) {
 	fs.StringVar(&cfg.TLSPassthrough, "tls-passthrough", cfg.TLSPassthrough, "comma-separated host globs whose TLS is tunneled without decryption (apps that pin certificates), e.g. '*.apple.com,pinned.example.com'")
 	fs.StringVar(&cfg.TLSPassthroughFile, "tls-passthrough-file", cfg.TLSPassthroughFile, "file of host globs to tunnel without decryption, one per line ('#' comments), reloaded when it changes; adds to --tls-passthrough")
 	fs.DurationVar(&cfg.HoldTimeout, "hold-timeout", cfg.HoldTimeout, "default time a breakpoint hold waits before it is released as-is (rules can set their own)")
+	fs.DurationVar(&cfg.KeepAliveTimeout, "keepalive-timeout", cfg.KeepAliveTimeout, "close an HTTP connection (plain, or an intercepted / plain-HTTP tunnel) after this long without a new request (0: never)")
+	fs.DurationVar(&cfg.StreamIdleTimeout, "stream-idle-timeout", cfg.StreamIdleTimeout, "close a raw TCP, TLS passthrough or WebSocket / upgraded connection after this long with no bytes either way (0: never)")
+	fs.IntVar(&cfg.MaxUDPAssociations, "max-udp-associations", cfg.MaxUDPAssociations, "concurrent SOCKS5 UDP associations; more are refused (0: no limit)")
 }
 
 // headlessFlags defines the options shared by run and record.
@@ -105,6 +108,14 @@ type instance struct {
 func startInstance(cfg config.Config, o headlessOpts, logger *slog.Logger) (in *instance, err error) {
 	if cfg.BodyCap < 0 {
 		return nil, errors.New("--body-cap must not be negative")
+	}
+	switch {
+	case cfg.KeepAliveTimeout < 0:
+		return nil, errors.New("--keepalive-timeout must not be negative")
+	case cfg.StreamIdleTimeout < 0:
+		return nil, errors.New("--stream-idle-timeout must not be negative")
+	case cfg.MaxUDPAssociations < 0:
+		return nil, errors.New("--max-udp-associations must not be negative")
 	}
 	if o.stderr == nil {
 		o.stderr = os.Stderr
@@ -176,6 +187,9 @@ func startInstance(cfg config.Config, o headlessOpts, logger *slog.Logger) (in *
 
 	in.proxy = proxy.New(in.cfg.ProxyAddr, in.ca, store, upstream, in.cfg.BodyCap, logger)
 	in.proxy.MessageCap = in.cfg.MessageCap
+	in.proxy.KeepAliveTimeout = in.cfg.KeepAliveTimeout
+	in.proxy.StreamIdleTimeout = in.cfg.StreamIdleTimeout
+	in.proxy.MaxUDPAssociations = in.cfg.MaxUDPAssociations
 	holds := breakpoint.NewManager(in.cfg.HoldTimeout)
 	in.proxy.Breakpoints = holds
 	rewrites := rewrite.NewManager()
