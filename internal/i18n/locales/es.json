@@ -383,8 +383,8 @@
     "lang.completeness": "{pct}% traducido",
     "lang.note": "Traducciones de Claude; el inglés es la versión de referencia",
     "lang.overridden": "con cambios locales",
-    "lang.user-note": "Los idiomas aportados por el usuario vienen de la carpeta locales de este servidor; Claude no los tradujo.",
-    "lang.user-provided": "aportado por el usuario",
+    "lang.user-note": "Los idiomas proporcionados por el usuario vienen de la carpeta locales de este servidor; Claude no los tradujo.",
+    "lang.user-provided": "proporcionado por el usuario",
     "replay.add-header": "Agregar encabezado",
     "replay.binary": {
       "one": "Cuerpo binario ({n} byte): se envía sin cambios; no se pueden editar cuerpos binarios.",
