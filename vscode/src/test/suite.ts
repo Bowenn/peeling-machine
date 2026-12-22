@@ -194,7 +194,8 @@ export async function run(): Promise<void> {
       void vscode.commands.executeCommand('peelingMachine.replay', captured!.id); // ends with a message nobody closes
       const r = await waitFor('the replay', async () => {
         const p = await st.client.json<Page>('GET', '/api/exchanges', { query: 'path:/hello', bodies: 0 });
-        return p.exchanges.find((e) => e.replay_of === captured!.id);
+        // Listed as soon as it starts: wait until it is done.
+        return p.exchanges.find((e) => e.replay_of === captured!.id && e.state === 'done');
       });
       assert.equal(r.status, 200);
     });
