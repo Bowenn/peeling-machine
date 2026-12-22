@@ -54,6 +54,37 @@ type setState struct {
 // for concurrent use.
 type Set struct {
 	state atomic.Pointer[setState]
+	dir   *dirWatch // the outside folder (FromDir), or nil
+}
+
+// Has reports whether code is exactly the code of an available language.
+func (s *Set) Has(code string) bool {
+	_, ok := s.state.Load().langs[code]
+	return ok
+}
+
+// Dir is the outside folder the Set reads, or "".
+func (s *Set) Dir() string {
+	if s.dir == nil {
+		return ""
+	}
+	return s.dir.dir
+}
+
+// Check reloads the outside folder now (one poll tick), for tests and
+// one-shot readers. A Set without a folder ignores it.
+func (s *Set) Check() {
+	if s.dir != nil {
+		s.dir.check()
+	}
+}
+
+// Stop ends the outside folder's poll loop; the languages stay as they
+// are. Safe to call more than once, and on a Set without a folder.
+func (s *Set) Stop() {
+	if s.dir != nil {
+		s.dir.stopLoop()
+	}
 }
 
 // NewSet builds a Set from built-in catalogs: exactly one must be English
