@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { mediaKind, mediaType, sniffedImageType } from '../../body';
+import { useT } from '../../i18n';
 
 interface Props {
   bytes: Uint8Array;
@@ -31,6 +32,7 @@ function svgDataUrl(bytes: Uint8Array): string {
 // by BodyCap is incomplete: images render partly, and audio/video may not
 // play or stop early.
 export function MediaViewer({ bytes, contentType, truncated }: Props) {
+  const { t } = useT();
   const mt = mediaType(contentType);
   const kind = mediaKind(mt, bytes) ?? 'image';
   const svg = mt === 'image/svg+xml';
@@ -57,16 +59,15 @@ export function MediaViewer({ bytes, contentType, truncated }: Props) {
     <div className="media-viewer">
       {truncated && (
         <div className="viewer-notice warn">
-          The body was truncated by the capture cap (BodyCap), so this {kind} is incomplete
-          {kind === 'image' ? ' and may render partly.' : ' and may not play, or may stop early.'}
+          {t(kind === 'image' ? 'viewer.media.truncated-image' : kind === 'audio' ? 'viewer.media.truncated-audio' : 'viewer.media.truncated-video')}
         </div>
       )}
-      {failed && <div className="viewer-notice warn">The browser could not decode this body as {blobType}.</div>}
+      {failed && <div className="viewer-notice warn">{t('viewer.media.failed', { type: blobType })}</div>}
       {url && kind === 'image' && (
         <div className="media-frame checker">
           <img
             src={url}
-            alt="response body"
+            alt={t('viewer.media.alt')}
             onError={() => setFailed(true)}
             onLoad={(e) => setDims(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)}
           />

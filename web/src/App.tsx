@@ -35,9 +35,11 @@ import { MainSplit } from './views/MainSplit';
 import { ViewSwitcher } from './views/ViewSwitcher';
 import { useViewState } from './views/persist';
 import { useMedia } from './views/hooks';
+import { useT } from './i18n';
 import './views/views.css';
 
 export function App() {
+  const { t } = useT();
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const { exchanges: live, status, clear, refresh } = useLiveExchanges(selectedId);
   const filter = useFilterQuery();
@@ -97,8 +99,8 @@ export function App() {
     });
   }, [clear, history, refresh, diff]);
   const onClearClick = useCallback(() => {
-    doClear().catch((e) => window.alert(`Clear failed: ${e instanceof Error ? e.message : String(e)}`));
-  }, [doClear]);
+    doClear().catch((e) => window.alert(t('app.clear-failed', { error: e instanceof Error ? e.message : String(e) })));
+  }, [doClear, t]);
   const sc = useShortcuts({ selectedId, query: filter.query, setQuery: filter.setQuery, onReplayed, clear: doClear, totalCount: exchanges.length });
 
   // A row click while picking fills the diff slot; ⌘/Ctrl-click diffs the
@@ -206,8 +208,8 @@ export function App() {
         switcher={<ViewSwitcher view={view} onChange={setView} iconsOnly={!wide} />}
         onClear={onClearClick}
       >
-        <button className="btn" onClick={() => setRulesOpen(true)} title="Rewrite rules and throttling">
-          ⇄ Rules
+        <button className="btn" onClick={() => setRulesOpen(true)} title={t('app.rules-title')}>
+          ⇄ {t('app.rules')}
         </button>
         <HarButtons model={filter.model} />
       </Toolbar>

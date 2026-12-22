@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Exchange, HeaderPair } from '../types';
+import type { Exchange, HeaderPair, HoldOutcome } from '../types';
 import { isDone, kindOf } from '../types';
 import { kindLabel } from '../stream';
 import { StreamView } from './stream/StreamView';
@@ -11,6 +11,7 @@ import { BodyViewer } from './viewers/BodyViewer';
 import { CopyCurlButton } from './CopyCurlButton';
 import { HeaderValue } from './toolbox/InContext';
 import { Icon } from '../views/icons';
+import { t as tr, useT, type Key } from '../i18n';
 
 interface Props {
   exchange: Exchange | undefined;
@@ -30,6 +31,33 @@ interface Props {
 
 type Tab = 'request' | 'response' | 'messages';
 
+const OUTCOME: Record<HoldOutcome, Key> = {
+  released: 'detail.outcome.released',
+  edited: 'detail.outcome.edited',
+  timeout: 'detail.outcome.timeout',
+  aborted: 'detail.outcome.aborted',
+  client_gone: 'detail.outcome.client-gone',
+};
+
+// A finished hold's outcome; one the GUI doesn't know is shown as sent.
+function outcomeText(o: string): string {
+  return o in OUTCOME ? tr(OUTCOME[o as HoldOutcome]) : o.replace('_', ' ');
+}
+
+function HiddenNote({ onClearFilter }: { onClearFilter?: () => void }) {
+  const { t } = useT();
+  return (
+    <div className="hidden-note">
+      {t('detail.hidden')}{' '}
+      {onClearFilter && (
+        <button className="link-btn" onClick={onClearFilter}>
+          {t('detail.clear-filter')}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function ExchangeDetail({
   exchange,
   originalAvailable,
@@ -43,15 +71,16 @@ export function ExchangeDetail({
   diffMenu,
   onDiffWithOriginal,
 }: Props) {
+  const { t } = useT();
   const [tab, setTab] = useState<Tab>('request');
   // Whether the user picked a tab on this WebSocket (else it opens on Messages).
   const wsTabPicked = useRef(false);
   useEffect(() => {
     wsTabPicked.current = false;
   }, [exchange?.id]);
-  const pickTab = (t: Tab) => {
+  const pickTab = (next: Tab) => {
     wsTabPicked.current = true;
-    setTab(t);
+    setTab(next);
   };
   const [replaying, setReplaying] = useState(false);
   const [replayError, setReplayError] = useState<string | null>(null);
@@ -64,7 +93,7 @@ export function ExchangeDetail({
   if (!exchange) {
     return (
       <div className="detail empty-detail">
-        Select a request to inspect headers and body.
+        {t('detail.empty')}
       </div>
     );
   }
@@ -78,7 +107,7 @@ export function ExchangeDetail({
       } catch (e) {
         // 409: the stored request body is truncated. Only resend on consent.
         if (!(e instanceof ApiError && e.status === 409)) throw e;
-        if (!window.confirm(`${e.message}\n\nReplay with the truncated body anyway?`)) return;
+        if (!window.confirm(`${e.message}\n\n${t('detail.replay-truncated-confirm')}`)) return;
         onReplayed(await replayExchange(ex.id, { allowTruncated: true }));
       }
     } catch (e) {
@@ -91,7 +120,7 @@ export function ExchangeDetail({
   // Bodies not here yet (or not available): say so instead of "no body".
   const noBodies = exchange.bodies_omitted ? (
     <div className={bodiesError ? 'error-box' : 'dim'}>
-      {bodiesError ? `Body not available: ${bodiesError}` : bodiesLoading ? 'Loading body…' : 'Body not loaded.'}
+      {bodiesError ? t('detail.body-unavailable', { error: bodiesError }) : bodiesLoading ? t('detail.body-loading') : t('detail.body-not-loaded')}
     </div>
   ) : null;
 
@@ -124,17 +153,17 @@ export function ExchangeDetail({
                 className="btn"
                 disabled={replaying}
                 onClick={() => void replay(exchange)}
-                title="Send this request again, unchanged"
+                title={t('detail.replay-title')}
               >
-                {replaying ? 'Replaying…' : '↻ Replay'}
+                {replaying ? t('detail.replaying') : `↻ ${t('detail.replay')}`}
               </button>
               <button
                 className="btn"
                 disabled={!!exchange.bodies_omitted}
                 onClick={() => onEditReplay(exchange)}
-                title={exchange.bodies_omitted ? 'Loading the request body…' : 'Edit method, URL, headers or body, then send'}
+                title={exchange.bodies_omitted ? t('detail.edit-replay-loading') : t('detail.edit-replay-title')}
               >
-                Edit &amp; Replay
+                {t('detail.edit-replay')}
               </button>
               <CopyCurlButton exchange={exchange} />
               {diffMenu}
@@ -148,39 +177,32 @@ export function ExchangeDetail({
           <span className="host">{exchange.host}</span>
           <span className="path">{exchange.path}</span>
         </div>
-        {hiddenByFilter && (
-          <div className="hidden-note">
-            Hidden by the current filter.{' '}
-            {onClearFilter && (
-              <button className="link-btn" onClick={onClearFilter}>
-                Clear filter
-              </button>
-            )}
-          </div>
-        )}
+        {hiddenByFilter && <HiddenNote onClearFilter={onClearFilter} />}
         <div className="meta-line">
           <span>#{exchange.id}</span>
           <span>{new Date(exchange.started_at).toLocaleTimeString()}</span>
           <span>{elapsed} ms</span>
           {exchange.error ? (
-            <span className="error">error: {exchange.error}</span>
+            <span className="error">{t('detail.error', { error: exchange.error })}</span>
           ) : exchange.state === 'pending' || (exchange.state === 'held' && exchange.hold?.phase === 'request') ? (
-            <span className="live-text">waiting for response…</span>
+            <span className="live-text">{t('detail.waiting')}</span>
           ) : (
-            <span>status: {exchange.status}</span>
+            <span>{t('detail.status', { status: exchange.status })}</span>
           )}
-          {exchange.state === 'receiving' && <span className="live-text">{ws ? 'open' : 'streaming…'}</span>}
+          {exchange.state === 'receiving' && <span className="live-text">{ws ? t('detail.open') : t('detail.streaming')}</span>}
           {exchange.state === 'held' && exchange.hold && (
-            <span className="held-text">⏸ held at {exchange.hold.phase} breakpoint</span>
+            <span className="held-text">{t(exchange.hold.phase === 'request' ? 'detail.held-at.request' : 'detail.held-at.response')}</span>
           )}
           {exchange.holds?.map((h) => (
-            <span key={h.id} className="dim" title={`hold #${h.id}, rule #${h.rule_id}`}>
-              ⏸ {h.phase} hold {((new Date(h.released_at).getTime() - new Date(h.held_at).getTime()) / 1000).toFixed(1)}s,{' '}
-              {h.outcome.replace('_', ' ')}
+            <span key={h.id} className="dim" title={t('detail.hold-record-title', { id: h.id, rule: h.rule_id })}>
+              {t(h.phase === 'request' ? 'detail.hold-record.request' : 'detail.hold-record.response', {
+                secs: ((new Date(h.released_at).getTime() - new Date(h.held_at).getTime()) / 1000).toFixed(1),
+                outcome: outcomeText(h.outcome),
+              })}
             </span>
           ))}
           {exchange.rewrites?.map((r) => (
-            <span key={r.rule_id} className="rewritten" title={`rewrite rule ${r.rule_id}: ${r.actions.join(', ')}`}>
+            <span key={r.rule_id} className="rewritten" title={t('detail.rewrite-title', { id: r.rule_id, actions: r.actions.join(', ') })}>
               ⇄ {r.name || r.rule_id}: {r.actions.join(', ')}
             </span>
           ))}
@@ -189,19 +211,19 @@ export function ExchangeDetail({
               <button
                 className="link-btn replay-of"
                 onClick={() => onSelect(exchange.replay_of!)}
-                title="Show the original exchange"
+                title={t('detail.original-title')}
               >
-                ↻ replay of #{exchange.replay_of}
+                ↻ {t('detail.replay-of', { id: exchange.replay_of })}
               </button>
             ) : (
-              <span className="replay-of" title="The original is no longer in the buffer">
-                ↻ replay of #{exchange.replay_of}
+              <span className="replay-of" title={t('detail.original-gone')}>
+                ↻ {t('detail.replay-of', { id: exchange.replay_of })}
               </span>
             )
           ) : null}
           {exchange.replay_of && onDiffWithOriginal ? (
-            <button type="button" className="ctxa" onClick={onDiffWithOriginal} title="Compare this replay with its original">
-              <Icon name="diff" size={11} /> Diff with #{exchange.replay_of}
+            <button type="button" className="ctxa" onClick={onDiffWithOriginal} title={t('detail.diff-original-title')}>
+              <Icon name="diff" size={11} /> {t('detail.diff-original', { id: exchange.replay_of })}
             </button>
           ) : null}
         </div>
@@ -213,17 +235,17 @@ export function ExchangeDetail({
           className={`tab ${shown === 'request' ? 'active' : ''}`}
           onClick={() => pickTab('request')}
         >
-          Request
+          {t('detail.tab.request')}
         </button>
         <button
           className={`tab ${shown === 'response' ? 'active' : ''}`}
           onClick={() => pickTab('response')}
         >
-          Response
+          {t('detail.tab.response')}
         </button>
         {ws && (
           <button className={`tab ${shown === 'messages' ? 'active' : ''}`} onClick={() => pickTab('messages')}>
-            Messages{' '}
+            {t('detail.tab.messages')}{' '}
             <span className="dim">
               {(exchange.stream?.client_messages ?? 0) + (exchange.stream?.server_messages ?? 0)}
             </span>
@@ -249,7 +271,7 @@ export function ExchangeDetail({
       ) : (
         <Side key={`${exchange.id}-resp`} headers={exchange.resp_headers} errorMsg={exchange.error} exchangeId={exchange.id} where="response">
           {exchange.state === 'pending' ? (
-            <div className="dim">Waiting for the response…</div>
+            <div className="dim">{t('detail.waiting-response')}</div>
           ) : noBodies ? (
             noBodies
           ) : (
@@ -290,6 +312,7 @@ function StreamDetail({
   bodiesLoading: boolean;
   bodiesError?: string;
 }) {
+  const { t } = useT();
   const kind = kindOf(exchange);
   const s = exchange.stream;
   const frames = useDecodedFrames(exchange);
@@ -301,38 +324,29 @@ function StreamDetail({
           <span className="scheme">{kind}://</span>
           <span className="host">{exchange.host}</span>
           {s?.passthrough && (
-            <span className="pill" title="Tunneled without decryption (TLS passthrough list)">
-              TLS passthrough
+            <span className="pill" title={t('detail.passthrough-title')}>
+              {t('detail.passthrough')}
             </span>
           )}
         </div>
-        {hiddenByFilter && (
-          <div className="hidden-note">
-            Hidden by the current filter.{' '}
-            {onClearFilter && (
-              <button className="link-btn" onClick={onClearFilter}>
-                Clear filter
-              </button>
-            )}
-          </div>
-        )}
+        {hiddenByFilter && <HiddenNote onClearFilter={onClearFilter} />}
         <div className="meta-line">
           <span>#{exchange.id}</span>
           <span>{new Date(exchange.started_at).toLocaleTimeString()}</span>
           <span>{elapsed} ms</span>
-          {s?.sni && <span>SNI: {s.sni}</span>}
+          {s?.sni && <span>{t('detail.sni', { sni: s.sni })}</span>}
           {exchange.error ? (
-            <span className="error">error: {exchange.error}</span>
+            <span className="error">{t('detail.error', { error: exchange.error })}</span>
           ) : exchange.state === 'pending' ? (
-            <span className="live-text">connecting…</span>
+            <span className="live-text">{t('detail.connecting')}</span>
           ) : live ? (
-            <span className="live-text">open</span>
+            <span className="live-text">{t('detail.open')}</span>
           ) : (
-            <span>closed</span>
+            <span>{t('detail.closed')}</span>
           )}
         </div>
       </div>
-      {frames.error && <div className="viewer-notice warn st-notice">Decoded frames not available: {frames.error}</div>}
+      {frames.error && <div className="viewer-notice warn st-notice">{t('detail.frames-unavailable', { error: frames.error })}</div>}
       <StreamView
         key={exchange.id}
         exchange={exchange}
@@ -358,11 +372,12 @@ function Side({
   exchangeId: number;
   where: 'request' | 'response';
 }) {
+  const { t } = useT();
   return (
     <div className="side" data-where={where}>
       <section className="headers">
-        <h3>Headers</h3>
-        {(!headers || headers.length === 0) && <div className="dim">(none)</div>}
+        <h3>{t('detail.headers')}</h3>
+        {(!headers || headers.length === 0) && <div className="dim">{t('detail.headers-none')}</div>}
         <table>
           <tbody>
             {headers?.map(([k, v], i) => (
@@ -378,7 +393,7 @@ function Side({
       </section>
 
       <section className="body">
-        <h3>Body</h3>
+        <h3>{t('detail.body')}</h3>
         {errorMsg && <div className="error-box">{errorMsg}</div>}
         {children}
       </section>

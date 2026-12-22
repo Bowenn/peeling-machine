@@ -3,6 +3,7 @@ import type { Exchange, HeaderPair } from '../types';
 import { decodeBody } from '../body';
 import { sendReplay } from '../api';
 import { escapeCloses, mayDiscard } from './modalKeys';
+import { useT } from '../i18n';
 
 interface Props {
   source: Exchange | null; // modal is open while non-null
@@ -42,6 +43,7 @@ function encodeBody(text: string): string {
 }
 
 export function ReplayModal({ source, onClose, onSent }: Props) {
+  const { t } = useT();
   const [method, setMethod] = useState('GET');
   const [url, setUrl] = useState('');
   const [headers, setHeaders] = useState<HeaderRow[]>([]);
@@ -129,7 +131,7 @@ export function ReplayModal({ source, onClose, onSent }: Props) {
         }}
       >
         <h2 id="replay-modal-title" className="modal-title">
-          Edit &amp; Replay <span className="dim">#{source.id}</span>
+          {t('replay.title')} <span className="dim">#{source.id}</span>
         </h2>
 
         <div className="replay-url">
@@ -138,7 +140,7 @@ export function ReplayModal({ source, onClose, onSent }: Props) {
             list="replay-methods"
             value={method}
             onChange={(e) => setMethod(e.target.value)}
-            aria-label="Method"
+            aria-label={t('replay.method')}
             spellCheck={false}
           />
           <datalist id="replay-methods">
@@ -150,13 +152,13 @@ export function ReplayModal({ source, onClose, onSent }: Props) {
             className="replay-url-input"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            aria-label="URL"
+            aria-label={t('replay.url')}
             spellCheck={false}
           />
         </div>
 
         <section className="replay-section">
-          <h3>Headers</h3>
+          <h3>{t('replay.headers')}</h3>
           <table className="replay-headers">
             <tbody>
               {headers.map((h) => (
@@ -166,13 +168,13 @@ export function ReplayModal({ source, onClose, onSent }: Props) {
                       type="checkbox"
                       checked={h.enabled}
                       onChange={(e) => updateHeader(h.key, { enabled: e.target.checked })}
-                      aria-label={`Send ${h.name || 'header'}`}
+                      aria-label={h.name ? t('replay.send-header', { name: h.name }) : t('replay.send-header-unnamed')}
                     />
                   </td>
                   <td>
                     <input
                       value={h.name}
-                      placeholder="Name"
+                      placeholder={t('replay.name')}
                       onChange={(e) => updateHeader(h.key, { name: e.target.value })}
                       spellCheck={false}
                     />
@@ -180,7 +182,7 @@ export function ReplayModal({ source, onClose, onSent }: Props) {
                   <td>
                     <input
                       value={h.value}
-                      placeholder="Value"
+                      placeholder={t('replay.value')}
                       onChange={(e) => updateHeader(h.key, { value: e.target.value })}
                       spellCheck={false}
                     />
@@ -188,7 +190,7 @@ export function ReplayModal({ source, onClose, onSent }: Props) {
                   <td>
                     <button
                       className="icon-btn"
-                      title="Remove header"
+                      title={t('replay.remove-header')}
                       onClick={() => setHeaders((hs) => hs.filter((x) => x.key !== h.key))}
                     >
                       ×
@@ -199,32 +201,30 @@ export function ReplayModal({ source, onClose, onSent }: Props) {
             </tbody>
           </table>
           <button className="btn btn-small" onClick={() => setHeaders((hs) => [...hs, row('', '')])}>
-            + Add header
+            + {t('replay.add-header')}
           </button>
           <div className="dim replay-note">
-            Content-Length is computed from the body. Add a Host header to override the Host line.
+            {t('replay.headers-note')}
           </div>
         </section>
 
         <section className="replay-section">
-          <h3>Body</h3>
+          <h3>{t('replay.body')}</h3>
           {source.req_truncated && (
             <div className="warn-box">
-              Only the first {decoded.byteLength} bytes of the original body were captured. This
-              sends what is below, not the original body.
+              {t('replay.truncated', { n: decoded.byteLength })}
             </div>
           )}
           {binary ? (
             <div className="dim">
-              Binary body ({decoded.byteLength} bytes) — sent unchanged; editing binary bodies is
-              not supported.
+              {t('replay.binary', { n: decoded.byteLength })}
             </div>
           ) : (
             <textarea
               className="replay-body"
               value={body}
               onChange={(e) => setBody(e.target.value)}
-              placeholder="(no body)"
+              placeholder={t('replay.no-body')}
               spellCheck={false}
             />
           )}
@@ -233,12 +233,12 @@ export function ReplayModal({ source, onClose, onSent }: Props) {
         {error && <div className="error-box">{error}</div>}
 
         <div className="modal-actions">
-          <span className="dim replay-hint">⌘/Ctrl + Enter to send</span>
+          <span className="dim replay-hint">{t('replay.hint')}</span>
           <button className="btn" onClick={onClose}>
-            Cancel
+            {t('replay.cancel')}
           </button>
           <button className="btn btn-primary" disabled={sending || !url.trim()} onClick={() => void send()}>
-            {sending ? 'Sending…' : 'Send'}
+            {sending ? t('replay.sending') : t('replay.send')}
           </button>
         </div>
       </div>

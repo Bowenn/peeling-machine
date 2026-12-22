@@ -1,4 +1,5 @@
 import type { HeaderPair } from './types';
+import type { Key } from './i18n';
 
 // Go marshals []byte as base64.
 export function base64ToBytes(b64: string | undefined): Uint8Array {
@@ -65,12 +66,13 @@ export function mediaType(contentType: string | undefined): string {
 
 export type ViewerKind = 'json' | 'events' | 'media' | 'text' | 'hex';
 
-export const VIEWER_LABELS: Record<ViewerKind, string> = {
-  json: 'JSON',
-  events: 'Events',
-  media: 'Media',
-  text: 'Text',
-  hex: 'Hex',
+// Catalog keys of the viewer switch's labels (shown through t()).
+export const VIEWER_LABELS: Record<ViewerKind, Key> = {
+  json: 'body.viewer.json',
+  events: 'body.viewer.events',
+  media: 'body.viewer.media',
+  text: 'body.viewer.text',
+  hex: 'body.viewer.hex',
 };
 
 const NDJSON_TYPES = new Set([
