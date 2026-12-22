@@ -1,8 +1,8 @@
 # 安装与首次运行
 
-<!-- i18n-source: docs/guide/en/01-install.md sha256:813ec03f9d5b -->
+<!-- i18n-source: docs/guide/en/01-install.md sha256:05f1021e6675 -->
 > [!NOTE]
-> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/01-install.md](../en/01-install.md)（版本 `813ec03f9d5b`，2026-12-21）。
+> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/01-install.md](../en/01-install.md)（版本 `05f1021e6675`，2026-12-21）。
 
 本章介绍如何安装（下载发布版本，或从源码构建）、运行 Peeling Machine 并让你的电脑信任它：它打开的两个端口、它用来解密 HTTPS 的根证书（CA）、如何在各个系统和浏览器上信任这个 CA，以及如何再将其移除。本章最后列出所有命令行参数。
 
@@ -262,6 +262,9 @@ Firefox 在每个系统上都有自己的证书存储：设置 → 隐私与安�
 | `--upstream-socks5` | *（无）* | 经由 SOCKS5 代理链式转发（例如 `host:1080` 或 `socks5://user:pass@host:1080`） |
 | `--proxies-config` | *（无）* | 按 host 分派上游的 JSON 规则文件（[`docs/proxies.md`](../../proxies.md)）；优先于上面两个参数 |
 | `--hold-timeout` | `2m` | 断点暂停在原样放行前等待的时长（规则可以设置自己的时长） |
+| `--keepalive-timeout` | `5m` | HTTP 连接（普通连接，或被拦截的 / 普通 HTTP 隧道）在这么久没有新请求后关闭（`0`：永不）；见[空闲连接与限制](02-capturing.md#空闲连接与限制) |
+| `--stream-idle-timeout` | `1h` | 原始 TCP、TLS 透传或 WebSocket / 升级后的连接在两个方向都没有字节传输这么久后关闭（`0`：永不） |
+| `--max-udp-associations` | `32` | 同时存在的 SOCKS5 UDP 关联数；超出的会被拒绝（`0`：不限） |
 | `--rewrites` | *（无）* | JSON 重写规则文件（[`docs/rewrites.md`](../../rewrites.md)）：热重载，GUI 和 API 的修改会保存到其中，首次保存时创建。不指定时，规则只保存在内存中 |
 | `--protocols` | *（无）* | 用于原始 TCP 流的 JSON 协议解码器文件（[`docs/protocols.md`](../../protocols.md)）：热重载，`PUT /api/protocols` 会保存到其中，首次保存时创建。不指定时，解码器只保存在内存中 |
 | `--har` | *（无）* | 退出时（`SIGTERM` / `SIGINT`）将捕获的 HTTP 和 WebSocket 请求写入此 HAR 文件；`0600`。见 [CI 和无界面使用](08-headless.md) |
