@@ -29,3 +29,20 @@ func lockFile(f *os.File, wait bool) (bool, error) {
 		return false, err
 	}
 }
+
+// openOwner opens an owner file for the sweep, only when it is a regular
+// file (%TEMP% is per user on Windows, so ownership isn't checked).
+func openOwner(path string) (*os.File, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		f.Close()
+		return nil, errors.New("not a regular owner file")
+	}
+	return f, nil
+}
+
+// ownedByMe is true: %TEMP% belongs to the user.
+func ownedByMe(os.FileInfo) bool { return true }
