@@ -5,7 +5,27 @@
     "english_name": "English",
     "translator": ""
   },
-  "gui": {},
+  "gui": {
+    "lang.button-title": "Language",
+    "lang.note": "Translations by Claude; English is authoritative",
+    "toolbar.breakpoints": "Breakpoints",
+    "toolbar.breakpoints-title": "Breakpoints and held requests",
+    "toolbar.clear": "Clear",
+    "toolbar.count-title": "Shown / captured",
+    "toolbar.download-ca": "Download CA",
+    "toolbar.held-count": {
+      "one": "{n} request held",
+      "other": "{n} requests held"
+    },
+    "toolbar.pair": "Pair phone",
+    "toolbar.pair-title": "Pair a phone: QR code, CA install and proxy steps (opens a new tab)",
+    "toolbar.status-title": "Live stream (SSE): {status}",
+    "toolbar.status.connecting": "connecting",
+    "toolbar.status.error": "error",
+    "toolbar.status.live": "live",
+    "toolbar.tools": "Tools",
+    "toolbar.tools-title": "Toolbox: codec, JWT, time (t)"
+  },
   "pages": {
     "lang.label": "Language",
     "pair.ca.compare": "Compare it with what the phone shows, and with {cmd} here. {download} ({path}, also public).",

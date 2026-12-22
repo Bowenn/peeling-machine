@@ -2,6 +2,8 @@ import { useState, type ReactNode } from 'react';
 import type { Status } from '../useLiveExchanges';
 import { CaDownloadModal } from './CaDownloadModal';
 import { Icon } from '../views/icons';
+import { useT } from '../i18n';
+import { LanguageMenu } from './LanguageMenu';
 
 interface Props {
   status: Status;
@@ -31,6 +33,7 @@ export function Toolbar({
   switcher,
 }: Props) {
   const [caModalOpen, setCaModalOpen] = useState(false);
+  const { t, lang } = useT();
   return (
     <header className="toolbar">
       <div className="brand">
@@ -38,13 +41,13 @@ export function Toolbar({
         <span>Peeling Machine</span>
       </div>
 
-      <span className="count" title="Shown / captured">
+      <span className="count" title={t('toolbar.count-title')}>
         {count} / {total}
       </span>
 
-      <span className={`status status-${status}`} title={`SSE: ${status}`}>
+      <span className={`status status-${status}`} title={t('toolbar.status-title', { status: t(`toolbar.status.${status}`) })}>
         <span className="status-dot" />
-        {status}
+        {t(`toolbar.status.${status}`)}
       </span>
 
       {switcher}
@@ -55,19 +58,19 @@ export function Toolbar({
         className="btn tools-btn"
         onClick={onToggleTools}
         aria-pressed={toolsOpen}
-        title="Toolbox: codec, JWT, time (t)"
+        title={t('toolbar.tools-title')}
       >
         <Icon name="wrench" size={12} />
-        <span className="tb-lbl">Tools</span>
+        <span className="tb-lbl">{t('toolbar.tools')}</span>
       </button>
 
       <button
         className={`btn bp-toggle ${heldCount > 0 ? 'has-held' : ''}`}
         onClick={onToggleBreakpoints}
         aria-pressed={breakpointsOpen}
-        title="Breakpoints and held requests"
+        title={heldCount > 0 ? `${t('toolbar.breakpoints-title')} · ${t('toolbar.held-count', { n: heldCount })}` : t('toolbar.breakpoints-title')}
       >
-        ⏸ Breakpoints
+        ⏸ <span className="tb-txt">{t('toolbar.breakpoints')}</span>
         {heldCount > 0 && <span className="bp-count">{heldCount}</span>}
       </button>
 
@@ -75,19 +78,21 @@ export function Toolbar({
 
       <a
         className="btn"
-        href="/pair"
+        href={`/pair?lang=${encodeURIComponent(lang)}`}
         target="_blank"
         rel="noopener noreferrer"
-        title="Pair a phone: QR code, CA install and proxy steps (opens a new tab)"
+        title={t('toolbar.pair-title')}
       >
-        Pair phone
+        <span className="tb-txt">{t('toolbar.pair')}</span>
       </a>
-      <button className="btn" onClick={() => setCaModalOpen(true)}>
-        Download CA
+      <button className="btn" onClick={() => setCaModalOpen(true)} title={t('toolbar.download-ca')}>
+        <span className="tb-txt">{t('toolbar.download-ca')}</span>
       </button>
-      <button className="btn btn-danger" onClick={onClear}>
-        Clear
+      <button className="btn btn-danger" onClick={onClear} title={t('toolbar.clear')}>
+        <span className="tb-txt">{t('toolbar.clear')}</span>
       </button>
+
+      <LanguageMenu />
 
       <CaDownloadModal open={caModalOpen} onClose={() => setCaModalOpen(false)} />
     </header>

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -18,6 +19,9 @@ const tokenPath = join(caDir, 'api-token');
 // Where the Go API listens; override with PEELING_MACHINE_API_URL if you run
 // it with a non-default --api-addr.
 const apiTarget = process.env.PEELING_MACHINE_API_URL || 'http://127.0.0.1:9090';
+// The repository root: the GUI imports the translation catalogs from
+// internal/i18n/locales (B6), outside web/, so the dev server may serve it.
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 // Same rule as the Go API's cookie check: refuse anything the browser marks
 // as cross-origin (Sec-Fetch-Site), or whose Origin isn't this dev server.
@@ -57,6 +61,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
+    fs: { allow: [repoRoot] },
     proxy: {
       // The pairing pages (B5) are served by Go. /pair follows the GUI rule
       // (free from this machine only): Go sees Vite's loopback address, so
@@ -89,7 +94,11 @@ export default defineConfig({
         // React in its own chunk keeps the app chunk under Vite's 500 kB
         // warning, and it changes far less often than the app.
         codeSplitting: {
-          groups: [{ name: 'react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ }],
+          groups: [
+            { name: 'react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+            // The five translation catalogs (B6), apart from the app code.
+            { name: 'locales', test: /[\\/]internal[\\/]i18n[\\/]locales[\\/]/ },
+          ],
         },
       },
     },
