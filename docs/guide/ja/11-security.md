@@ -1,8 +1,8 @@
 # セキュリティとトラブルシューティング
 
-<!-- i18n-source: docs/guide/en/11-security.md sha256:eaacb9f53050 -->
+<!-- i18n-source: docs/guide/en/11-security.md sha256:fd639edbbea9 -->
 > [!NOTE]
-> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/11-security.md](../en/11-security.md)（バージョン `eaacb9f53050`、2026-12-21）。
+> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/11-security.md](../en/11-security.md)（バージョン `fd639edbbea9`、2026-12-21）。
 
 Peeling Machine はトラフィックを復号するので、作成するもの（ルート CA、API token、キャプチャのデータベース）は機密性が高くなります。この章では、それぞれで何ができてしまうか、API がどのように保護されているか、ネットワークに公開すると何がさらされるか、そしてよく起きる問題の直し方を説明します。
 
@@ -19,6 +19,7 @@ Peeling Machine のルート CA は **攻撃の道具** になり得ます。こ
 
 - **キャプチャのデータベースは復号されたトラフィックです。** `--store=sqlite` では、キャプチャしたすべてのリクエストとレスポンス（`--body-cap` までのボディ、cookie や `Authorization` ヘッダーも含む）が平文で `~/.peeling-machine/captures.db` に書き込まれ、保持期間の処理で削除されるまで（既定では 1 週間）残ります。ファイル（とその `-wal` / `-shm` ファイル）は `0600` で作成され、作成するフォルダーは `0700` です。`/tmp` のような既存のフォルダーはそのままなので、`--store-path` は非公開のフォルダーに置いてください。使い終わったらファイルを削除し（または **クリア** を押し）、自分が管理していない同期フォルダーやバックアップ対象のフォルダーには置かないでください。暗号化はされていません。
 - **HAR ファイル**（`--har`、**⤓ HAR**）も同じ復号されたトラフィックを含みます。`--har` は `0600` で書き出します。
+- **一時 CA のディレクトリ**（`--ephemeral-ca`: システムの一時フォルダー内の `peeling-machine-ca-*`、`0700`）には、そのインスタンスの CA の鍵と API token が入っています。終了時に削除されます。プロセスが強制終了された場合（`kill -9`、Windows では `Stop-Process`、`taskkill /F`、タスクマネージャー）は、次に起動したインスタンスが削除します。`owner.lock` ファイルのないディレクトリは、その名前を示すログを出して残されます。
 
 ## API へのアクセス
 
@@ -64,8 +65,19 @@ token で防げ *ない* もの: 同じマシン上であなたとして動い�
 - **Python**（`requests`、`httpx`、`pip`）は `REQUESTS_CA_BUNDLE` / `SSL_CERT_FILE` を読みます。
 - **macOS と Windows の Go と .NET** はシステムのストアしか使いません。Go は `localhost` を決してプロキシしません。
 - **Java** はプロキシの変数も PEM ファイルも読みません。`-Dhttps.proxyHost` とトラストストアが必要です。
+- **Windows の `curl.exe`** には `--ssl-no-revoke` が必要です（[下記](#windows-curlexe-が終了コード-60-で失敗する)）。
 
 `peeling-machine env`（または `record`）は変数でできることをすべて設定します。残りは [`docs/ci.md`](../../ci.md#runtimes-that-need-more) にあります。
+
+### Windows: `curl.exe` が終了コード 60 で失敗する
+
+Windows に組み込まれている `curl.exe` は Schannel を使い、失効の確認も行います。プロキシの証明書には失効情報がないため、これが失敗します（`CRYPT_E_NO_REVOCATION_CHECK`、終了コード 60）。`--ssl-no-revoke` を付けてください。
+
+```powershell
+curl.exe --ssl-no-revoke -x http://127.0.0.1:8080 https://example.com/
+```
+
+OpenSSL でビルドされた curl（Git for Windows、MSYS2）は失効を確認せず、`CURL_CA_BUNDLE` を読みます。これは `peeling-machine env` が設定します。
 
 ### macOS: CA のインポート時に `Error: -25294`
 

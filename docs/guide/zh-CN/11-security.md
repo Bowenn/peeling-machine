@@ -1,8 +1,8 @@
 # 安全与故障排除
 
-<!-- i18n-source: docs/guide/en/11-security.md sha256:eaacb9f53050 -->
+<!-- i18n-source: docs/guide/en/11-security.md sha256:fd639edbbea9 -->
 > [!NOTE]
-> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/11-security.md](../en/11-security.md)（版本 `eaacb9f53050`，2026-12-21）。
+> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/11-security.md](../en/11-security.md)（版本 `fd639edbbea9`，2026-12-21）。
 
 Peeling Machine 会解密流量，因此它创建的东西（根 CA、API token、捕获数据库）都是敏感的。本章说明每一项允许做什么、API 如何被锁定、把它开放到你的网络会暴露什么，以及如何解决人们最常遇到的问题。
 
@@ -19,6 +19,7 @@ Peeling Machine 的根 CA 是一种**攻击原语**。任何信任它的设备�
 
 - **捕获数据库就是解密后的流量。** 使用 `--store=sqlite` 时，每个捕获的请求和响应（body 最多到 `--body-cap`，包括 cookie 和 `Authorization` header）都会以明文写入 `~/.peeling-machine/captures.db`，并一直保留到被保留策略删除（默认一周）。该文件（及其 `-wal` / `-shm` 附属文件）以 `0600` 创建，它创建的文件夹为 `0700`；已有的文件夹（例如 `/tmp`）保持原样，因此请把 `--store-path` 放在私有文件夹中。用完后删除该文件（或按 **清空**），也不要把它放在你无法控制的同步或备份文件夹中。它没有加密。
 - **HAR 文件**（`--har`、**⤓ HAR**）包含同样的解密后流量。`--har` 以 `0600` 写入它们。
+- **临时 CA 目录**（`--ephemeral-ca`：系统临时文件夹中的 `peeling-machine-ca-*`，`0700`）保存着该实例的 CA 私钥和 API token。它会在退出时删除；如果进程被直接杀死（`kill -9`；在 Windows 上为 `Stop-Process`、`taskkill /F` 或任务管理器），下一个启动的实例会删除它。没有 `owner.lock` 文件的目录不会被动，只会记录一行日志说明它的名字。
 
 ## API 访问
 
@@ -64,8 +65,19 @@ token *不*涵盖的范围：以你的身份在同一台机器上运行的程序
 - **Python**（`requests`、`httpx`、`pip`）读取 `REQUESTS_CA_BUNDLE` / `SSL_CERT_FILE`。
 - **macOS 和 Windows 上的 Go 和 .NET** 只使用系统存储；Go 从不代理 `localhost`。
 - **Java** 既不读取代理变量，也不读取 PEM 文件；它需要 `-Dhttps.proxyHost` 和一个信任存储。
+- **Windows 上的 `curl.exe`** 需要 `--ssl-no-revoke`（[见下文](#windowscurlexe-以退出码-60-失败)）。
 
 `peeling-machine env`（或 `record`）会设置变量能设置的一切；其余内容见 [`docs/ci.md`](../../ci.md#runtimes-that-need-more)。
+
+### Windows：`curl.exe` 以退出码 60 失败
+
+Windows 内置的 `curl.exe` 使用 Schannel，它还会检查吊销状态，并且由于代理的证书不带吊销信息而失败（`CRYPT_E_NO_REVOCATION_CHECK`，退出码 60）。请加上 `--ssl-no-revoke`：
+
+```powershell
+curl.exe --ssl-no-revoke -x http://127.0.0.1:8080 https://example.com/
+```
+
+使用 OpenSSL 构建的 curl（Git for Windows、MSYS2）不检查吊销状态，并会读取 `CURL_CA_BUNDLE`，而 `peeling-machine env` 会设置它。
 
 ### macOS：导入 CA 时出现 `Error: -25294`
 

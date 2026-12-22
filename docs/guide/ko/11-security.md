@@ -1,8 +1,8 @@
 # 보안과 문제 해결
 
-<!-- i18n-source: docs/guide/en/11-security.md sha256:eaacb9f53050 -->
+<!-- i18n-source: docs/guide/en/11-security.md sha256:fd639edbbea9 -->
 > [!NOTE]
-> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/11-security.md](../en/11-security.md) (버전 `eaacb9f53050`, 2026-12-21).
+> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/11-security.md](../en/11-security.md) (버전 `fd639edbbea9`, 2026-12-21).
 
 Peeling Machine은 트래픽을 복호화하므로, 이 프로그램이 만드는 것들(루트 CA, API token, 캡처 데이터베이스)은 민감한 자료입니다. 이 장에서는 각각이 무엇을 가능하게 하는지, API가 어떻게 잠겨 있는지, 네트워크에 열면 무엇이 노출되는지, 그리고 사람들이 가장 자주 겪는 문제를 어떻게 해결하는지 설명합니다.
 
@@ -19,6 +19,7 @@ Peeling Machine의 루트 CA는 **공격 도구**입니다. 이 CA를 신뢰하�
 
 - **캡처 데이터베이스는 복호화된 트래픽입니다.** `--store=sqlite`를 쓰면 캡처된 모든 요청과 응답(본문은 `--body-cap`까지, cookie와 `Authorization` 헤더 포함)이 평문으로 `~/.peeling-machine/captures.db`에 기록되고, 보존 정책이 지울 때까지(기본 1주) 남아 있습니다. 이 파일(과 그 `-wal` / `-shm` 파일)은 `0600`으로 만들어지고, 파일이 만드는 폴더는 `0700`입니다. `/tmp` 같은 기존 폴더는 그대로 두므로 `--store-path`는 비공개 폴더에 두세요. 다 쓰면 파일을 삭제하고(또는 **지우기**를 누르고), 직접 관리하지 않는 동기화 또는 백업 폴더에는 두지 마세요. 암호화되어 있지 않습니다.
 - **HAR 파일**(`--har`, **⤓ HAR**)에도 같은 복호화된 트래픽이 담깁니다. `--har`은 파일을 `0600`으로 씁니다.
+- **임시 CA 디렉터리**(`--ephemeral-ca`: 시스템 임시 폴더의 `peeling-machine-ca-*`, `0700`)에는 그 인스턴스의 CA 키와 API token이 들어 있습니다. 종료 시 삭제되며, 프로세스가 강제로 종료된 경우(`kill -9`. Windows에서는 `Stop-Process`, `taskkill /F` 또는 작업 관리자)에는 다음에 시작하는 인스턴스가 삭제합니다. `owner.lock` 파일이 없는 디렉터리는 건드리지 않고, 그 이름을 담은 로그 한 줄을 남깁니다.
 
 ## API 접근
 
@@ -64,8 +65,19 @@ API는 다른 기기에서 여전히 token을 요구하며, 연결 페이지는 
 - **Python**(`requests`, `httpx`, `pip`)은 `REQUESTS_CA_BUNDLE` / `SSL_CERT_FILE`을 읽습니다.
 - **macOS와 Windows의 Go와 .NET**은 시스템 저장소만 씁니다. Go는 `localhost`를 절대 프록시로 보내지 않습니다.
 - **Java**는 프록시 변수도 PEM 파일도 읽지 않습니다. `-Dhttps.proxyHost`와 신뢰 저장소가 필요합니다.
+- **Windows의 `curl.exe`**는 `--ssl-no-revoke`가 필요합니다([아래](#windows-curlexe가-종료-코드-60으로-실패함)).
 
 `peeling-machine env`(또는 `record`)는 변수로 할 수 있는 모든 것을 설정합니다. 나머지는 [`docs/ci.md`](../../ci.md#runtimes-that-need-more)에 있습니다.
+
+### Windows: `curl.exe`가 종료 코드 60으로 실패함
+
+Windows에 내장된 `curl.exe`는 Schannel을 쓰는데, Schannel은 폐기 여부도 확인하므로 프록시의 인증서에 폐기 정보가 없어 실패합니다(`CRYPT_E_NO_REVOCATION_CHECK`, 종료 코드 60). `--ssl-no-revoke`를 넘기세요.
+
+```powershell
+curl.exe --ssl-no-revoke -x http://127.0.0.1:8080 https://example.com/
+```
+
+OpenSSL로 빌드한 curl(Git for Windows, MSYS2)은 폐기 여부를 확인하지 않으며, `peeling-machine env`가 설정하는 `CURL_CA_BUNDLE`을 읽습니다.
 
 ### macOS: CA를 가져올 때 `Error: -25294`
 

@@ -1,8 +1,8 @@
 # CI 和无界面使用
 
-<!-- i18n-source: docs/guide/en/08-headless.md sha256:1fdcaf07ff14 -->
+<!-- i18n-source: docs/guide/en/08-headless.md sha256:fe7e47612692 -->
 > [!NOTE]
-> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/08-headless.md](../en/08-headless.md)（版本 `1fdcaf07ff14`，2026-12-21）。
+> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/08-headless.md](../en/08-headless.md)（版本 `fe7e47612692`，2026-12-21）。
 
 Peeling Machine 也可以不带 GUI 运行：包装一条测试命令并保留其流量的 HAR 文件，在 CI 任务中于空闲端口上运行一个长期实例，为任意 shell 输出代理变量，构建容器镜像，或通过脚本调用 API。完整参考（信号、关闭顺序、地址文件、每个变量、需要额外设置的运行时、GitHub Actions 示例）见 [`docs/ci.md`](../../ci.md)。
 
@@ -47,7 +47,7 @@ peeling-machine: 12 exchanges (10 2xx, 1 4xx, 1 failed, 2 tcp); HAR out.har (11 
 | `126` | 找到了命令但无法运行 |
 | `127` | 找不到命令 |
 
-在终端中按下的 `Ctrl-C` 已经会传给命令，因此 `record` 不会再发送一次。命令启动的容器（`docker run`、Testcontainers）不会继承这些变量：参见 [`docs/ci.md`](../../ci.md#capturing-what-the-command-does-in-containers-it-starts)。
+在终端中按下的 `Ctrl-C` 已经会传给命令，因此 `record` 不会再发送一次；在 Windows 上它同样会传给命令。在 Windows 上关闭控制台窗口仍会写入 HAR：Windows 只留出大约 5 秒，因此 `record` 会给命令片刻时间，然后结束它（[在 Windows 上停止](#在-windows-上停止)）。命令启动的容器（`docker run`、Testcontainers）不会继承这些变量：参见 [`docs/ci.md`](../../ci.md#capturing-what-the-command-does-in-containers-it-starts)。
 
 ## 长期运行的实例
 
@@ -66,6 +66,22 @@ kill -TERM %1                                       # finishes in-flight request
 - 端口 `0` 会选择一个空闲端口。**地址文件**（`--addr-file`）说明选中了哪些端口，并包含 URL、CA 路径和进程 id；绝不包含 token。`--addr-file -` 改为在 stdout 上把它输出为一行 JSON。其格式：[`docs/ci.md`](../../ci.md#the-address-file)。
 - 收到 `SIGTERM` / `SIGINT` 时，进行中的请求会完成（最多 5 秒），空闲的隧道会关闭，打开的流会被切断并记录为已切断（`cut: the proxy shut down`），然后写入 HAR、输出摘要并关闭存储。地址文件和临时 CA 目录最后删除。
 
+### 在 Windows 上停止
+
+Windows 没有可以发送的 `SIGTERM`。干净的停止方式是在实例的控制台中按 `Ctrl+C`，或者关闭该控制台窗口（此时 Windows 只留出大约 5 秒，因此进行中的请求只有 1 秒而不是 5 秒）。`Stop-Process`、`taskkill /F` 和任务管理器会立即结束进程：不会写入 HAR，地址文件也会留下。以这种方式留下的临时 CA 目录（`%TEMP%\peeling-machine-ca-*`，其中有 CA 私钥和 API token）会在下一次任意实例启动时删除。
+
+启动实例的程序如果以 `--exit-on-stdin-close` 启动实例并把管道作为其 stdin，就可以通过关闭它的标准输入来干净地停止它。在 Node 中：
+
+```js
+const { spawn } = require('node:child_process');
+const pm = spawn('peeling-machine', ['run', '--har', 'traffic.har', '--exit-on-stdin-close'],
+  { stdio: ['pipe', 'inherit', 'inherit'] });
+// ... later: a clean stop, traffic.har is written
+pm.stdin.end();
+```
+
+写入管道的内容都会被忽略；实例在读到末尾时停止，因此已经处于末尾的 stdin（`NUL`、`/dev/null`）会让它立即停止。这个参数在所有系统上都有效。VS Code 扩展在 Windows 上就是这样停止它的实例的。
+
 ## 变量
 
 `peeling-machine env` 输出让 shell 或任意程序经由某个运行中实例的变量；`record` 为它的命令设置的也是这些变量。
@@ -80,7 +96,7 @@ eval "$(peeling-machine env --unset)"                         # remove them agai
 ```
 
 - **代理：** `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`，大写和小写各一份，全部是 `http://`；`NODE_USE_ENV_PROXY=1`（Node 22.21+ / 24+）。
-- **CA：** `NODE_EXTRA_CA_CERTS` 和 `DENO_CERT` 指向 `ca.crt`（添加到运行时自己的根证书中）。`SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE`、`CURL_CA_BUNDLE`、`GIT_SSL_CAINFO`、`AWS_CA_BUNDLE` 和 `CARGO_HTTP_CAINFO` 会替换信任存储，因此它们指向 `ca-bundle.pem`：系统的根证书加上代理的 CA，这样不经由代理访问的 host 仍能通过验证。
+- **CA：** `NODE_EXTRA_CA_CERTS` 和 `DENO_CERT` 指向 `ca.crt`（添加到运行时自己的根证书中）。`SSL_CERT_FILE`、`REQUESTS_CA_BUNDLE`、`CURL_CA_BUNDLE`、`GIT_SSL_CAINFO`、`AWS_CA_BUNDLE` 和 `CARGO_HTTP_CAINFO` 会替换信任存储，因此它们指向 `ca-bundle.pem`：系统的根证书加上代理的 CA，这样不经由代理访问的 host 仍能通过验证。在 Windows 上，根证书来自证书存储（受信任的根证书颁发机构和第三方根证书颁发机构）。
 - **`NO_PROXY`：** 你自己的条目，然后是 `localhost,127.0.0.1,::1`，除非使用 `--proxy-loopback`。
 - **Peeling Machine：** `PEELING_MACHINE_CA_DIR`、`PEELING_MACHINE_API_URL`；`PEELING_MACHINE_API_TOKEN` 仅在使用 `--with-token` 时提供。
 

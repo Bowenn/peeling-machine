@@ -1,8 +1,8 @@
 # 安装与首次运行
 
-<!-- i18n-source: docs/guide/en/01-install.md sha256:05f1021e6675 -->
+<!-- i18n-source: docs/guide/en/01-install.md sha256:7cec14677095 -->
 > [!NOTE]
-> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/01-install.md](../en/01-install.md)（版本 `05f1021e6675`，2026-12-21）。
+> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/01-install.md](../en/01-install.md)（版本 `7cec14677095`，2026-12-21）。
 
 本章介绍如何安装（下载发布版本，或从源码构建）、运行 Peeling Machine 并让你的电脑信任它：它打开的两个端口、它用来解密 HTTPS 的根证书（CA）、如何在各个系统和浏览器上信任这个 CA，以及如何再将其移除。本章最后列出所有命令行参数。
 
@@ -197,6 +197,14 @@ certutil -user -addstore Root %USERPROFILE%\.peeling-machine\ca.crt
 
 或者双击 `ca.crt` → **安装证书** → 自己选择存储 → **受信任的根证书颁发机构**。Edge 和 Chrome 使用这个存储；Firefox 不使用。
 
+要在 PowerShell 中验证，请使用 Windows 自带的 `curl.exe` 并加上 `--ssl-no-revoke`：
+
+```powershell
+curl.exe --ssl-no-revoke -x http://127.0.0.1:8080 https://example.com/
+```
+
+`curl.exe` 通过 Windows 的 Schannel 验证证书，而 Schannel 还会索取代理证书中没有的吊销信息，因此即使 CA 已被信任，不加 `--ssl-no-revoke` 也会以退出码 60 失败。请写 `curl.exe` 而不是 `curl`：在 Windows PowerShell 5 中，`curl` 是 `Invoke-WebRequest` 的别名。
+
 ### Linux
 
 系统存储，大多数命令行工具使用它：
@@ -267,10 +275,11 @@ Firefox 在每个系统上都有自己的证书存储：设置 → 隐私与安�
 | `--max-udp-associations` | `32` | 同时存在的 SOCKS5 UDP 关联数；超出的会被拒绝（`0`：不限） |
 | `--rewrites` | *（无）* | JSON 重写规则文件（[`docs/rewrites.md`](../../rewrites.md)）：热重载，GUI 和 API 的修改会保存到其中，首次保存时创建。不指定时，规则只保存在内存中 |
 | `--protocols` | *（无）* | 用于原始 TCP 流的 JSON 协议解码器文件（[`docs/protocols.md`](../../protocols.md)）：热重载，`PUT /api/protocols` 会保存到其中，首次保存时创建。不指定时，解码器只保存在内存中 |
-| `--har` | *（无）* | 退出时（`SIGTERM` / `SIGINT`）将捕获的 HTTP 和 WebSocket 请求写入此 HAR 文件；`0600`。见 [CI 和无界面使用](08-headless.md) |
+| `--har` | *（无）* | 退出时（`SIGTERM` / `SIGINT`；在 Windows 上为 `Ctrl+C` 或关闭控制台）将捕获的 HTTP 和 WebSocket 请求写入此 HAR 文件；`0600`。见 [CI 和无界面使用](08-headless.md) |
 | `--addr-file` | *（无）* | 开始监听后，以 JSON 写入绑定的地址和 CA 路径（`-`：在 stdout 上输出一行）；退出时删除。与端口 `0` 搭配使用很方便 |
-| `--ephemeral-ca` | 关 | 在临时目录中使用新的 CA 和 API token，退出时删除，代替 `--ca-dir` |
+| `--ephemeral-ca` | 关 | 在临时目录中使用新的 CA 和 API token，退出时删除（或者在被强制结束后，于下一个实例启动时删除），代替 `--ca-dir` |
 | `--summary` | 关 | 退出时在 stderr 上打印按状态统计的数量 |
+| `--exit-on-stdin-close` | 关 | 仅限 `run`：标准输入读到末尾时，像收到 `SIGTERM` 一样干净地停止，这样启动该实例的程序在 Windows 上可以通过关闭管道来停止它（[在 Windows 上停止](08-headless.md#在-windows-上停止)） |
 
 | 命令 | 用途 |
 | --- | --- |

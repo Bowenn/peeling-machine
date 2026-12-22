@@ -1,8 +1,8 @@
 # Uso en CI y sin interfaz (headless)
 
-<!-- i18n-source: docs/guide/en/08-headless.md sha256:1fdcaf07ff14 -->
+<!-- i18n-source: docs/guide/en/08-headless.md sha256:fe7e47612692 -->
 > [!NOTE]
-> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/08-headless.md](../en/08-headless.md) (versión `1fdcaf07ff14`, 2026-12-21).
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/08-headless.md](../en/08-headless.md) (versión `fe7e47612692`, 2026-12-21).
 
 Peeling Machine también funciona sin la GUI: envuelve un comando de pruebas y conserva un archivo HAR de su tráfico, ejecuta una instancia de larga duración en puertos libres dentro de un job de CI, imprime las variables del proxy para cualquier shell, construye una imagen de contenedor o automatiza la API con scripts. La referencia completa (señales, orden de apagado, el archivo de direcciones, cada variable, los runtimes que necesitan más, ejemplos de GitHub Actions) está en [`docs/ci.md`](../../ci.md).
 
@@ -47,7 +47,7 @@ Todo lo que acepta `run` funciona también con `record` (`--store=sqlite --store
 | `126` | el comando se encontró pero no se pudo ejecutar |
 | `127` | el comando no se encontró |
 
-Un `Ctrl-C` escrito en una terminal ya llega al comando, así que `record` no se lo envía una segunda vez. Los contenedores que inicia el comando (`docker run`, Testcontainers) no heredan las variables: consulta [`docs/ci.md`](../../ci.md#capturing-what-the-command-does-in-containers-it-starts).
+Un `Ctrl-C` escrito en una terminal ya llega al comando, así que `record` no se lo envía una segunda vez; en Windows también llega al comando. Cerrar la ventana de la consola en Windows sigue escribiendo el HAR: Windows concede unos 5 segundos, así que `record` le da un momento al comando y luego lo termina ([Detenerse en Windows](#detenerse-en-windows)). Los contenedores que inicia el comando (`docker run`, Testcontainers) no heredan las variables: consulta [`docs/ci.md`](../../ci.md#capturing-what-the-command-does-in-containers-it-starts).
 
 ## Una instancia de larga duración
 
@@ -66,6 +66,22 @@ kill -TERM %1                                       # finishes in-flight request
 - El puerto `0` elige un puerto libre. El **archivo de direcciones** (`--addr-file`) indica qué puertos se eligieron, con las URL, las rutas de la CA y el id del proceso; nunca el token. `--addr-file -` lo imprime en su lugar como una línea JSON en stdout. Su formato: [`docs/ci.md`](../../ci.md#the-address-file).
 - Con `SIGTERM` / `SIGINT`, las solicitudes en curso terminan (hasta 5 s), los túneles inactivos se cierran, los flujos abiertos se cortan y se registran como cortados (`cut: the proxy shut down`); luego se escribe el HAR, se imprime el resumen y se cierra el almacén. El archivo de direcciones y un directorio de CA efímera se eliminan al final.
 
+### Detenerse en Windows
+
+Windows no tiene un `SIGTERM` que enviar. La detención limpia es `Ctrl+C` en la consola de la instancia, o cerrar esa ventana de consola (Windows concede entonces unos 5 segundos, así que las solicitudes en curso tienen 1 segundo en lugar de 5). `Stop-Process`, `taskkill /F` y el Administrador de tareas terminan el proceso al instante: no se escribe ningún HAR y el archivo de direcciones se queda. Un directorio de CA efímera que quede así (`%TEMP%\peeling-machine-ca-*`, que contiene una clave de CA y el token de la API) se elimina la próxima vez que se inicia cualquier instancia.
+
+Un programa que inicia una instancia puede detenerla limpiamente cerrando su entrada estándar, si la inicia con `--exit-on-stdin-close` y una tubería como stdin. En Node:
+
+```js
+const { spawn } = require('node:child_process');
+const pm = spawn('peeling-machine', ['run', '--har', 'traffic.har', '--exit-on-stdin-close'],
+  { stdio: ['pipe', 'inherit', 'inherit'] });
+// ... later: a clean stop, traffic.har is written
+pm.stdin.end();
+```
+
+Lo que se escriba en la tubería se ignora; la instancia se detiene al llegar a su fin, así que un stdin que ya está en su fin (`NUL`, `/dev/null`) la detiene al instante. El flag funciona en todos los sistemas. La extensión de VS Code detiene así sus instancias en Windows.
+
 ## Las variables
 
 `peeling-machine env` imprime las variables que enrutan una shell, o cualquier programa, por una instancia en ejecución; `record` establece las mismas para su comando.
@@ -80,7 +96,7 @@ eval "$(peeling-machine env --unset)"                         # remove them agai
 ```
 
 - **Proxy:** `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, en mayúsculas y minúsculas, todas `http://`; `NODE_USE_ENV_PROXY=1` (Node 22.21+ / 24+).
-- **CA:** `NODE_EXTRA_CA_CERTS` y `DENO_CERT` apuntan a `ca.crt` (se agrega a las raíces propias del runtime). `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `AWS_CA_BUNDLE` y `CARGO_HTTP_CAINFO` reemplazan un almacén de confianza, así que apuntan a `ca-bundle.pem`: las raíces del sistema más la CA del proxy, de modo que los hosts a los que se llega sin el proxy siguen verificándose.
+- **CA:** `NODE_EXTRA_CA_CERTS` y `DENO_CERT` apuntan a `ca.crt` (se agrega a las raíces propias del runtime). `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `AWS_CA_BUNDLE` y `CARGO_HTTP_CAINFO` reemplazan un almacén de confianza, así que apuntan a `ca-bundle.pem`: las raíces del sistema más la CA del proxy, de modo que los hosts a los que se llega sin el proxy siguen verificándose. En Windows, las raíces vienen del almacén de certificados (Entidades de certificación raíz de confianza y Entidades de certificación raíz de terceros).
 - **`NO_PROXY`:** tus propias entradas, luego `localhost,127.0.0.1,::1`, salvo con `--proxy-loopback`.
 - **Peeling Machine:** `PEELING_MACHINE_CA_DIR`, `PEELING_MACHINE_API_URL`; `PEELING_MACHINE_API_TOKEN` solo con `--with-token`.
 

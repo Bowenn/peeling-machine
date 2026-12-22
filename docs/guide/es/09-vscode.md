@@ -1,8 +1,8 @@
 # VS Code
 
-<!-- i18n-source: docs/guide/en/09-vscode.md sha256:21bed7bda650 -->
+<!-- i18n-source: docs/guide/en/09-vscode.md sha256:af50a5b983c3 -->
 > [!NOTE]
-> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/09-vscode.md](../en/09-vscode.md) (versión `21bed7bda650`, 2026-12-21).
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/09-vscode.md](../en/09-vscode.md) (versión `af50a5b983c3`, 2026-12-21).
 
 La extensión de Peeling Machine para VS Code inicia una instancia o se conecta a una en ejecución, lista y filtra sus intercambios en una vista propia, los abre y los reproduce, abre la GUI en tu navegador y puede enrutar las sesiones de depuración y las terminales nuevas por el proxy con la CA de confianza. Su propia referencia, con cada configuración y los detalles de seguridad, es [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md).
 
@@ -26,7 +26,7 @@ Ejecuta el binario `peeling-machine` de tu `PATH`, o el que indique `peelingMach
 3. una instancia en los valores predeterminados, `127.0.0.1:8080` / `127.0.0.1:9090` (`peelingMachine.attachDefault`, activado por defecto);
 4. si no, inicia una: `peeling-machine run` en puertos loopback libres, más `peelingMachine.extraArgs` (p. ej. `["--store=sqlite"]`). Su salida va al canal de salida **Peeling Machine**.
 
-**Detener** envía `SIGTERM` a una instancia que inició la extensión, para que se apague limpiamente: las solicitudes en curso terminan y se escribe un archivo `--har`. De una instancia iniciada fuera de VS Code solo se desconecta, y esa instancia sigue ejecutándose. En Windows, Detener termina el proceso, así que no se escribe ningún HAR al salir: si lo necesitas, exporta uno desde la GUI antes.
+**Detener** envía `SIGTERM` a una instancia que inició la extensión, para que se apague limpiamente: las solicitudes en curso terminan y se escribe un archivo `--har`. De una instancia iniciada fuera de VS Code solo se desconecta, y esa instancia sigue ejecutándose. En Windows, donde no existe `SIGTERM`, la extensión inicia su instancia con `--exit-on-stdin-close` y Detener cierra la entrada de la instancia, lo que la apaga igual de limpiamente. Una instancia que inició otra ventana de VS Code sí se termina en Windows, sin escribir ningún HAR: detenla desde esa ventana, o exporta antes un HAR desde la GUI.
 
 `peelingMachine.autoStart` inicia o se conecta cuando arranca VS Code. La barra de estado muestra el puerto del proxy y el número de intercambios.
 

@@ -1,8 +1,8 @@
 # VS Code
 
-<!-- i18n-source: docs/guide/en/09-vscode.md sha256:21bed7bda650 -->
+<!-- i18n-source: docs/guide/en/09-vscode.md sha256:af50a5b983c3 -->
 > [!NOTE]
-> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/09-vscode.md](../en/09-vscode.md)（バージョン `21bed7bda650`、2026-12-21）。
+> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/09-vscode.md](../en/09-vscode.md)（バージョン `af50a5b983c3`、2026-12-21）。
 
 VS Code 用の Peeling Machine 拡張機能は、インスタンスを起動するか実行中のインスタンスにアタッチし、その通信を専用のビューで一覧・フィルターし、開いたりリプレイしたりでき、GUI をブラウザーで開き、デバッグセッションや新しいターミナルを CA を信頼した状態でプロキシ経由にできます。すべての設定とセキュリティの詳細を含む拡張機能自身のリファレンスは [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md) です。
 
@@ -26,7 +26,7 @@ code --install-extension peeling-machine.vsix
 3. 既定のアドレス `127.0.0.1:8080` / `127.0.0.1:9090` のインスタンス（`peelingMachine.attachDefault`、既定でオン）。
 4. どれもなければ、空いている loopback ポートで `peeling-machine run` を `peelingMachine.extraArgs`（例: `["--store=sqlite"]`）付きで起動します。その出力は **Peeling Machine** 出力チャネルに表示されます。
 
-**停止** は拡張機能が起動したインスタンスに `SIGTERM` を送るので、インスタンスはきれいにシャットダウンします。処理中のリクエストは完了し、`--har` ファイルが書き出されます。VS Code の外で起動したインスタンスはデタッチされるだけで、動き続けます。Windows では停止がプロセスを終了させるため、終了時に HAR は書き出されません。必要なら先に GUI からエクスポートしてください。
+**停止** は拡張機能が起動したインスタンスに `SIGTERM` を送るので、インスタンスはきれいにシャットダウンします。処理中のリクエストは完了し、`--har` ファイルが書き出されます。VS Code の外で起動したインスタンスはデタッチされるだけで、動き続けます。`SIGTERM` のない Windows では、拡張機能はインスタンスを `--exit-on-stdin-close` 付きで起動し、停止はインスタンスの入力を閉じます。これで同じようにきれいにシャットダウンします。別の VS Code ウィンドウが起動したインスタンスは、Windows では引き続きプロセスごと終了され、HAR は書き出されません。そのウィンドウから停止するか、先に GUI から HAR をエクスポートしてください。
 
 `peelingMachine.autoStart` を有効にすると、VS Code の起動時に起動またはアタッチします。ステータスバーにはプロキシのポートと通信の数が表示されます。
 

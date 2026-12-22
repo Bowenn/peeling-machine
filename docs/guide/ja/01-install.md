@@ -1,8 +1,8 @@
 # インストールと初回起動
 
-<!-- i18n-source: docs/guide/en/01-install.md sha256:05f1021e6675 -->
+<!-- i18n-source: docs/guide/en/01-install.md sha256:7cec14677095 -->
 > [!NOTE]
-> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/01-install.md](../en/01-install.md)（バージョン `05f1021e6675`、2026-12-21）。
+> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/01-install.md](../en/01-install.md)（バージョン `7cec14677095`、2026-12-21）。
 
 この章では、Peeling Machine をインストールして（リリースのダウンロード、またはソースからのビルド）起動し、マシンに信頼させるまでを説明します。開く 2 つのポート、HTTPS の復号に使うルート証明書（CA）、各システムとブラウザでその CA を信頼する方法、そして再び削除する方法です。最後にすべてのコマンドラインフラグを載せています。
 
@@ -197,6 +197,14 @@ certutil -user -addstore Root %USERPROFILE%\.peeling-machine\ca.crt
 
 または `ca.crt` をダブルクリック → **証明書のインストール** → ストアを自分で選択 → **信頼されたルート証明機関**。Edge と Chrome はこのストアを使います。Firefox は使いません。
 
+PowerShell から確認するには、Windows 標準の `curl.exe` を `--ssl-no-revoke` 付きで使います。
+
+```powershell
+curl.exe --ssl-no-revoke -x http://127.0.0.1:8080 https://example.com/
+```
+
+`curl.exe` は Windows の Schannel で証明書を検証し、その際にプロキシの証明書が持っていない失効情報も要求します。そのため `--ssl-no-revoke` を付けないと、CA を信頼していても終了コード 60 で失敗します。`curl` ではなく `curl.exe` と書いてください。Windows PowerShell 5 では `curl` は `Invoke-WebRequest` のエイリアスです。
+
 ### Linux
 
 システムのストアで、ほとんどのコマンドラインツールが使います。
@@ -267,10 +275,11 @@ Firefox はどのシステムでも独自の証明書ストアを持っていま
 | `--max-udp-associations` | `32` | 同時に開ける SOCKS5 UDP アソシエーションの数。超えた分は拒否されます（`0`：無制限） |
 | `--rewrites` | *（なし）* | JSON の書き換えルールファイル（[`docs/rewrites.md`](../../rewrites.md)）: ホットリロードされ、GUI や API での編集はここに保存され、最初の保存時に作成されます。指定しない場合、ルールはメモリ内にのみ存在します |
 | `--protocols` | *（なし）* | 生の TCP ストリーム用の JSON プロトコルデコーダーファイル（[`docs/protocols.md`](../../protocols.md)）: ホットリロードされ、`PUT /api/protocols` はここに保存し、最初の保存時に作成されます。指定しない場合、デコーダーはメモリ内にのみ存在します |
-| `--har` | *（なし）* | 終了時（`SIGTERM` / `SIGINT`）に、キャプチャした HTTP と WebSocket の通信をこの HAR ファイルに書き出します。`0600`。[CI とヘッドレスでの利用](08-headless.md)を参照 |
+| `--har` | *（なし）* | 終了時（`SIGTERM` / `SIGINT`。Windows では `Ctrl+C` またはコンソールを閉じたとき）に、キャプチャした HTTP と WebSocket の通信をこの HAR ファイルに書き出します。`0600`。[CI とヘッドレスでの利用](08-headless.md)を参照 |
 | `--addr-file` | *（なし）* | 待ち受け開始後、バインドしたアドレスと CA のパスを JSON で書き出します（`-`: stdout に 1 行）。終了時に削除されます。ポート `0` と組み合わせると便利です |
-| `--ephemeral-ca` | オフ | `--ca-dir` の代わりに、一時ディレクトリに新しい CA と API token を作り、終了時に削除します |
+| `--ephemeral-ca` | オフ | `--ca-dir` の代わりに、一時ディレクトリに新しい CA と API token を作り、終了時（強制終了された場合は次のインスタンスの起動時）に削除します |
 | `--summary` | オフ | 終了時に、ステータスごとの件数を stderr に表示します |
+| `--exit-on-stdin-close` | オフ | `run` のみ: 標準入力が終わりに達したとき、`SIGTERM` と同じようにきれいに停止します。インスタンスを起動したプログラムが、Windows でパイプを閉じて停止できるようにするためです（[Windows での停止](08-headless.md#windows-での停止)） |
 
 | コマンド | 用途 |
 | --- | --- |
