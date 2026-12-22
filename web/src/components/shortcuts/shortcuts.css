@@ -365,6 +365,10 @@
   line-height: 1.15;
   text-align: center;
   cursor: pointer;
+  /* a label longer than the tile (one long word or phrase in some
+     languages) still breaks rather than spilling into the next tile */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .sc-acts button:hover {
   border-color: var(--accent);

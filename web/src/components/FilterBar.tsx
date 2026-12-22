@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { modalOpen } from './shortcuts/keys';
 import {
   formatDuration,
@@ -9,6 +9,7 @@ import { useSearchHistory, type FilterQuery } from '../filterState';
 import { EXCHANGE_KINDS, type ExchangeKind } from '../types';
 import { kindLabel } from '../stream';
 import { PinButton } from './shortcuts/PinButton';
+import { rich, useT, type Key } from '../i18n';
 import './filterbar.css';
 
 interface Props {
@@ -21,17 +22,22 @@ interface Props {
 const METHOD_ORDER = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'CONNECT'];
 const STATUS_CLASSES = ['2xx', '3xx', '4xx', '5xx'];
 const TIME_PRESETS = [60, 300, 900, 3600, 86400];
-const STATE_CHIPS: { term: StateTerm; label: string; title: string }[] = [
-  { term: 'live', label: 'Live', title: 'In progress: pending, receiving or held' },
-  { term: 'held', label: 'Held', title: 'Paused at a breakpoint' },
-  { term: 'done', label: 'Done', title: 'Finished, with a response or an error' },
+const STATE_CHIPS: { term: StateTerm; label: Key; title: Key }[] = [
+  { term: 'live', label: 'filter.state.live', title: 'filter.state.live-title' },
+  { term: 'held', label: 'filter.state.held', title: 'filter.state.held-title' },
+  { term: 'done', label: 'filter.state.done', title: 'filter.state.done-title' },
 ];
-const KIND_TITLES: Record<ExchangeKind, string> = {
-  http: 'HTTP requests and responses',
-  ws: 'WebSockets, with their frames',
-  tcp: 'Raw TCP streams (SOCKS5 / CONNECT) and TLS passthrough',
-  udp: 'UDP datagrams (SOCKS5 UDP ASSOCIATE)',
+const KIND_TITLES: Record<ExchangeKind, Key> = {
+  http: 'filter.kind-title.http',
+  ws: 'filter.kind-title.ws',
+  tcp: 'filter.kind-title.tcp',
+  udp: 'filter.kind-title.udp',
 };
+// The syntax help's examples (query syntax: never translated).
+const SYNTAX_EXAMPLES = [
+  'kind:ws,tcp', 'host:*.api.dev,localhost:3000', 'method:POST,PUT', 'status:5xx,404,400-403', 'path:/users', 'type:json',
+  'state:live,held,done', 'is:error', 'has:body', 'last:5m', 'since:2026-12-12T21:00:00Z', 'until:…',
+];
 // Typing pauses this long before a query lands in the recent list.
 const RECENT_DELAY_MS = 1500;
 
@@ -51,6 +57,7 @@ function sortMethods(ms: Iterable<string>): string[] {
 // chips that read and write it. See src/filterQuery.ts for the syntax.
 export function FilterBar({ filter, methods, kinds = [], rail }: Props) {
   const { query, model, errors, setQuery, editModel: edit } = filter;
+  const { t, formatDate } = useT();
   const history = useSearchHistory();
   const [menuOpen, setMenuOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -59,16 +66,16 @@ export function FilterBar({ filter, methods, kinds = [], rail }: Props) {
   const { addRecent } = history;
   useEffect(() => {
     if (!query.trim() || errors.length) return;
-    const t = setTimeout(() => addRecent(query), RECENT_DELAY_MS);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => addRecent(query), RECENT_DELAY_MS);
+    return () => clearTimeout(timer);
   }, [query, errors.length, addRecent]);
 
   // "/" focuses the query, as in most search UIs.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
+      const el = e.target as HTMLElement | null;
       if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
       if (modalOpen()) return;
       e.preventDefault();
       inputRef.current?.focus();
@@ -95,7 +102,7 @@ export function FilterBar({ filter, methods, kinds = [], rail }: Props) {
             className="fb-query-input mono"
             type="search"
             spellCheck={false}
-            placeholder="Filter: host:*.api.dev status:5xx method:POST, or any text  ( / )"
+            placeholder={t('filter.query.placeholder')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -105,16 +112,16 @@ export function FilterBar({ filter, methods, kinds = [], rail }: Props) {
                 else e.currentTarget.blur();
               }
             }}
-            aria-label="Filter query"
+            aria-label={t('filter.query.aria')}
             aria-invalid={errors.length > 0}
           />
           <button
             className={`btn fb-menu-btn ${menuOpen ? 'on' : ''}`}
             onClick={() => setMenuOpen((o) => !o)}
-            title="Saved filters, recent searches and syntax"
+            title={t('filter.saved-button-title')}
             aria-expanded={menuOpen}
           >
-            ★ Saved
+            {t('filter.saved-button')}
           </button>
           {menuOpen && (
             <SearchMenu
@@ -130,8 +137,9 @@ export function FilterBar({ filter, methods, kinds = [], rail }: Props) {
         </div>
         {errors.length > 0 && (
           <span className="fb-errors" title={errors.map((e) => `${e.token}: ${e.message}`).join('\n')}>
-            ⚠ {errors[0].message}
-            {errors.length > 1 && ` (+${errors.length - 1} more)`} — ignored
+            {errors.length > 1
+              ? t('filter.errors.more', { message: errors[0].message, n: errors.length - 1 })
+              : t('filter.errors.one', { message: errors[0].message })}
           </span>
         )}
         {rail}
@@ -139,13 +147,13 @@ export function FilterBar({ filter, methods, kinds = [], rail }: Props) {
 
       <div className="fb-row fb-chips">
         {showKinds && (
-          <Group label="Kind">
+          <Group label={t('filter.group.kind')}>
             {kindChips.map((k) => (
               <Chip
                 key={k}
                 on={model.kind.includes(k)}
                 className={`kind-${k}`}
-                title={KIND_TITLES[k]}
+                title={t(KIND_TITLES[k])}
                 onClick={() => edit((x) => void (x.kind = toggle(x.kind, k)))}
               >
                 {kindLabel(k)}
@@ -153,7 +161,7 @@ export function FilterBar({ filter, methods, kinds = [], rail }: Props) {
             ))}
           </Group>
         )}
-        <Group label="Method">
+        <Group label={t('filter.group.method')}>
           {methodChips.map((m) => (
             <Chip
               key={m}
@@ -166,7 +174,7 @@ export function FilterBar({ filter, methods, kinds = [], rail }: Props) {
           ))}
         </Group>
 
-        <Group label="Status">
+        <Group label={t('filter.group.status')}>
           {STATUS_CLASSES.map((s) => (
             <Chip
               key={s}
@@ -178,14 +186,14 @@ export function FilterBar({ filter, methods, kinds = [], rail }: Props) {
             </Chip>
           ))}
           {exactStatus.map((s) => (
-            <Chip key={s} on onClick={() => edit((x) => void (x.status = x.status.filter((y) => y !== s)))} title="Remove">
+            <Chip key={s} on onClick={() => edit((x) => void (x.status = x.status.filter((y) => y !== s)))} title={t('filter.status.remove')}>
               {s} ×
             </Chip>
           ))}
           <StatusInput onAdd={(s) => edit((x) => void (x.status = x.status.includes(s) ? x.status : [...x.status, s]))} />
         </Group>
 
-        <Group label="Host">
+        <Group label={t('filter.group.host')}>
           <SyncedInput
             className="fb-text"
             placeholder="*.api.dev, localhost:3000"
@@ -202,16 +210,16 @@ export function FilterBar({ filter, methods, kinds = [], rail }: Props) {
               edit((x) => {
                 x.host = [...new Set(v.toLowerCase().split(',').map((p) => p.trim()).filter(Boolean))];
                 // This input now owns host: drop a broken host term it replaces.
-                x.invalid = x.invalid.filter((t) => !/^host:/i.test(t));
+                x.invalid = x.invalid.filter((term) => !/^host:/i.test(term));
               })
             }
           />
         </Group>
 
-        <Group label="Path">
+        <Group label={t('filter.group.path')}>
           <SyncedInput
             className="fb-text"
-            placeholder="contains…"
+            placeholder={t('filter.path.placeholder')}
             value={model.path_contains[0] ?? ''}
             canon={(v) => v.trim().toLowerCase()}
             onChange={(v) =>
@@ -224,47 +232,47 @@ export function FilterBar({ filter, methods, kinds = [], rail }: Props) {
           />
         </Group>
 
-        <Group label="Time">
+        <Group label={t('filter.group.time')}>
           <select
             className="fb-select"
             value={model.last_seconds}
             onChange={(e) => edit((x) => void (x.last_seconds = Number(e.target.value)))}
-            aria-label="Time window"
+            aria-label={t('filter.time.aria')}
           >
-            <option value={0}>Any time</option>
+            <option value={0}>{t('filter.time.any')}</option>
             {timeOptions.map((s) => (
               <option key={s} value={s}>
-                Last {formatDuration(s)}
+                {t('filter.time.last', { duration: formatDuration(s) })}
               </option>
             ))}
           </select>
           {model.since && (
-            <Chip on onClick={() => edit((x) => void (x.since = ''))} title={`since ${model.since} — remove`}>
-              since {shortTime(model.since)} ×
+            <Chip on onClick={() => edit((x) => void (x.since = ''))} title={t('filter.time.since-title', { time: model.since })}>
+              {t('filter.time.since', { time: shortTime(model.since, formatDate) })}
             </Chip>
           )}
           {model.until && (
-            <Chip on onClick={() => edit((x) => void (x.until = ''))} title={`until ${model.until} — remove`}>
-              until {shortTime(model.until)} ×
+            <Chip on onClick={() => edit((x) => void (x.until = ''))} title={t('filter.time.until-title', { time: model.until })}>
+              {t('filter.time.until', { time: shortTime(model.until, formatDate) })}
             </Chip>
           )}
         </Group>
 
-        <Group label="Show">
+        <Group label={t('filter.group.show')}>
           <Chip
             on={model.has_body}
             onClick={() => edit((x) => void (x.has_body = !x.has_body))}
-            title="Only exchanges with a captured response body"
+            title={t('filter.show.has-body-title')}
           >
-            Has body
+            {t('filter.show.has-body')}
           </Chip>
           <Chip
             on={model.errored_only}
             className="fb-chip-error"
             onClick={() => edit((x) => void (x.errored_only = !x.errored_only))}
-            title="Only exchanges whose upstream round trip failed"
+            title={t('filter.show.errors-title')}
           >
-            Errors only
+            {t('filter.show.errors')}
           </Chip>
           {STATE_CHIPS.map(({ term, label, title }) => (
             <Chip
@@ -272,9 +280,9 @@ export function FilterBar({ filter, methods, kinds = [], rail }: Props) {
               on={model.state.includes(term)}
               className={`fb-chip-${term}`}
               onClick={() => edit((x) => void (x.state = toggle(x.state, term)))}
-              title={title}
+              title={t(title)}
             >
-              {label}
+              {t(label)}
             </Chip>
           ))}
           {model.state
@@ -290,9 +298,11 @@ export function FilterBar({ filter, methods, kinds = [], rail }: Props) {
   );
 }
 
-function shortTime(rfc: string): string {
+// In the GUI's language, with the fields toLocaleString() shows.
+const SHORT_TIME: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' };
+function shortTime(rfc: string, formatDate: (d: Date, opts?: Intl.DateTimeFormatOptions) => string): string {
   const d = new Date(rfc);
-  return Number.isNaN(d.getTime()) ? rfc : d.toLocaleString();
+  return Number.isNaN(d.getTime()) ? rfc : formatDate(d, SHORT_TIME);
 }
 
 function Group({ label, children }: { label: string; children: ReactNode }) {
@@ -365,12 +375,13 @@ function SyncedInput({
 }
 
 function StatusInput({ onAdd }: { onAdd: (s: string) => void }) {
+  const { t } = useT();
   const [v, setV] = useState('');
   const [bad, setBad] = useState(false);
   const add = () => {
-    const t = v.trim().toLowerCase();
-    if (!t) return;
-    const { model, errors } = parseQuery(`status:${t}`);
+    const code = v.trim().toLowerCase();
+    if (!code) return;
+    const { model, errors } = parseQuery(`status:${code}`);
     if (errors.length || model.status.length !== 1) {
       setBad(true);
       return;
@@ -382,9 +393,10 @@ function StatusInput({ onAdd }: { onAdd: (s: string) => void }) {
     <input
       className={`fb-text fb-code ${bad ? 'bad' : ''}`}
       type="text"
-      placeholder="+ code"
-      title="Add an exact code (404) or a range (400-403), then Enter"
-      aria-label="Add status code"
+      placeholder={t('filter.status.add-placeholder')}
+      size={Math.max(6, [...t('filter.status.add-placeholder')].length + 1)}
+      title={t('filter.status.add-title')}
+      aria-label={t('filter.status.add-aria')}
       value={v}
       onChange={(e) => {
         setV(e.target.value);
@@ -407,13 +419,14 @@ function SearchMenu({
   onApply: (q: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useT();
   const ref = useRef<HTMLDivElement>(null);
   const [name, setName] = useState('');
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (ref.current && !ref.current.contains(t) && !(t as HTMLElement).closest?.('.fb-menu-btn')) onClose();
+      const target = e.target as Node;
+      if (ref.current && !ref.current.contains(target) && !(target as HTMLElement).closest?.('.fb-menu-btn')) onClose();
     };
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     document.addEventListener('mousedown', onDown);
@@ -432,38 +445,38 @@ function SearchMenu({
   };
 
   return (
-    <div className="fb-menu" ref={ref} role="dialog" aria-label="Saved filters">
+    <div className="fb-menu" ref={ref} role="dialog" aria-label={t('filter.menu.aria')}>
       <section>
-        <h4>Save current filter</h4>
+        <h4>{t('filter.menu.save-heading')}</h4>
         <div className="fb-save">
           <input
             className="fb-text"
-            placeholder={query.trim() ? 'Name' : 'Type a filter first'}
+            placeholder={query.trim() ? t('filter.menu.name-placeholder') : t('filter.menu.name-placeholder-empty')}
             disabled={!query.trim()}
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && save()}
-            aria-label="Saved filter name"
+            aria-label={t('filter.menu.name-aria')}
             autoFocus
           />
           <button className="btn" disabled={!canSave} onClick={save}>
-            Save
+            {t('filter.menu.save')}
           </button>
           <button
             className="btn"
             onClick={() => {
               void navigator.clipboard?.writeText(window.location.href).then(() => setCopied(true));
             }}
-            title="Copy a link to this view with the filter"
+            title={t('filter.menu.copy-link-title')}
           >
-            {copied ? 'Copied' : 'Copy link'}
+            {copied ? t('filter.menu.copied') : t('filter.menu.copy-link')}
           </button>
         </div>
       </section>
 
       <section>
-        <h4>Saved</h4>
-        {history.saved.length === 0 && <div className="fb-empty">No saved filters yet.</div>}
+        <h4>{t('filter.menu.saved-heading')}</h4>
+        {history.saved.length === 0 && <div className="fb-empty">{t('filter.menu.saved-empty')}</div>}
         {history.saved.map((s) => (
           <div key={s.name} className={`fb-item pin-host ${s.query === query.trim() ? 'current' : ''}`}>
             <button className="fb-item-main" onClick={() => onApply(s.query)} title={s.query}>
@@ -471,7 +484,7 @@ function SearchMenu({
               <span className="fb-item-query mono">{s.query}</span>
             </button>
             <PinButton action={{ type: 'apply-filter', name: s.name }} />
-            <button className="fb-item-x" onClick={() => history.remove(s.name)} title={`Delete "${s.name}"`} aria-label={`Delete saved filter "${s.name}"`}>
+            <button className="fb-item-x" onClick={() => history.remove(s.name)} title={t('filter.menu.delete-title', { name: s.name })} aria-label={t('filter.menu.delete-aria', { name: s.name })}>
               ×
             </button>
           </div>
@@ -480,14 +493,14 @@ function SearchMenu({
 
       <section>
         <h4>
-          Recent
+          {t('filter.menu.recent-heading')}
           {history.recent.length > 0 && (
             <button className="fb-link" onClick={history.clearRecent}>
-              clear
+              {t('filter.menu.recent-clear')}
             </button>
           )}
         </h4>
-        {history.recent.length === 0 && <div className="fb-empty">Searches you use show up here.</div>}
+        {history.recent.length === 0 && <div className="fb-empty">{t('filter.menu.recent-empty')}</div>}
         {history.recent.map((q) => (
           <div key={q} className={`fb-item ${q === query.trim() ? 'current' : ''}`}>
             <button className="fb-item-main" onClick={() => onApply(q)} title={q}>
@@ -498,12 +511,15 @@ function SearchMenu({
       </section>
 
       <section className="fb-help">
-        <h4>Syntax</h4>
-        <code>kind:ws,tcp</code> <code>host:*.api.dev,localhost:3000</code> <code>method:POST,PUT</code>{' '}
-        <code>status:5xx,404,400-403</code> <code>path:/users</code> <code>type:json</code>{' '}
-        <code>state:live,held,done</code> <code>is:error</code> <code>has:body</code> <code>last:5m</code>{' '}
-        <code>since:2026-12-12T21:00:00Z</code> <code>until:…</code>, plus bare words (host, path or status).
-        Commas mean OR; separate terms mean AND. Same field names as the MCP server's filters.
+        <h4>{t('filter.menu.syntax-heading')}</h4>
+        {rich(t('filter.menu.syntax-help'), {
+          examples: SYNTAX_EXAMPLES.map((ex, i) => (
+            <Fragment key={ex}>
+              {i > 0 && ' '}
+              <code>{ex}</code>
+            </Fragment>
+          )),
+        })}
       </section>
     </div>
   );

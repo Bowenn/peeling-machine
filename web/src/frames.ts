@@ -1,6 +1,7 @@
 // Pure helpers for decoded frames of a tcp stream (protocol decoders, see
 // docs/protocols.md): field values as text, one-line summaries, filtering.
 import { base64ToBytes } from './body';
+import { t } from './i18n';
 import { messagePreview, type DirFilter } from './stream';
 import type { DecodedField, DecodedFrame, DecodedStream } from './types';
 
@@ -16,10 +17,10 @@ export function fieldValueText(f: DecodedField, hexMax = HEX_MAX): string {
       return String(f.value);
     case 'bytes': {
       const b = base64ToBytes(typeof f.value === 'string' ? f.value : undefined);
-      if (b.length === 0) return '(empty)';
+      if (b.length === 0) return t('stream.field.empty');
       let hex = '';
       for (let i = 0; i < Math.min(b.length, hexMax); i++) hex += b[i].toString(16).padStart(2, '0');
-      return `0x${hex}${b.length > hexMax ? `… (${b.length} bytes)` : ''}`;
+      return b.length > hexMax ? t('stream.field.hex-cut', { hex, n: b.length }) : `0x${hex}`;
     }
     default:
       return JSON.stringify(f.value) ?? '';

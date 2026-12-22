@@ -5,8 +5,10 @@ import { useNow } from '../../useNow';
 import { JsonViewer } from '../viewers/JsonViewer';
 import { CopyButton, Msg, Section, SourceChip } from './Toolbox';
 import { REGISTERED, decodeJwt, extractToken, type ClaimRow, type DecodedJwt } from './jwt';
+import { dateLocale as locale } from './timestamp';
 import type { Toolbox } from './toolboxState';
 import { Icon } from '../../views/icons';
+import { rich, useT } from '../../i18n';
 
 const ALG_NAMES: Record<string, string> = {
   HS256: 'HMAC-SHA256',
@@ -23,25 +25,30 @@ const ALG_NAMES: Record<string, string> = {
 };
 
 export function JwtTool({ api }: { api: Toolbox }) {
+  const { t, lang } = useT();
   const st = api.state.jwt;
   // The status pill and relative times re-render every 30 s.
   const now = useNow(!!st.input, 30_000);
-  const r = useMemo(() => (st.input.trim() ? decodeJwt(st.input, now) : null), [st.input, now]);
+  // lang: errors, warnings and relative times are display text.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const r = useMemo(() => (st.input.trim() ? decodeJwt(st.input, now) : null), [st.input, now, lang]);
   const headerRef = useRef<HTMLDivElement>(null);
   const token = extractToken(st.input);
-  const stripped = /^\s*(authorization\s*:\s*)?bearer\s/i.test(st.input) ? 'Bearer removed' : undefined;
+  const stripped = /^\s*(authorization\s*:\s*)?bearer\s/i.test(st.input) ? t('toolbox.source.bearer-removed') : undefined;
   const source = st.source ? { ...st.source, note: st.source.note ?? stripped } : stripped ? { note: stripped } : undefined;
 
   return (
     <>
-      <Section label="Token" note={r && !r.ok && r.jwe ? '5 parts' : undefined}>
+      <Section label={t('toolbox.jwt.token')} note={r && !r.ok && r.jwe ? t('toolbox.jwt.five-parts') : undefined}>
         <TokenInput value={st.input} bad={!!r && !r.ok && !r.jwe} warn={!!r && ((!r.ok && !!r.jwe) || (r.ok && r.jwt.alg?.toLowerCase() === 'none'))} onChange={(input) => api.setJwt({ input, source: undefined })} />
         <div className="tb-meta">
-          {st.input ? <SourceChip source={source} /> : <span>Paste a token, a Bearer header or a cookie value.</span>}
+          {st.input ? <SourceChip source={source} /> : <span>{t('toolbox.jwt.paste-hint')}</span>}
           <span className="tb-sp" />
-          {st.input && <span>{token.length} chars</span>}
+          {st.input && <span>{t('toolbox.chars', { n: token.length })}</span>}
         </div>
-        {r && !r.ok && !r.jwe && !r.part && <Msg kind="err">Not a JWT: {r.error.replace(/^a JWT has /, 'expected ').replace('; this has', ', found')}.</Msg>}
+        {r && !r.ok && !r.jwe && !r.part && (
+          <Msg kind="err">{r.parts != null ? t('toolbox.jwt.not-jwt-parts', { n: r.parts }) : t('toolbox.jwt.not-jwt', { error: r.error })}</Msg>
+        )}
       </Section>
 
       {r && !r.ok && r.part && (
@@ -49,8 +56,7 @@ export function JwtTool({ api }: { api: Toolbox }) {
           <div className="tb-errband">
             <Icon name="alert" size={12} />
             <span>
-              <b>Part {r.part === 'header' ? 1 : r.part === 'payload' ? 2 : 3} ({r.part}) isn’t valid.</b> {r.error.replace(/^\w+: /, '')}
-              {r.part !== 'header' && '. The header (part 1) decodes fine.'}
+              <b>{t(`toolbox.jwt.bad-part.${r.part}`)}</b> {r.part !== 'header' ? t('toolbox.jwt.bad-part-detail-header-ok', { error: r.detail ?? r.error }) : r.detail ?? r.error}
             </span>
           </div>
         </Section>
@@ -61,7 +67,7 @@ export function JwtTool({ api }: { api: Toolbox }) {
           <div className="tb-warnband">
             <Icon name="lockOpen" size={12} />
             <span>
-              <b>Encrypted token (JWE):</b> the payload can’t be read without the key. Only the protected header is shown.
+              {rich(t('toolbox.jwt.jwe-band'), { title: <b>{t('toolbox.jwt.jwe-title')}</b> })}
             </span>
           </div>
           {r.jwe.header && (
@@ -81,8 +87,11 @@ export function JwtTool({ api }: { api: Toolbox }) {
       {!st.input && (
         <Section label="">
           <div className="tb-obody dim tb-empty">
-            Header, payload and claims appear here. <span className="tb-jh">Header</span>, <span className="tb-jp">payload</span> and{' '}
-            <span className="tb-js">signature</span> keep one colour each.
+            {rich(t('toolbox.jwt.empty'), {
+              header: <span className="tb-jh">{t('toolbox.jwt.empty-header')}</span>,
+              payload: <span className="tb-jp">{t('toolbox.jwt.empty-payload')}</span>,
+              signature: <span className="tb-js">{t('toolbox.jwt.empty-signature')}</span>,
+            })}
           </div>
         </Section>
       )}
@@ -91,34 +100,36 @@ export function JwtTool({ api }: { api: Toolbox }) {
 }
 
 function Decoded({ jwt, now, headerRef }: { jwt: DecodedJwt; now: number; headerRef: React.RefObject<HTMLDivElement | null> }) {
+  const { t, lang } = useT();
   const exp = jwt.claims.find((c) => c.name === 'exp')?.date;
   const nbf = jwt.claims.find((c) => c.name === 'nbf')?.date ?? jwt.claims.find((c) => c.name === 'iat')?.date;
   const pill =
     jwt.status === 'expired' ? (
       <span className="tb-pill r">
         <i />
-        Expired · {exp?.relative}
+        {t('toolbox.jwt.status.expired', { when: exp?.relative ?? '' })}
       </span>
     ) : jwt.status === 'not-yet-valid' ? (
       <span className="tb-pill y">
         <i />
-        Not yet valid · starts {nbf?.relative}
+        {t('toolbox.jwt.status.not-yet-valid', { when: nbf?.relative ?? '' })}
       </span>
     ) : jwt.status === 'active' ? (
       <span className="tb-pill g">
         <i />
-        Active · expires {exp?.relative}
+        {t('toolbox.jwt.status.active', { when: exp?.relative ?? '' })}
       </span>
     ) : (
       <span className="tb-pill d">
         <i />
-        No expiry
+        {t('toolbox.jwt.status.no-expiry')}
       </span>
     );
   const none = jwt.alg?.toLowerCase() === 'none';
   const claims = jwt.claims.filter((c) => REGISTERED.has(c.name));
-  const zone = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(new Date(now)).find((p) => p.type === 'timeZoneName')?.value;
-  const otherWarnings = jwt.warnings.filter((w) => !w.startsWith('alg "none"'));
+  const zone = new Intl.DateTimeFormat(locale(lang), { timeZoneName: 'short' }).formatToParts(new Date(now)).find((p) => p.type === 'timeZoneName')?.value;
+  const algNone = t('toolbox.jwt.warn.alg-none');
+  const otherWarnings = jwt.warnings.filter((w) => w !== algNone);
 
   return (
     <>
@@ -127,7 +138,7 @@ function Decoded({ jwt, now, headerRef }: { jwt: DecodedJwt; now: number; header
           <div className="tb-warnband tb-mb8">
             <Icon name="tri" size={12} />
             <span>
-              <b>alg: none.</b> This token has no signature, so anyone can write one. A server should never accept it.
+              {rich(t('toolbox.jwt.alg-none-band'), { title: <b>alg: none.</b> })}
             </span>
           </div>
         )}
@@ -153,16 +164,14 @@ function Decoded({ jwt, now, headerRef }: { jwt: DecodedJwt; now: number; header
           )}
           <span className="tb-sp" />
           <button type="button" className="tb-link" onClick={() => headerRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>
-            header, signature ↓
+            {t('toolbox.jwt.jump-header')}
           </button>
         </div>
         {jwt.status === 'not-yet-valid' && (
-          <div className="tb-hint">Your clock says {new Date(now).toLocaleTimeString()}. Clock skew between machines can cause this.</div>
+          <div className="tb-hint">{t('toolbox.jwt.clock-skew', { time: new Date(now).toLocaleTimeString() })}</div>
         )}
         {jwt.status === 'no-expiry' && typeof jwt.payload === 'object' && (
-          <div className="tb-hint">
-            No <code>exp</code> claim: this token never expires on its own.
-          </div>
+          <div className="tb-hint">{rich(t('toolbox.jwt.no-exp'), { exp: <code>exp</code> })}</div>
         )}
         {otherWarnings.map((w) => (
           <Msg key={w} kind="warn">
@@ -172,13 +181,13 @@ function Decoded({ jwt, now, headerRef }: { jwt: DecodedJwt; now: number; header
       </Section>
 
       {claims.length > 0 && (
-        <Section label="Claims" note={`${zone ?? 'local'} · hover a time for UTC`}>
+        <Section label={t('toolbox.jwt.claims')} note={t('toolbox.jwt.claims-note', { zone: zone ?? t('toolbox.jwt.local') })}>
           <table className="tb-ct">
             <thead>
               <tr>
-                <th>Claim</th>
-                <th>Value</th>
-                <th className="rt">When</th>
+                <th>{t('toolbox.jwt.col.claim')}</th>
+                <th>{t('toolbox.jwt.col.value')}</th>
+                <th className="rt">{t('toolbox.jwt.col.when')}</th>
               </tr>
             </thead>
             <tbody>
@@ -191,8 +200,8 @@ function Decoded({ jwt, now, headerRef }: { jwt: DecodedJwt; now: number; header
       )}
 
       <Section
-        label="Payload"
-        note={<CopyButton text={jwt.payloadText} label="Copy payload" />}
+        label={t('toolbox.jwt.payload')}
+        note={<CopyButton text={jwt.payloadText} label={t('toolbox.jwt.copy-payload')} />}
       >
         <div className="tb-out">
           <div className="tb-obody tb-json">{typeof jwt.payload === 'string' ? jwt.payload : <JsonViewer text={jwt.payloadText} bare />}</div>
@@ -200,7 +209,7 @@ function Decoded({ jwt, now, headerRef }: { jwt: DecodedJwt; now: number; header
       </Section>
 
       <div ref={headerRef}>
-        <Section label="Header" note={<CopyButton text={JSON.stringify(jwt.header, null, 2)} label="Copy header" />}>
+        <Section label={t('toolbox.jwt.header')} note={<CopyButton text={JSON.stringify(jwt.header, null, 2)} label={t('toolbox.jwt.copy-header')} />}>
           <div className="tb-out">
             <div className="tb-obody tb-json">
               <JsonViewer text={JSON.stringify(jwt.header)} bare />
@@ -209,7 +218,7 @@ function Decoded({ jwt, now, headerRef }: { jwt: DecodedJwt; now: number; header
         </Section>
       </div>
 
-      <Section label="Signature" note={jwt.signature.b64 ? <CopyButton text={jwt.signature.b64} label="Copy signature" /> : undefined}>
+      <Section label={t('toolbox.jwt.signature')} note={jwt.signature.b64 ? <CopyButton text={jwt.signature.b64} label={t('toolbox.jwt.copy-signature')} /> : undefined}>
         <div className="tb-row tb-wrap">
           <span className="tb-mchip">
             <span className="tb-d">alg</span>
@@ -217,22 +226,23 @@ function Decoded({ jwt, now, headerRef }: { jwt: DecodedJwt; now: number; header
             {jwt.alg && ALG_NAMES[jwt.alg] ? ` (${ALG_NAMES[jwt.alg]})` : ''}
           </span>
           <span className="tb-mchip">
-            <span className="tb-d">length</span>
-            {jwt.signature.bytes} bytes
+            <span className="tb-d">{t('toolbox.jwt.length')}</span>
+            {t('toolbox.jwt.bytes', { n: jwt.signature.bytes })}
           </span>
           <span className="tb-pill d">
             <i />
-            Not verified
+            {t('toolbox.jwt.not-verified')}
           </span>
         </div>
         {jwt.signature.b64 && <div className="tb-sigbox tb-mt8 tb-js">{jwt.signature.b64}</div>}
-        <div className="tb-hint">The key isn’t known here, so the signature is shown, never checked.</div>
+        <div className="tb-hint">{t('toolbox.jwt.signature-hint')}</div>
       </Section>
     </>
   );
 }
 
 function ClaimTr({ c, now }: { c: ClaimRow; now: number }) {
+  const { lang } = useT();
   if (!c.date) {
     return (
       <tr>
@@ -246,7 +256,7 @@ function ClaimTr({ c, now }: { c: ClaimRow; now: number }) {
     );
   }
   const d = new Date(c.date.ms);
-  const local = d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  const local = d.toLocaleString(locale(lang), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
   const future = c.date.ms > now;
   const tone = c.name === 'exp' ? (future ? 'g' : 'r') : c.name === 'nbf' && future ? 'y' : '';
   return (
@@ -265,6 +275,7 @@ function ClaimTr({ c, now }: { c: ClaimRow; now: number }) {
 // A textarea over a coloured copy of its text: header orange, payload
 // purple, signature blue. The two layers share font, padding and wrapping.
 function TokenInput({ value, onChange, bad, warn }: { value: string; onChange: (v: string) => void; bad: boolean; warn: boolean }) {
+  const { t } = useT();
   const back = useRef<HTMLDivElement>(null);
   const parts = value.split('.');
   const colors = ['tb-jh', 'tb-jp', 'tb-js', 'tb-jp', 'tb-js'];
@@ -288,7 +299,7 @@ function TokenInput({ value, onChange, bad, warn }: { value: string; onChange: (
         onScroll={(e) => {
           if (back.current) back.current.scrollTop = e.currentTarget.scrollTop;
         }}
-        aria-label="JWT"
+        aria-label={t('toolbox.jwt.input-label')}
       />
     </div>
   );

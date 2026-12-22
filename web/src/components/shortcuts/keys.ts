@@ -2,6 +2,7 @@
 // from KeyboardEvent.code (Option on macOS changes .key, not .code), the
 // rules for which combos are allowed, and conflict checks against the GUI's
 // own keys, the browser's and other shortcuts.
+import { t, type Key } from '../../i18n';
 
 export interface KeyLike {
   key: string;
@@ -108,20 +109,20 @@ export function isMac(platform = typeof navigator === 'undefined' ? '' : navigat
 
 // The GUI's own keys. Global ones fire anywhere outside text fields; view
 // ones only while that view has focus, but a global shortcut would still
-// take them away.
-export const APP_KEYS: { combo: Combo; what: string }[] = [
-  { combo: 'Slash', what: 'focuses the filter' },
-  { combo: 'Escape', what: 'clears the filter, closes dialogs, deselects' },
-  { combo: 'Digit1', what: 'switches to the List view' },
-  { combo: 'Digit2', what: 'switches to the Timeline view' },
-  { combo: 'Digit3', what: 'switches to the Domains view' },
-  { combo: 'KeyT', what: 'toggles the Tools drawer' },
-  { combo: 'KeyD', what: 'starts a diff of the selected exchange' },
-  { combo: 'Shift+Slash', what: 'opens the keyboard shortcuts sheet' },
-  { combo: 'Ctrl+Enter', what: 'sends in the replay and edit dialogs' },
-  { combo: 'Meta+Enter', what: 'sends in the replay and edit dialogs' },
+// take them away. what is the catalog key of "{combo} <what it does>".
+export const APP_KEYS: { combo: Combo; what: Key }[] = [
+  { combo: 'Slash', what: 'shortcuts.appkey.filter' },
+  { combo: 'Escape', what: 'shortcuts.appkey.escape' },
+  { combo: 'Digit1', what: 'shortcuts.appkey.list' },
+  { combo: 'Digit2', what: 'shortcuts.appkey.timeline' },
+  { combo: 'Digit3', what: 'shortcuts.appkey.domains' },
+  { combo: 'KeyT', what: 'shortcuts.appkey.tools' },
+  { combo: 'KeyD', what: 'shortcuts.appkey.diff' },
+  { combo: 'Shift+Slash', what: 'shortcuts.appkey.cheat' },
+  { combo: 'Ctrl+Enter', what: 'shortcuts.appkey.send' },
+  { combo: 'Meta+Enter', what: 'shortcuts.appkey.send' },
   ...['Equal', 'Shift+Equal', 'Minus', 'Shift+Minus', 'Digit0', 'KeyF', 'Shift+KeyF', 'KeyR', 'Shift+KeyR', 'KeyZ', 'Shift+KeyZ', 'BracketLeft', 'BracketRight', 'Alt+ArrowLeft', 'Alt+ArrowRight', 'Alt+Home'].map(
-    (combo) => ({ combo, what: 'is used by the Timeline view' }),
+    (combo): { combo: Combo; what: Key } => ({ combo, what: 'shortcuts.appkey.timeline-view' }),
   ),
 ];
 
@@ -167,45 +168,45 @@ export function checkCombo(combo: Combo, shortcuts: Bound[], selfId?: string, ma
   if (!norm || !p) return { kind: 'malformed' };
 
   const app = APP_KEYS.find((k) => k.combo === norm);
-  if (app) return { kind: 'app', message: `${formatCombo(norm, mac)} ${app.what}` };
+  if (app) return { kind: 'app', message: t(app.what, { combo: formatCombo(norm, mac) }) };
   if (BROWSER_KEYS.has(norm) || (!mac && BROWSER_KEYS_NOT_MAC.has(norm))) {
-    return { kind: 'browser', message: `${formatCombo(norm, mac)} is reserved by the browser` };
+    return { kind: 'browser', message: t('shortcuts.combo.browser-reserved', { combo: formatCombo(norm, mac) }) };
   }
   if (!BINDABLE.test(p.code)) {
-    return { kind: 'unbindable', message: 'use a letter, a digit, punctuation or F1–F12' };
+    return { kind: 'unbindable', message: t('shortcuts.combo.unbindable') };
   }
 
   const m = p.mods;
   const fkey = /^F\d+$/.test(p.code);
   const alt = mac ? '⌥' : 'Alt';
-  const allowedText = `Allowed: ${alt} key, ${mac ? '⇧⌥' : 'Shift+Alt+'} key, ${mac ? '⌃⇧' : 'Ctrl+Shift+'} key, F2 F4 F8 F9.`;
-  if (m.has('Meta')) return { kind: 'browser', message: `${mac ? '⌘' : 'Meta'} shortcuts belong to the browser and the OS` };
+  const allowedText = t('shortcuts.combo.allowed', { alt, shiftAlt: mac ? '⇧⌥' : 'Shift+Alt+', ctrlShift: mac ? '⌃⇧' : 'Ctrl+Shift+' });
+  if (m.has('Meta')) return { kind: 'browser', message: t('shortcuts.combo.meta', { meta: mac ? '⌘' : 'Meta' }) };
   if (fkey) {
-    if (!FREE_FKEYS.has(p.code)) return { kind: 'browser', message: `${p.code} is reserved by the browser` };
-    if (m.size) return { kind: 'unbindable', message: `use ${p.code} alone` };
+    if (!FREE_FKEYS.has(p.code)) return { kind: 'browser', message: t('shortcuts.combo.browser-reserved', { combo: p.code }) };
+    if (m.size) return { kind: 'unbindable', message: t('shortcuts.combo.fkey-alone', { key: p.code }) };
     return checkDuplicate(norm, shortcuts, selfId);
   }
   if (m.has('Ctrl') && m.has('Alt')) {
-    return { kind: 'unbindable', message: `${mac ? '⌃⌥' : 'Ctrl+Alt'} types characters on many keyboards. ${allowedText}` };
+    return { kind: 'unbindable', message: t('shortcuts.combo.ctrl-alt', { combo: mac ? '⌃⌥' : 'Ctrl+Alt', allowed: allowedText }) };
   }
   if (m.has('Ctrl') && !m.has('Shift')) {
-    return { kind: 'browser', message: 'Ctrl shortcuts belong to the browser: add Shift' };
+    return { kind: 'browser', message: t('shortcuts.combo.ctrl') };
   }
   if (!m.size || (m.size === 1 && m.has('Shift'))) {
     return {
       kind: 'needs-modifier',
-      message: `Add a modifier. Single keys fire too easily while reading, and the Timeline uses many. ${allowedText}`,
+      message: t('shortcuts.combo.needs-modifier', { allowed: allowedText }),
     };
   }
   if (m.has('Shift') && !/^(Key[A-Z]|Digit\d)$/.test(p.code)) {
-    return { kind: 'unbindable', message: 'with Shift, use a letter or a digit' };
+    return { kind: 'unbindable', message: t('shortcuts.combo.shift') };
   }
   return checkDuplicate(norm, shortcuts, selfId);
 }
 
 function checkDuplicate(norm: Combo, shortcuts: Bound[], selfId?: string): ComboProblem | null {
   const dup = shortcuts.find((s) => s.id !== selfId && s.key && normalizeCombo(s.key) === norm);
-  if (dup) return { kind: 'duplicate', message: `already used by “${dup.label}”`, shortcutId: dup.id };
+  if (dup) return { kind: 'duplicate', message: t('shortcuts.combo.duplicate', { label: dup.label }), shortcutId: dup.id };
   return null;
 }
 

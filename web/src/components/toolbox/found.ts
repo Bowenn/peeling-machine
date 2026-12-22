@@ -3,6 +3,7 @@
 // query string and JSON bodies. Pure; the drawer lists them and a click
 // loads one into its tool.
 import { base64ToBytes, utf8Tolerant } from '../../body';
+import { t as tr } from '../../i18n';
 import type { DecodedExchange, Exchange, HeaderPair } from '../../types';
 import { detect, type Codec } from './codec';
 import { extractToken, looksLikeJwt } from './jwt';
@@ -103,7 +104,7 @@ function fromBody(ex: Exchange | DecodedExchange, which: 'req' | 'resp', out: Fo
       /* not JSON */
     }
   } else if (which === 'req' && /^[^=&\s]+=[^&\s]*(&[^=&\s]+=[^&\s]*)*$/.test(t) && /%[0-9a-fA-F]{2}|\+/.test(t)) {
-    out.push({ tool: 'codec', where, path: 'form body', value: t, codec: 'url-form' });
+    out.push({ tool: 'codec', where, path: tr('toolbox.found.form-body'), value: t, codec: 'url-form' });
   }
 }
 
@@ -114,7 +115,7 @@ export function findValues(ex: Exchange | DecodedExchange): FoundValue[] {
   fromHeaders(ex.req_headers, 'request', all);
   const q = ex.path.indexOf('?');
   if (q >= 0 && /%[0-9a-fA-F]{2}|\+/.test(ex.path.slice(q + 1))) {
-    all.push({ tool: 'codec', where: 'request', path: 'query string', value: ex.path.slice(q + 1), codec: 'url' });
+    all.push({ tool: 'codec', where: 'request', path: tr('toolbox.found.query-string'), value: ex.path.slice(q + 1), codec: 'url' });
   }
   fromBody(ex, 'req', all);
   fromHeaders(ex.resp_headers, 'response', all);

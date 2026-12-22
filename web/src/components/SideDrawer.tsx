@@ -3,6 +3,7 @@
 // showing pulses the Breakpoints count once; it never switches tabs.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../views/icons';
+import { useT } from '../i18n';
 
 export type DrawerTab = 'breakpoints' | 'tools';
 
@@ -21,6 +22,7 @@ export function SideDrawer({
   breakpoints: ReactNode;
   tools: ReactNode;
 }) {
+  const { t } = useT();
   const [pulse, setPulse] = useState(0);
   const prev = useRef(heldCount);
   useEffect(() => {
@@ -32,22 +34,22 @@ export function SideDrawer({
   // field blurs first).
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
-    const t = e.target as HTMLElement;
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) {
-      t.blur();
+    const el = e.target as HTMLElement;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) {
+      el.blur();
       e.preventDefault();
       return;
     }
-    if (t.closest('.modal-backdrop, [role="menu"], [role="dialog"]')) return;
+    if (el.closest('.modal-backdrop, [role="menu"], [role="dialog"]')) return;
     onClose();
   };
 
   return (
-    <aside className="side-drawer" aria-label="Side drawer" onKeyDown={onKeyDown}>
+    <aside className="side-drawer" aria-label={t('drawer.label')} onKeyDown={onKeyDown}>
       <div className="sd-head" role="tablist">
         <button type="button" role="tab" aria-selected={tab === 'breakpoints'} className={tab === 'breakpoints' ? 'sd-tab on' : 'sd-tab'} onClick={() => onTab('breakpoints')}>
           <Icon name="pause" size={12} />
-          Breakpoints
+          {t('drawer.breakpoints')}
           {heldCount > 0 && (
             <span key={pulse} className={pulse ? 'sd-nb pulse' : 'sd-nb'}>
               {heldCount}
@@ -56,9 +58,9 @@ export function SideDrawer({
         </button>
         <button type="button" role="tab" aria-selected={tab === 'tools'} className={tab === 'tools' ? 'sd-tab on' : 'sd-tab'} onClick={() => onTab('tools')}>
           <Icon name="wrench" size={12} />
-          Tools
+          {t('drawer.tools')}
         </button>
-        <button type="button" className="sd-x" onClick={onClose} title="Close (Esc)" aria-label="Close drawer">
+        <button type="button" className="sd-x" onClick={onClose} title={t('drawer.close-title')} aria-label={t('drawer.close-label')}>
           <Icon name="x" size={12} />
         </button>
       </div>

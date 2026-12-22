@@ -136,7 +136,10 @@
   border-color: var(--accent);
 }
 .fb-code {
-  width: 62px;
+  /* as wide as its placeholder in the GUI's language (size attribute) */
+  width: auto;
+  min-width: 62px;
+  field-sizing: content;
 }
 .fb-code.bad {
   border-color: var(--red);

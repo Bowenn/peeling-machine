@@ -3,6 +3,7 @@ import { useRef, type ReactNode } from 'react';
 import type { ViewName } from './exchange';
 import { DEFAULT_SPLIT, useSplit, type SplitKey } from './persist';
 import { useMedia, useSize } from './hooks';
+import { useT } from '../i18n';
 
 export const MIN_VIEW_W = 420;
 export const MIN_DETAIL_W = 360;
@@ -25,6 +26,7 @@ export function MainSplit({
   drawer?: ReactNode;
   drawerOpen?: boolean;
 }) {
+  const { t } = useT();
   const wide = useMedia('(min-width: 1200px)');
   const [ratio, setRatio] = useSplit(view);
   const [ref, size, el] = useSize<HTMLDivElement>();
@@ -42,7 +44,7 @@ export function MainSplit({
           className="view-grip"
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize view column"
+          aria-label={t('views.split.resize')}
           aria-valuenow={Math.round(r * 100)}
           tabIndex={0}
           onPointerDown={(ev) => {

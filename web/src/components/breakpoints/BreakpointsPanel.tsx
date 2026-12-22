@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { PinButton } from '../shortcuts/PinButton';
 import type { BreakpointRule, Exchange, HoldPhase } from '../../types';
 import { addBreakpoint, deleteBreakpoint, listBreakpoints, updateBreakpoint } from '../../api';
+import { useT, type I18n } from '../../i18n';
 
 interface Props {
   selected?: Exchange; // offered as a template for a new rule
@@ -25,12 +26,13 @@ function hostname(hostport: string): string {
   }
 }
 
-function describeRule(r: BreakpointRule): string {
-  return [r.method || 'any method', r.host || 'any host', r.path || '/*'].join('  ');
+function describeRule(r: BreakpointRule, t: I18n['t']): string {
+  return [r.method || t('breakpoints.rule.any-method'), r.host || t('breakpoints.rule.any-host'), r.path || '/*'].join('  ');
 }
 
 // Breakpoint rules: add, toggle, delete. First enabled match wins.
 export function BreakpointsPanel({ selected }: Props) {
+  const { t } = useT();
   const [rules, setRules] = useState<BreakpointRule[]>([]);
   const [defaultTimeout, setDefaultTimeout] = useState(0);
   const [draft, setDraft] = useState<Draft>(EMPTY);
@@ -87,13 +89,13 @@ export function BreakpointsPanel({ selected }: Props) {
         }}
       >
         <div className="bp-form-row">
-          <select value={draft.phase} onChange={(e) => set({ phase: e.target.value as HoldPhase })} aria-label="Phase">
-            <option value="request">Request (before upstream)</option>
-            <option value="response">Response (before client)</option>
+          <select value={draft.phase} onChange={(e) => set({ phase: e.target.value as HoldPhase })} aria-label={t('breakpoints.form.phase')}>
+            <option value="request">{t('breakpoints.form.request')}</option>
+            <option value="response">{t('breakpoints.form.response')}</option>
           </select>
           <input
             className="bp-method"
-            placeholder="Method"
+            placeholder={t('breakpoints.form.method')}
             value={draft.method}
             onChange={(e) => set({ method: e.target.value })}
             spellCheck={false}
@@ -101,7 +103,7 @@ export function BreakpointsPanel({ selected }: Props) {
           <input
             className="bp-timeout"
             placeholder={`${Math.round(defaultTimeout / 1000)}s`}
-            title="Auto-release after this many seconds (empty = server default)"
+            title={t('breakpoints.form.timeout-title')}
             value={draft.timeoutSecs}
             onChange={(e) => set({ timeoutSecs: e.target.value.replace(/[^\d.]/g, '') })}
             inputMode="decimal"
@@ -109,13 +111,13 @@ export function BreakpointsPanel({ selected }: Props) {
         </div>
         <div className="bp-form-row">
           <input
-            placeholder="Host glob, e.g. *.example.com"
+            placeholder={t('breakpoints.form.host')}
             value={draft.host}
             onChange={(e) => set({ host: e.target.value })}
             spellCheck={false}
           />
           <input
-            placeholder="Path glob, e.g. /api/*"
+            placeholder={t('breakpoints.form.path')}
             value={draft.path}
             onChange={(e) => set({ path: e.target.value })}
             spellCheck={false}
@@ -123,13 +125,13 @@ export function BreakpointsPanel({ selected }: Props) {
         </div>
         <div className="bp-form-row">
           <button type="submit" className="btn btn-small btn-primary">
-            + Add breakpoint
+            {t('breakpoints.form.add')}
           </button>
           {selected && (
             <button
               type="button"
               className="btn btn-small"
-              title="Fill host, path and method from the selected request"
+              title={t('breakpoints.form.from-selected-title')}
               onClick={() =>
                 set({
                   host: hostname(selected.host),
@@ -138,7 +140,7 @@ export function BreakpointsPanel({ selected }: Props) {
                 })
               }
             >
-              From selected
+              {t('breakpoints.form.from-selected')}
             </button>
           )}
         </div>
@@ -147,7 +149,7 @@ export function BreakpointsPanel({ selected }: Props) {
       {error && <div className="error-box">{error}</div>}
 
       {rules.length === 0 ? (
-        <div className="dim bp-empty">No breakpoints.</div>
+        <div className="dim bp-empty">{t('breakpoints.list.empty')}</div>
       ) : (
         <ul className="bp-list">
           {rules.map((r) => (
@@ -156,18 +158,20 @@ export function BreakpointsPanel({ selected }: Props) {
                 type="checkbox"
                 checked={r.enabled}
                 onChange={() => void act(() => updateBreakpoint({ ...r, enabled: !r.enabled }))}
-                title={r.enabled ? 'Disable' : 'Enable'}
-                aria-label={`Breakpoint ${describeRule(r)} enabled`}
+                title={r.enabled ? t('breakpoints.rule.disable') : t('breakpoints.rule.enable')}
+                aria-label={t('breakpoints.rule.enabled-aria', { rule: describeRule(r, t) })}
               />
-              <span className={`hq-phase hq-phase-${r.phase}`}>{r.phase === 'request' ? 'REQ' : 'RESP'}</span>
-              <span className="bp-desc mono" title={describeRule(r)}>
-                {describeRule(r)}
+              <span className={`hq-phase hq-phase-${r.phase}`}>
+                {r.phase === 'request' ? t('breakpoints.phase.req') : t('breakpoints.phase.resp')}
+              </span>
+              <span className="bp-desc mono" title={describeRule(r, t)}>
+                {describeRule(r, t)}
               </span>
               <span className="dim bp-to">
                 {r.timeout_ms ? `${r.timeout_ms / 1000}s` : `${Math.round(defaultTimeout / 1000)}s`}
               </span>
               <PinButton action={{ type: 'toggle-breakpoint', ruleId: r.id }} />
-              <button className="icon-btn" title="Delete" aria-label="Delete breakpoint" onClick={() => void act(() => deleteBreakpoint(r.id))}>
+              <button className="icon-btn" title={t('breakpoints.rule.delete')} aria-label={t('breakpoints.rule.delete-aria')} onClick={() => void act(() => deleteBreakpoint(r.id))}>
                 ×
               </button>
             </li>

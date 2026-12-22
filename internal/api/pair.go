@@ -183,6 +183,7 @@ type pairChoice struct {
 }
 
 type pairData struct {
+	L                    pageLang
 	APIOnLAN, ProxyOnLAN bool
 	APIAddr, ProxyAddr   string // as configured
 	APIPort, ProxyPort   string
@@ -240,6 +241,7 @@ func (s *Server) pairChoices(api, prx bind) ([]pairChoice, error) {
 func (s *Server) pairPage(w http.ResponseWriter, r *http.Request) {
 	api, prx := parseBind(s.Addr), parseBind(s.ProxyAddr)
 	d := pairData{
+		L:           s.pageLang(r, "/pair", "pair.title"),
 		APIOnLAN:    api.onLAN(),
 		ProxyOnLAN:  prx.onLAN(),
 		APIAddr:     s.Addr,
@@ -260,6 +262,7 @@ func (s *Server) pairPage(w http.ResponseWriter, r *http.Request) {
 			if c.Host == want {
 				sel = i
 			}
+			choices[i].Href = "/pair?" + d.L.withLang(url.Values{"ip": {c.Host}}).Encode()
 		}
 		if len(choices) > 0 {
 			choices[sel].Selected = true
@@ -277,6 +280,7 @@ func (s *Server) pairPage(w http.ResponseWriter, r *http.Request) {
 }
 
 type setupData struct {
+	L           pageLang
 	ProxyOnLAN  bool
 	ProxyHost   string
 	ProxyPort   string
@@ -289,6 +293,7 @@ type setupData struct {
 func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
 	prx := parseBind(s.ProxyAddr)
 	d := setupData{
+		L:           s.pageLang(r, "/setup", "setup.title"),
 		ProxyOnLAN:  prx.onLAN(),
 		ProxyHost:   prx.host,
 		ProxyPort:   prx.portOr("8080"),
@@ -301,7 +306,8 @@ func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // renderPage writes a pairing page with headers that keep it out of caches
-// and frames: it is rendered per request from live settings.
+// and frames: it is rendered per request from live settings and the
+// browser's language.
 func renderPage(w http.ResponseWriter, t *template.Template, data any) {
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {
@@ -309,6 +315,7 @@ func renderPage(w http.ResponseWriter, t *template.Template, data any) {
 		return
 	}
 	h := w.Header()
+	h.Add("Vary", "Accept-Language")
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
