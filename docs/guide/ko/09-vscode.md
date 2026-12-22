@@ -1,8 +1,8 @@
 # VS Code
 
-<!-- i18n-source: docs/guide/en/09-vscode.md sha256:21bed7bda650 -->
+<!-- i18n-source: docs/guide/en/09-vscode.md sha256:af50a5b983c3 -->
 > [!NOTE]
-> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/09-vscode.md](../en/09-vscode.md) (버전 `21bed7bda650`, 2026-12-21).
+> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/09-vscode.md](../en/09-vscode.md) (버전 `af50a5b983c3`, 2026-12-21).
 
 VS Code용 Peeling Machine 확장은 인스턴스를 시작하거나 실행 중인 인스턴스에 연결하고, 그 요청을 자체 보기에 나열하고 필터링하며, 요청을 열고 재전송하고, 브라우저에서 GUI를 열고, CA를 신뢰하도록 설정한 채로 디버그 세션과 새 터미널이 프록시를 경유하게 할 수 있습니다. 모든 설정과 보안 세부 사항을 담은 확장 자체의 레퍼런스는 [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md)입니다.
 
@@ -26,7 +26,7 @@ code --install-extension peeling-machine.vsix
 3. 기본 주소 `127.0.0.1:8080` / `127.0.0.1:9090`의 인스턴스(`peelingMachine.attachDefault`, 기본적으로 켜짐)
 4. 그 밖의 경우에는 비어 있는 loopback 포트에서 `peeling-machine run`에 `peelingMachine.extraArgs`(예: `["--store=sqlite"]`)를 더해 새로 시작합니다. 그 출력은 **Peeling Machine** 출력 채널로 갑니다.
 
-**중지**는 확장이 시작한 인스턴스에 `SIGTERM`을 보내므로 인스턴스가 깔끔하게 종료됩니다. 진행 중인 요청은 끝까지 처리되고 `--har` 파일이 기록됩니다. VS Code 밖에서 시작한 인스턴스는 연결만 끊기고 계속 실행됩니다. Windows에서는 중지가 프로세스를 강제 종료하므로 종료 시 HAR이 기록되지 않습니다. 필요하면 먼저 GUI에서 내보내세요.
+**중지**는 확장이 시작한 인스턴스에 `SIGTERM`을 보내므로 인스턴스가 깔끔하게 종료됩니다. 진행 중인 요청은 끝까지 처리되고 `--har` 파일이 기록됩니다. VS Code 밖에서 시작한 인스턴스는 연결만 끊기고 계속 실행됩니다. `SIGTERM`이 없는 Windows에서는 확장이 인스턴스를 `--exit-on-stdin-close`로 시작하고, 중지는 인스턴스의 입력을 닫아 똑같이 깔끔하게 종료합니다. 다른 VS Code 창이 시작한 인스턴스는 Windows에서 여전히 강제 종료되며 HAR이 기록되지 않습니다. 그 창에서 중지하거나, 먼저 GUI에서 HAR을 내보내세요.
 
 `peelingMachine.autoStart`는 VS Code가 시작될 때 시작하거나 연결합니다. 상태 표시줄에는 프록시 포트와 요청 수가 표시됩니다.
 

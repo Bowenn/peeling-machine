@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -93,6 +94,13 @@ func TestInstanceFreePortsAddrFileEphemeralCA(t *testing.T) {
 	}
 	if info, _ := os.Stat(a.CADir); info.Mode().Perm() != 0o700 {
 		t.Fatalf("ephemeral CA dir mode %v", info.Mode())
+	}
+	// The owner file marks the directory as ours, alive, to other instances.
+	if b, err := os.ReadFile(filepath.Join(a.CADir, ownerFile)); err != nil || strings.TrimSpace(string(b)) != strconv.Itoa(os.Getpid()) {
+		t.Fatalf("owner file %q %v", b, err)
+	}
+	if n := sweepEphemeral(filepath.Dir(a.CADir), quietLogger()); n != 0 || !exists(a.CADir) {
+		t.Fatal("a running instance's directory was swept")
 	}
 	// The API answers on its free port; the proxy forwards on its own.
 	resp, err := http.Get(a.APIURL + "/api/health")

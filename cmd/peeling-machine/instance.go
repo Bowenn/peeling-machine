@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/bowen/peeling-machine/internal/api"
 	"github.com/bowen/peeling-machine/internal/breakpoint"
@@ -76,7 +77,7 @@ func proxyFlags(fs *flag.FlagSet, cfg *config.Config) {
 
 // headlessFlags defines the options shared by run and record.
 func headlessFlags(fs *flag.FlagSet, o *headlessOpts) {
-	fs.StringVar(&o.harPath, "har", o.harPath, "write the captured HTTP and WebSocket exchanges to this HAR file on exit (0600; tcp / udp are left out)")
+	fs.StringVar(&o.harPath, "har", o.harPath, "write the captured HTTP and WebSocket exchanges to this HAR file on exit (0600 on Unix; on Windows it inherits the folder's permissions; tcp / udp are left out)")
 	fs.StringVar(&o.addrFile, "addr-file", o.addrFile, "once listening, write the bound addresses and CA paths to this file as JSON (removed on exit); useful with port 0")
 	fs.BoolVar(&o.ephemeralCA, "ephemeral-ca", o.ephemeralCA, "use a new CA (and API token) in a temporary directory, removed on exit, instead of --ca-dir")
 	fs.BoolVar(&o.summary, "summary", o.summary, "print counts by status to stderr on exit")
@@ -128,19 +129,23 @@ func startInstance(cfg config.Config, o headlessOpts, logger *slog.Logger) (in *
 		}
 	}()
 
+	// Ephemeral CA directories of instances that were killed outright.
+	sweepEphemeral(os.TempDir(), logger)
 	if o.ephemeralCA {
 		if cfg.Store == "sqlite" && cfg.StorePath == "" {
 			return in, errors.New("--ephemeral-ca removes its directory on exit, and with it the default --store-path: give --store-path to keep the database")
 		}
-		dir, err := os.MkdirTemp("", "peeling-machine-ca-*") // 0700
+		dir, release, err := makeEphemeralDir("")
 		if err != nil {
 			return in, fmt.Errorf("ephemeral ca: %w", err)
 		}
+		// Closers run last first: the owner file is unlocked and closed
+		// (Windows can't delete an open file) before the removal.
 		in.closers = append(in.closers, func() {
 			if err := os.RemoveAll(dir); err != nil {
 				logger.Warn("removing the ephemeral CA", "dir", dir, "err", err)
 			}
-		})
+		}, release)
 		in.cfg.CADir = dir
 	}
 
@@ -235,12 +240,17 @@ func startInstance(cfg config.Config, o headlessOpts, logger *slog.Logger) (in *
 		in.api.Protocols = protocols
 	}
 
-	bundle, base, err := proxyenv.WriteBundle(in.cfg.CADir, in.ca.CertPEM, os.Environ())
+	bd, err := proxyenv.WriteBundle(in.cfg.CADir, in.ca.CertPEM, os.Environ())
 	if err != nil {
 		return in, fmt.Errorf("ca bundle: %w", err)
 	}
-	if base == "" {
-		logger.Warn("no system root certificates found: " + bundle + " holds only the proxy's CA, so SSL_CERT_FILE and the like trust nothing else")
+	bundle := bd.Path
+	if bd.Base == "" {
+		msg := "no system root certificates found: " + bundle + " holds only the proxy's CA, so SSL_CERT_FILE and the like trust nothing else"
+		if bd.StoreErr != nil {
+			msg += " (certificate store: " + bd.StoreErr.Error() + ")"
+		}
+		logger.Warn(msg)
 	}
 	in.addrs = proxyenv.NewAddrs(in.cfg.ProxyAddr, in.cfg.APIAddr, in.cfg.CADir, in.ca.CertPath(), bundle, api.TokenPath(in.cfg.CADir))
 
@@ -299,14 +309,18 @@ func (in *instance) serve(stdout io.Writer) (<-chan error, error) {
 // stop shuts the servers down (in-flight exchanges finish or are recorded
 // as cut), writes the HAR and the summary, then closes the store and
 // removes what the instance created. It returns the HAR's error.
-func (in *instance) stop() error {
+func (in *instance) stop() error { return in.stopWithin(defaultShutdownBudget) }
+
+// stopWithin is stop with the servers' shutdown budget (shorter when
+// Windows is closing the console).
+func (in *instance) stopWithin(budget time.Duration) error {
 	servers := []interface {
 		Shutdown(ctx context.Context) error
 	}{in.proxy}
 	if in.api != nil {
 		servers = append(servers, in.api)
 	}
-	shutdown(servers...)
+	shutdown(budget, servers...)
 	// Serve may never have run on a listener (a startup error); closing a
 	// served one again is harmless.
 	in.proxyLn.Close()

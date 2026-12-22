@@ -1,8 +1,8 @@
 # Seguridad y solución de problemas
 
-<!-- i18n-source: docs/guide/en/11-security.md sha256:eaacb9f53050 -->
+<!-- i18n-source: docs/guide/en/11-security.md sha256:3aa88b07e3a7 -->
 > [!NOTE]
-> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/11-security.md](../en/11-security.md) (versión `eaacb9f53050`, 2026-12-21).
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/11-security.md](../en/11-security.md) (versión `3aa88b07e3a7`, 2026-12-21).
 
 Peeling Machine descifra tráfico, así que lo que crea (la CA raíz, el token de la API, una base de datos de capturas) es sensible. Este capítulo explica qué permite cada cosa, cómo se protege la API, qué expone abrirla a tu red y cómo resolver los problemas más frecuentes.
 
@@ -18,7 +18,8 @@ La CA raíz de Peeling Machine es una **primitiva de ataque**. Cualquier disposi
 ## Archivos que contienen tráfico
 
 - **La base de datos de capturas es tráfico descifrado.** Con `--store=sqlite`, cada solicitud y respuesta capturada (cuerpos hasta `--body-cap`, incluidas cookies y encabezados `Authorization`) se escribe en texto plano en `~/.peeling-machine/captures.db` y se conserva hasta que la retención la elimina (una semana por defecto). El archivo (y sus acompañantes `-wal` / `-shm`) se crea con `0600`, y una carpeta que él crea, con `0700`; una carpeta existente como `/tmp` se deja como está, así que pon `--store-path` en una privada. Elimina el archivo (o presiona **Borrar**) cuando termines, y no lo pongas en carpetas sincronizadas o respaldadas que no controles. No está cifrado.
-- **Los archivos HAR** (`--har`, **⤓ HAR**) contienen el mismo tráfico descifrado. `--har` los escribe con `0600`.
+- **Los archivos HAR** (`--har`, **⤓ HAR**) contienen el mismo tráfico descifrado. `--har` los escribe con `0600`; en Windows, donde ese modo no existe, el archivo hereda los permisos de la carpeta en la que se escribe, así que guárdalo en una carpeta que solo tú puedas leer (tu perfil de usuario lo es).
+- **Un directorio de CA efímera** (`--ephemeral-ca`: `peeling-machine-ca-*` en la carpeta temporal del sistema, `0700`) contiene la clave de CA y el token de la API de esa instancia. Se elimina al salir; cuando el proceso se terminó de golpe (`kill -9`; en Windows `Stop-Process`, `taskkill /F` o el Administrador de tareas), lo elimina la siguiente instancia que se inicie. Un directorio sin un archivo `owner.lock` se deja como está, con una línea de log que lo nombra.
 
 ## Acceso a la API
 
@@ -64,8 +65,19 @@ Muchos runtimes no usan el almacén del sistema o no leen las variables del prox
 - **Python** (`requests`, `httpx`, `pip`) lee `REQUESTS_CA_BUNDLE` / `SSL_CERT_FILE`.
 - **Go y .NET en macOS y Windows** solo usan el almacén del sistema; Go nunca enruta `localhost` por el proxy.
 - **Java** no lee ni las variables del proxy ni los archivos PEM; necesita `-Dhttps.proxyHost` y un almacén de confianza.
+- **`curl.exe` en Windows** necesita `--ssl-no-revoke` ([más abajo](#windows-curlexe-falla-con-el-código-de-salida-60)).
 
 `peeling-machine env` (o `record`) establece todo lo que se puede con variables; el resto está en [`docs/ci.md`](../../ci.md#runtimes-that-need-more).
+
+### Windows: `curl.exe` falla con el código de salida 60
+
+El `curl.exe` integrado en Windows usa Schannel, que además comprueba la revocación y falla (`CRYPT_E_NO_REVOCATION_CHECK`, código de salida 60) porque los certificados del proxy no incluyen información de revocación. Pasa `--ssl-no-revoke`:
+
+```powershell
+curl.exe --ssl-no-revoke -x http://127.0.0.1:8080 https://example.com/
+```
+
+Un curl compilado con OpenSSL (Git for Windows, MSYS2) no comprueba la revocación y lee `CURL_CA_BUNDLE`, que `peeling-machine env` establece.
 
 ### macOS: `Error: -25294` al importar la CA
 
