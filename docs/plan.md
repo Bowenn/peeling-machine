@@ -65,7 +65,7 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 17 | ✅ **B6** Multilingual: English, Simplified Chinese, Japanese, Korean, Spanish; outside languages via `--locales`; user guide | Developers in Asia and Latin America; decided 2026-12-21 |
 | 18 | ✅ **A8** Connection robustness: idle timeouts, UDP association cap, client-gone inside tunnels | Phone pairing (B5) makes LAN use easy, where these gaps matter; scheduled 2026-12-21 |
 | 19 | ✅ **C4** Releases: versioned binaries with the GUI built in | Building from source (Go + Node + pnpm) is the only install path; unblocks a Marketplace extension and a published image; scheduled 2026-12-21 |
-| 20 | **C4b** Windows fixes before the first release | Found testing the v0.1.0 draft on Windows 11 (bb-asus); the user chose to fix first, then release (2026-12-21) |
+| 20 | ✅ **C4b** Windows fixes before the first release | Found testing the v0.1.0 draft on Windows 11 (bb-asus); the user chose to fix first, then release (2026-12-21) |
 | — | **A7** Packet-level capture | Separate program; unscheduled |
 
 ---
@@ -466,6 +466,9 @@ Ubuntu, which passed everything) found:
   certificates for lack of revocation info: examples and troubleshooting say
   `--ssl-no-revoke` (all five languages).
 - Then re-test on Windows and release.
+- Shipped in PR #43, re-tested on Windows 11 and WSL 2 Ubuntu (all passed;
+  Ctrl+C not automated). Left: a killed instance's `--addr-file` can be
+  stale (documented: check `pid` or dial before trusting it).
 
 ## Follow-ups from shipped items
 
@@ -622,3 +625,4 @@ a local, untracked walkthrough in Chinese, excluded from git).
 | B6 — Multilingual | PRs #31 (`e99a3e8`), #32 (`778f7cd`), #33 (`4b2c1e9`), #35 (`1c1e906`), #36 (`14df452`) | English, Simplified Chinese, Japanese, Korean, Spanish (Claude translates, English authoritative, declared on every translation). #31: user guide `docs/guide/en/` (12 chapters), README trimmed to an overview. #32: `internal/i18n` (embedded JSON catalogs with `source` hashes, matching, plurals), GUI `t()` + language menu, multilingual `/pair` / `/setup` / token page. #33: VS Code extension via `package.nls` + `l10n` with a hash check. #35: README and guide in four languages, `TestTranslatedDocs`, `i18n-status`. #36: outside languages in `--locales` (hot-reloaded, merged key by key), `GET /api/locales[/{code}]`, `peeling-machine locales template|check|list`, `docs/i18n.md`. Design and plans in `docs/superpowers/`. |
 | A8 — Connection robustness | PR #40 (`ffd0f0b`) | Holds, rewrite delays and throttles notice a client leaving inside CONNECT tunnels and SOCKS5 (a 1-byte background read, handed back to the next read), so a gone client's held request never goes upstream; `--keepalive-timeout` (5 min, between requests, also on the plain path) and `--stream-idle-timeout` (1 h, raw TCP / passthrough / WebSocket / 101 with no bytes either way), one timer + atomic timestamp per connection, `0` disables; `--max-udp-associations` (32, global, SOCKS5 reply `0x01` past it). |
 | C4 — Releases | PR #41 (`4ec9957`) | `peeling-machine version` / `--version` (ldflags, else build info, else `dev`); `.goreleaser.yaml` (GUI built once via `pnpm --dir web`, `CGO_ENABLED=0` darwin / linux / windows × amd64 / arm64, archives with LICENSE + README + `THIRD_PARTY_NOTICES.txt`, `checksums.txt`, draft release); `.github/workflows/release.yml` on `v*` tags only (vet + test, latest stable Go, `contents: write`); `scripts/` notice generator; install-from-release docs in five languages. |
+| C4b — Windows fixes | PR #43 (`c032678`) | CA bundle includes the Windows root stores (Trusted Root + Third-Party Root, minus distrusted / non-TLS); ephemeral CA dirs carry a locked `owner.lock` and a start sweeps dirs whose owner died (real dirs only, regular owner files owned by the user, no FIFOs / symlinks); `record` stops cleanly on console close; `run --exit-on-stdin-close`, used by the VS Code extension's Stop on Windows; docs: `curl.exe --ssl-no-revoke`, the clean stop on Windows, stale address files, HAR permissions on Windows (five languages). |
