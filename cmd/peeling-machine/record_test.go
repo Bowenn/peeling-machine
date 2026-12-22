@@ -44,7 +44,14 @@ func TestMain(m *testing.M) {
 //	wait  GET PM_URLS, print "ready", wait for SIGTERM / SIGINT, GET
 //	      PM_LAST_URL, exit 7
 //	env   print the proxy and CA variables as JSON
+//	linger  print "ready", ignore SIGTERM / SIGINT, sleep 30 s, exit 0
 func helper(mode string) int {
+	if mode == "linger" {
+		signal.Ignore(syscall.SIGTERM, syscall.SIGINT)
+		fmt.Println("ready")
+		time.Sleep(30 * time.Second)
+		return 0
+	}
 	if mode == "env" {
 		m := map[string]string{}
 		for _, n := range proxyenv.Names() {
@@ -301,6 +308,39 @@ func TestRecordForwardsSignals(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A console close on Windows (SIGTERM there) leaves about 5 s: record waits
+// only briefly for its command, which got the same event, then kills it
+// and still writes the HAR.
+func TestRecordConsoleCloseKillsLingeringCommand(t *testing.T) {
+	cmd := helperCommand(t, "linger", nil)
+	opts := recordConfig(t)
+	opts.ephemeralCA = true
+	stdoutR, stdoutW := io.Pipe()
+	sigs := make(chan os.Signal, 1)
+	rio := testIO(stdoutW, io.Discard, sigs)
+	rio.consoleClosing = func(s os.Signal) bool { return s == syscall.SIGTERM }
+	codeCh := make(chan int, 1)
+	start := time.Now()
+	go func() {
+		codeCh <- record(freeConfig(t), opts, cmd, rio)
+		stdoutW.Close()
+	}()
+	sc := bufio.NewScanner(stdoutR)
+	for sc.Scan() {
+		if sc.Text() == "ready" {
+			sigs <- syscall.SIGTERM
+		}
+	}
+	code := <-codeCh
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("record took %v", d)
+	}
+	if code == 0 {
+		t.Fatal("a killed command exited 0")
+	}
+	readHAR(t, opts.harPath)
 }
 
 // The command sees the proxy, the CA (an ephemeral one here, removed

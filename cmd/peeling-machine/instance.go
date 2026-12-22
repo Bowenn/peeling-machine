@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/bowen/peeling-machine/internal/api"
 	"github.com/bowen/peeling-machine/internal/breakpoint"
@@ -308,14 +309,18 @@ func (in *instance) serve(stdout io.Writer) (<-chan error, error) {
 // stop shuts the servers down (in-flight exchanges finish or are recorded
 // as cut), writes the HAR and the summary, then closes the store and
 // removes what the instance created. It returns the HAR's error.
-func (in *instance) stop() error {
+func (in *instance) stop() error { return in.stopWithin(defaultShutdownBudget) }
+
+// stopWithin is stop with the servers' shutdown budget (shorter when
+// Windows is closing the console).
+func (in *instance) stopWithin(budget time.Duration) error {
 	servers := []interface {
 		Shutdown(ctx context.Context) error
 	}{in.proxy}
 	if in.api != nil {
 		servers = append(servers, in.api)
 	}
-	shutdown(servers...)
+	shutdown(budget, servers...)
 	// Serve may never have run on a listener (a startup error); closing a
 	// served one again is harmless.
 	in.proxyLn.Close()

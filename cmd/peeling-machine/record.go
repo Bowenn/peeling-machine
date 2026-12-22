@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
+	"time"
 
 	"github.com/bowen/peeling-machine/internal/config"
 	"github.com/bowen/peeling-machine/internal/proxyenv"
@@ -29,6 +31,9 @@ type recordIO struct {
 	stdin          io.Reader
 	stdout, stderr io.Writer
 	notify         func(chan<- os.Signal) (stop func())
+	// consoleClosing reports a signal after which Windows ends record
+	// shortly (a console close); nil: none does.
+	consoleClosing func(os.Signal) bool
 }
 
 func osRecordIO() recordIO {
@@ -38,6 +43,7 @@ func osRecordIO() recordIO {
 			signal.Notify(ch, forwardedSignals...)
 			return func() { signal.Stop(ch) }
 		},
+		consoleClosing: func(sig os.Signal) bool { return consoleClosing(runtime.GOOS, sig) },
 	}
 }
 
@@ -138,6 +144,8 @@ func record(cfg config.Config, opts recordOpts, command []string, rio recordIO) 
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	var serverErr error
+	budget := defaultShutdownBudget
+	var killer *time.Timer
 wait:
 	for {
 		select {
@@ -145,6 +153,14 @@ wait:
 			break wait
 		case sig := <-sigCh:
 			forwardSignal(cmd.Process, sig)
+			if rio.consoleClosing != nil && rio.consoleClosing(sig) && killer == nil {
+				// Windows ends record about 5 s from now: the command got
+				// the same event, and gets a moment to exit on its own.
+				logger.Info("the console is closing: stopping", "command_grace", consoleCloseWait)
+				budget = consoleCloseBudget
+				p := cmd.Process
+				killer = time.AfterFunc(consoleCloseWait, func() { _ = p.Kill() })
+			}
 		case serverErr = <-errCh:
 			// The command keeps running (its requests now fail); its exit
 			// still decides when record ends.
@@ -152,8 +168,11 @@ wait:
 			errCh = nil
 		}
 	}
+	if killer != nil {
+		killer.Stop()
+	}
 	code := exitCode(cmd.ProcessState)
-	harErr := in.stop()
+	harErr := in.stopWithin(budget)
 	if code == 0 && (harErr != nil || serverErr != nil) {
 		return exitRecordFailed
 	}
