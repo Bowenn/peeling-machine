@@ -79,7 +79,11 @@ cat ~/.peeling-machine/api-token   # same thing
   same path without the `token` parameter (cleaned; a path that starts with
   `//` goes to `/`, so the link can't redirect off the site). A wrong token gets the `401` page
   again. `peeling-machine api url` prints this link, and startup prints one
-  per LAN address when the API is bound beyond loopback.
+  per LAN address when the API is bound beyond loopback. The `401` page is in
+  the language the [pairing pages](#page-language) would use (`Vary:
+  Accept-Language`); when `?lang=` chose it, its form carries `lang` as a
+  hidden field, and the redirect keeps every parameter but `token` (so
+  `/pair?token=…&ip=…&lang=ko` lands on `/pair?ip=…&lang=ko`).
 - `/assets/*` (hashed build output) is never gated, and neither is
   `GET /setup`, the phone's side of
   [pairing](#phone-pairing-get-pair-get-setup) (it sets no cookie). Every
@@ -953,6 +957,24 @@ set. Both answer `200` with:
 - `Cache-Control: no-store`
 - `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
 - `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`
+- `Vary: Accept-Language`
+
+<a id="page-language"></a>**Language.** Both pages (and the "Token
+required" page) are in English, Simplified Chinese, Japanese, Korean or
+Spanish (B6; catalogs in `internal/i18n/locales`, English authoritative):
+
+- `?lang=<code>` (`en`, `zh-CN`, `ja`, `ko`, `es`; case and region are
+  matched, so `zh-cn` or `es-MX` work) picks one. A value that is not one of
+  the available languages, or longer than 35 bytes, is ignored and never
+  echoed.
+- Otherwise the best match for `Accept-Language`; Traditional Chinese
+  (`zh-TW`, `zh-HK`, `zh-Hant`) gets Simplified Chinese. Otherwise English.
+- `<html lang>` names the language. A switch at the bottom links every
+  language with `?lang=`, keeping the page's other parameters (`ip`) except
+  `token`. While `?lang=` chose the language, `/pair`'s address links keep
+  it. The GUI's **Pair phone** link passes the GUI's language.
+
+Commands, flags, paths and the `WARN:` lines stay as the CLI prints them.
 
 **`GET /pair`** is for the computer running Peeling Machine and follows the
 GUI rule: free from loopback (a navigation sets the session cookie), the
