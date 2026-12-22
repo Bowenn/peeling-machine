@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { copyText } from './copy';
 import { TimestampValue } from '../toolbox/InContext';
+import { useT } from '../../i18n';
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
@@ -57,6 +58,7 @@ function valueClass(v: Json): string {
 
 // bare: no search / expand toolbar (the toolbox's output boxes).
 export function JsonViewer({ text, bare = false }: { text: string; bare?: boolean }) {
+  const { t } = useT();
   const parsed = useMemo(() => {
     try {
       return { ok: true as const, nodes: flatten(JSON.parse(text) as Json) };
@@ -68,7 +70,7 @@ export function JsonViewer({ text, bare = false }: { text: string; bare?: boolea
   if (!parsed.ok) {
     return (
       <div>
-        <div className="viewer-notice">Not valid JSON ({parsed.error}). Showing as text.</div>
+        <div className="viewer-notice">{t('viewer.json.invalid', { error: parsed.error })}</div>
         <pre className="body-pre">{text}</pre>
       </div>
     );
@@ -77,11 +79,12 @@ export function JsonViewer({ text, bare = false }: { text: string; bare?: boolea
 }
 
 function JsonTree({ nodes, bare }: { nodes: Node[]; bare: boolean }) {
+  const { t } = useT();
   // Paths toggled away from the default (expanded when depth < DEFAULT_DEPTH).
   const [toggled, setToggled] = useState<Set<string>>(() => new Set());
   const [allMode, setAllMode] = useState<'default' | 'expanded' | 'collapsed'>('default');
   const [query, setQuery] = useState('');
-  const [copied, setCopied] = useState<string | null>(null);
+  const [copied, setCopied] = useState<'path' | 'value' | null>(null);
 
   const byPath = useMemo(() => new Map(nodes.map((n) => [n.path, n])), [nodes]);
 
@@ -141,7 +144,7 @@ function JsonTree({ nodes, bare }: { nodes: Node[]; bare: boolean }) {
     setToggled(new Set());
   };
 
-  const copy = async (what: string, value: string) => {
+  const copy = async (what: 'path' | 'value', value: string) => {
     if (await copyText(value)) {
       setCopied(what);
       setTimeout(() => setCopied((c) => (c === what ? null : c)), 1200);
@@ -153,23 +156,23 @@ function JsonTree({ nodes, bare }: { nodes: Node[]; bare: boolean }) {
       {!bare && <div className="viewer-toolbar">
         <input
           className="viewer-search"
-          placeholder="Search keys and values…"
+          placeholder={t('viewer.json.search')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
         {search && (
           <span className="dim">
-            {search.matches.size} match{search.matches.size === 1 ? '' : 'es'}
+            {t('viewer.json.matches', { n: search.matches.size })}
           </span>
         )}
         <span className="spacer" />
         <button className="btn btn-small" onClick={() => setAll('expanded')}>
-          Expand all
+          {t('viewer.json.expand-all')}
         </button>
         <button className="btn btn-small" onClick={() => setAll('collapsed')}>
-          Collapse all
+          {t('viewer.json.collapse-all')}
         </button>
-        {copied && <span className="copied">Copied {copied}</span>}
+        {copied && <span className="copied">{t(copied === 'path' ? 'viewer.json.copied-path' : 'viewer.json.copied-value')}</span>}
       </div>}
       <div className="json-tree mono">
         {visible.map((n) => {
@@ -178,7 +181,7 @@ function JsonTree({ nodes, bare }: { nodes: Node[]; bare: boolean }) {
           return (
             <div key={n.path} className={`jrow ${hit ? 'jrow-hit' : ''}`} style={{ paddingLeft: n.depth * 16 + 4 }}>
               {n.container ? (
-                <button className="jtoggle" onClick={() => toggle(n.path)} aria-label={expanded ? 'Collapse' : 'Expand'}>
+                <button className="jtoggle" onClick={() => toggle(n.path)} aria-label={expanded ? t('viewer.json.collapse') : t('viewer.json.expand')}>
                   {expanded ? '▾' : '▸'}
                 </button>
               ) : (
@@ -190,7 +193,7 @@ function JsonTree({ nodes, bare }: { nodes: Node[]; bare: boolean }) {
                 <span className="jsummary" onClick={() => toggle(n.path)}>
                   {n.container === 'array' ? `[${expanded ? '' : '…'}]` : `{${expanded ? '' : '…'}}`}{' '}
                   <span className="dim">
-                    {n.size} {n.container === 'array' ? (n.size === 1 ? 'item' : 'items') : n.size === 1 ? 'key' : 'keys'}
+                    {n.container === 'array' ? t('viewer.json.items', { n: n.size }) : t('viewer.json.keys', { n: n.size })}
                   </span>
                 </span>
               ) : (
@@ -200,7 +203,7 @@ function JsonTree({ nodes, bare }: { nodes: Node[]; bare: boolean }) {
               )}
               <span className="jactions">
                 <button className="link-btn" onClick={() => copy('path', n.path)} title={n.path}>
-                  copy path
+                  {t('viewer.json.copy-path')}
                 </button>
                 <button
                   className="link-btn"
@@ -211,14 +214,14 @@ function JsonTree({ nodes, bare }: { nodes: Node[]; bare: boolean }) {
                     )
                   }
                 >
-                  copy value
+                  {t('viewer.json.copy-value')}
                 </button>
               </span>
             </div>
           );
         })}
         {visible.length >= MAX_ROWS && (
-          <div className="viewer-notice">Showing the first {MAX_ROWS} rows. Collapse nodes or search to narrow.</div>
+          <div className="viewer-notice">{t('viewer.json.row-cap', { n: MAX_ROWS })}</div>
         )}
       </div>
     </div>

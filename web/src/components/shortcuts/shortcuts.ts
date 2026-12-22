@@ -2,6 +2,7 @@
 // persisted config (localStorage pm.shortcuts, versioned), each button's
 // state against what the GUI knows, and running an action through injected
 // calls, so all of it is testable without the DOM or the API.
+import { t as tr } from '../../i18n';
 import type { BreakpointRule } from '../../types';
 import { normalizeCombo, type Combo } from './keys';
 
@@ -32,6 +33,9 @@ export const MAX_SHORTCUTS = 12;
 export const MAX_LABEL = 40;
 
 // ---------- the action registry ----------
+// label is also the stored label of a button saved without one, so it
+// stays English here; the editor shows the action names and hints through
+// the catalog (shortcuts.action.*).
 
 export interface ActionInfo {
   type: ActionType;
@@ -88,30 +92,31 @@ export function shortcutState(s: Shortcut, ctx: ShortcutContext): ShortcutState 
   const a = s.action;
   switch (a.type) {
     case 'replay-selected':
-      return ctx.selectedId == null ? { disabled: 'select an exchange first' } : { target: `#${ctx.selectedId}` };
+      return ctx.selectedId == null ? { disabled: tr('shortcuts.state.select-first') } : { target: `#${ctx.selectedId}` };
     case 'clear':
       return {};
     case 'apply-filter': {
       const f = ctx.savedFilters.find((x) => x.name === a.name);
-      if (!f) return { broken: `saved filter “${a.name}” no longer exists` };
+      if (!f) return { broken: tr('shortcuts.state.filter-gone', { name: a.name }) };
       return { on: !!ctx.query.trim() && sameQuery(f.query, ctx.query), target: f.query };
     }
     case 'toggle-throttle': {
-      if (!ctx.throttles) return { disabled: 'loading rules…' };
+      if (!ctx.throttles) return { disabled: tr('shortcuts.state.loading-rules') };
       const t = ctx.throttles.find((x) => x.id === a.profile);
-      if (!t) return { broken: `throttle profile “${a.profile}” no longer exists` };
+      if (!t) return { broken: tr('shortcuts.state.throttle-gone', { profile: a.profile }) };
       return { on: t.on, target: t.name };
     }
     case 'toggle-breakpoint': {
-      if (!ctx.breakpoints) return { disabled: 'loading breakpoints…' };
+      if (!ctx.breakpoints) return { disabled: tr('shortcuts.state.loading-breakpoints') };
       const r = ctx.breakpoints.find((x) => x.id === a.ruleId);
-      if (!r) return { broken: `breakpoint #${a.ruleId} no longer exists` };
+      if (!r) return { broken: tr('shortcuts.state.breakpoint-gone', { id: a.ruleId }) };
       return { on: r.enabled, target: describeBreakpoint(r) };
     }
   }
 }
 
-// The label a new button gets from its target.
+// The label a new button gets from its target. It is saved with the
+// button, so it stays English (the user can rename it).
 export function defaultLabel(a: ShortcutAction, ctx: Pick<ShortcutContext, 'throttles' | 'breakpoints'>): string {
   switch (a.type) {
     case 'replay-selected':
@@ -285,7 +290,7 @@ export function newId(): string {
 
 export function upsertShortcut(c: ShortcutConfig, s: Shortcut): ShortcutConfig {
   const i = c.shortcuts.findIndex((x) => x.id === s.id);
-  if (i < 0 && c.shortcuts.length >= MAX_SHORTCUTS) throw new Error(`at most ${MAX_SHORTCUTS} shortcut buttons`);
+  if (i < 0 && c.shortcuts.length >= MAX_SHORTCUTS) throw new Error(tr('shortcuts.error.max', { n: MAX_SHORTCUTS }));
   const clean: Shortcut = { ...s, label: s.label.trim().slice(0, MAX_LABEL) || actionInfo(s.action.type).label };
   if (!clean.key) delete clean.key;
   // A key moved to this button leaves the one that had it.

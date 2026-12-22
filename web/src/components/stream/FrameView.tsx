@@ -5,6 +5,7 @@ import { fieldValueText, frameSummary, visibleFrames } from '../../frames';
 import { formatOffset, windowRange, type DirFilter } from '../../stream';
 import type { DecodedField, DecodedFrame, DecodedStream } from '../../types';
 import { BodyViewer } from '../viewers/BodyViewer';
+import { useT } from '../../i18n';
 
 const ROW_H = 24;
 
@@ -21,6 +22,7 @@ interface Props {
 // error and the bytes; an incomplete one (stream open, ended or capture
 // cut) is dimmed.
 export function FrameView({ decoded, dir, live, startedAt }: Props) {
+  const { t } = useT();
   const frames = decoded.frames;
   const [selected, setSelected] = useState<number | null>(null);
   const rows = useMemo(() => visibleFrames(frames, dir), [frames, dir]);
@@ -65,11 +67,11 @@ export function FrameView({ decoded, dir, live, startedAt }: Props) {
   return (
     <>
       {decoded.frames_truncated && (
-        <div className="viewer-notice warn st-notice">Only the first {frames.length} frames were decoded.</div>
+        <div className="viewer-notice warn st-notice">{t('stream.frames.truncated', { n: frames.length })}</div>
       )}
-      <div className="st-list notype" ref={listRef} onScroll={onScroll} tabIndex={0} onKeyDown={onKeyDown} aria-label="Frames">
+      <div className="st-list notype" ref={listRef} onScroll={onScroll} tabIndex={0} onKeyDown={onKeyDown} aria-label={t('stream.frames.label')}>
         {rows.length === 0 ? (
-          <div className="dim st-pad">{frames.length ? 'No frame matches.' : live ? 'No frames yet.' : 'No frames.'}</div>
+          <div className="dim st-pad">{frames.length ? t('stream.frames.no-match') : live ? t('stream.frames.none-yet') : t('stream.frames.none')}</div>
         ) : (
           <div style={{ height: rows.length * ROW_H, position: 'relative' }}>
             {rows.slice(first, end).map((i, k) => {
@@ -85,7 +87,7 @@ export function FrameView({ decoded, dir, live, startedAt }: Props) {
                   onClick={() => setSelected(i)}
                   title={f.error}
                 >
-                  <span className="st-arrow" title={f.from === 'client' ? 'client → server' : 'server → client'}>
+                  <span className="st-arrow" title={f.from === 'client' ? t('stream.arrow.client') : t('stream.arrow.server')}>
                     {f.from === 'client' ? '↑' : '↓'}
                   </span>
                   <span className="st-n">#{i + 1}</span>
@@ -93,7 +95,7 @@ export function FrameView({ decoded, dir, live, startedAt }: Props) {
                   <span className="st-size">
                     {formatBytes(f.size)}
                     {f.incomplete && (
-                      <span className="st-flag" title="Incomplete: the bytes end before the frame does">
+                      <span className="st-flag" title={t('stream.frame.incomplete')}>
                         …
                       </span>
                     )}
@@ -110,19 +112,19 @@ export function FrameView({ decoded, dir, live, startedAt }: Props) {
         <div className="st-detail">
           <div className="st-detail-head">
             <span className={sel.from === 'client' ? 'st-c' : 'st-s'}>
-              Frame #{selected! + 1} {sel.from === 'client' ? '↑ client → server' : '↓ server → client'}
+              {t(sel.from === 'client' ? 'stream.frame.head-client' : 'stream.frame.head-server', { n: selected! + 1 })}
             </span>
             <span>{formatOffset(sel.t_us)}</span>
             <span>{formatBytes(sel.size)}</span>
-            <span title="Where the frame starts in this direction's bytes">at byte {sel.offset}</span>
-            <span title="The message holding the frame's last byte">message #{sel.message + 1}</span>
-            <button type="button" className="link-btn st-close" onClick={() => setSelected(null)} aria-label="Close frame">
+            <span title={t('stream.frame.offset-title')}>{t('stream.frame.offset', { offset: sel.offset })}</span>
+            <span title={t('stream.frame.message-title')}>{t('stream.frame.message', { message: sel.message + 1 })}</span>
+            <button type="button" className="link-btn st-close" onClick={() => setSelected(null)} aria-label={t('stream.frame.close')}>
               ×
             </button>
           </div>
           {sel.error && <div className={`viewer-notice ${sel.incomplete ? '' : 'warn'}`}>{sel.error}</div>}
           {!!sel.fields?.length && <FieldTable fields={sel.fields} />}
-          <div className="st-raw-label">{sel.fields?.length ? 'Raw bytes' : 'Bytes'}</div>
+          <div className="st-raw-label">{sel.fields?.length ? t('stream.frame.raw-bytes') : t('stream.frame.bytes')}</div>
           <BodyViewer key={selected} headers={undefined} body={sel.data} truncated={false} startedAt={startedAt} live={false} />
         </div>
       )}
@@ -131,15 +133,16 @@ export function FrameView({ decoded, dir, live, startedAt }: Props) {
 }
 
 function FieldTable({ fields }: { fields: DecodedField[] }) {
+  const { t } = useT();
   return (
     <table className="st-fields">
       <thead>
         <tr>
-          <th>Field</th>
-          <th>Type</th>
-          <th title="Offset in the frame">Offset</th>
-          <th>Size</th>
-          <th>Value</th>
+          <th>{t('stream.fields.field')}</th>
+          <th>{t('stream.fields.type')}</th>
+          <th title={t('stream.fields.offset-title')}>{t('stream.fields.offset')}</th>
+          <th>{t('stream.fields.size')}</th>
+          <th>{t('stream.fields.value')}</th>
         </tr>
       </thead>
       <tbody>

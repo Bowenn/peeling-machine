@@ -1,5 +1,9 @@
 // Rewrite rules (A3): types mirroring internal/rewrite and the
 // GET/PUT /api/rewrites calls. Schema: docs/rewrites.md.
+//
+// PROFILES names and hints, and the rule names setProfile writes, are
+// persisted (saved as rules, shown by shortcut buttons): they stay English.
+import { t } from '../../i18n';
 
 export type RulePhase = 'request' | 'response';
 
@@ -56,7 +60,7 @@ export class RulesError extends Error {
 async function call(init?: RequestInit): Promise<RewriteSet> {
   const r = await fetch('/api/rewrites', init);
   if (!r.ok) {
-    let msg = `rewrites: ${r.status}`;
+    let msg = t('rules.error.status', { status: r.status });
     try {
       const j: { error?: string } = await r.json();
       if (j.error) msg = j.error;
@@ -137,10 +141,11 @@ export function describeAction(a: RuleAction): string {
       return `${ph}+${a.ms} ms`;
     case 'bandwidth':
       return `${a.phase === 'request' ? '↑' : '↓'} ${formatKbps(a.kbps ?? 0)}`;
+    // Display only: throttle hints (throttleProfiles) use delay / bandwidth.
     case 'return-status':
-      return `answer ${a.status}`;
+      return t('rules.chip.answer', { status: a.status ?? '' });
     case 'mock-body':
-      return `mock body${a.body ? ` (${a.body.length} B)` : ' (empty)'}`;
+      return a.body ? t('rules.chip.mock-body', { size: a.body.length }) : t('rules.chip.mock-body-empty');
   }
 }
 

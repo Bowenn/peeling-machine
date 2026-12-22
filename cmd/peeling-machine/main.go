@@ -394,8 +394,9 @@ func runAPI(args []string) error {
 	return nil
 }
 
-// runMCP serves the read-only MCP tools on stdio against a running instance
-// (internal/mcp, docs/mcp.md).
+// runMCP serves the MCP tools on stdio against a running instance
+// (internal/mcp, docs/mcp.md): the read tools always, the write tools only
+// with --mcp-allow-write.
 func runMCP(args []string) error {
 	cfg, err := config.Default()
 	if err != nil {

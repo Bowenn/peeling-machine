@@ -14,3 +14,5 @@ pnpm-workspace.yaml
 .gitignore
 .vscodeignore
 *.vsix
+# The translation sources record hashes for the tests only.
+l10n/sources/**

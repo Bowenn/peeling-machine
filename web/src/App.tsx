@@ -35,9 +35,11 @@ import { MainSplit } from './views/MainSplit';
 import { ViewSwitcher } from './views/ViewSwitcher';
 import { useViewState } from './views/persist';
 import { useMedia } from './views/hooks';
+import { useT } from './i18n';
 import './views/views.css';
 
 export function App() {
+  const { t } = useT();
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const { exchanges: live, status, clear, refresh } = useLiveExchanges(selectedId);
   const filter = useFilterQuery();
@@ -59,7 +61,9 @@ export function App() {
   const [diffMenuOpen, setDiffMenuOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [view, setView] = useViewState();
-  const wide = useMedia('(min-width: 1200px)');
+  // The view switcher shows its labels from 1440 px; below, icons with the
+  // names in their titles leave the toolbar room for longer languages (B6).
+  const wide = useMedia('(min-width: 1440px)');
 
   // Open the breakpoints drawer when something gets held while none was
   // (if Tools is showing, SideDrawer pulses the count instead).
@@ -97,8 +101,8 @@ export function App() {
     });
   }, [clear, history, refresh, diff]);
   const onClearClick = useCallback(() => {
-    doClear().catch((e) => window.alert(`Clear failed: ${e instanceof Error ? e.message : String(e)}`));
-  }, [doClear]);
+    doClear().catch((e) => window.alert(t('app.clear-failed', { error: e instanceof Error ? e.message : String(e) })));
+  }, [doClear, t]);
   const sc = useShortcuts({ selectedId, query: filter.query, setQuery: filter.setQuery, onReplayed, clear: doClear, totalCount: exchanges.length });
 
   // A row click while picking fills the diff slot; ⌘/Ctrl-click diffs the
@@ -206,8 +210,8 @@ export function App() {
         switcher={<ViewSwitcher view={view} onChange={setView} iconsOnly={!wide} />}
         onClear={onClearClick}
       >
-        <button className="btn" onClick={() => setRulesOpen(true)} title="Rewrite rules and throttling">
-          ⇄ Rules
+        <button className="btn rules-btn" onClick={() => setRulesOpen(true)} title={t('app.rules-title')}>
+          ⇄ <span className="tb-txt">{t('app.rules')}</span>
         </button>
         <HarButtons model={filter.model} />
       </Toolbar>

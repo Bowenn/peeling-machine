@@ -4,6 +4,7 @@
 // (whitespace, missing padding, either base64 alphabet, 0x / \x / colon
 // separated hex); real mistakes come back as an error with a position.
 import { utf8OrNull } from '../../body';
+import { t, type Key } from '../../i18n';
 
 export type Codec = 'base64' | 'base64url' | 'url' | 'url-form' | 'hex';
 
@@ -11,7 +12,12 @@ export const CODECS: { codec: Codec; label: string }[] = [
   { codec: 'base64', label: 'Base64' },
   { codec: 'base64url', label: 'Base64url' },
   { codec: 'url', label: 'URL' },
-  { codec: 'url-form', label: 'URL (form)' },
+  {
+    codec: 'url-form',
+    get label() {
+      return t('toolbox.codec.name.url-form');
+    },
+  },
   { codec: 'hex', label: 'Hex' },
 ];
 
@@ -121,12 +127,12 @@ export function decodeBase64(input: string): DecodeResult {
     }
     const v = B64_VALUE.get(c);
     if (v === undefined || padAt >= 0) {
-      return { ok: false, error: `invalid base64 character ${JSON.stringify(c)} at ${i}`, pos: i };
+      return { ok: false, error: t('toolbox.codec.err.base64-char', { char: JSON.stringify(c), pos: i }), pos: i };
     }
     vals.push(v);
   }
   if (vals.length % 4 === 1) {
-    return { ok: false, error: 'invalid base64 length: one character too many or missing' };
+    return { ok: false, error: t('toolbox.codec.err.base64-length') };
   }
   const out = new Uint8Array(Math.floor((vals.length * 3) / 4));
   let o = 0;
@@ -156,11 +162,11 @@ export function decodeHex(input: string): DecodeResult {
       }
     }
     const v = parseInt(c, 16);
-    if (Number.isNaN(v)) return { ok: false, error: `invalid hex character ${JSON.stringify(c)} at ${i}`, pos: i };
+    if (Number.isNaN(v)) return { ok: false, error: t('toolbox.codec.err.hex-char', { char: JSON.stringify(c), pos: i }), pos: i };
     if (firstAt < 0) firstAt = i;
     digits.push(v);
   }
-  if (digits.length % 2) return { ok: false, error: 'odd number of hex digits' };
+  if (digits.length % 2) return { ok: false, error: t('toolbox.codec.err.hex-odd') };
   const out = new Uint8Array(digits.length / 2);
   for (let i = 0; i < out.length; i++) out[i] = (digits[2 * i] << 4) | digits[2 * i + 1];
   return done(out);
@@ -182,7 +188,7 @@ export function decodePercent(input: string, form: boolean): DecodeResult {
         i += 3;
         continue;
       }
-      if (!warnings.length) warnings.push(`stray '%' at ${i} kept as is`);
+      if (!warnings.length) warnings.push(t('toolbox.codec.warn.stray-percent', { pos: i }));
     }
     if (form && c === '+') {
       out.push(0x20);
@@ -196,17 +202,29 @@ export function decodePercent(input: string, form: boolean): DecodeResult {
   }
   const bytes = Uint8Array.from(out);
   const r = done(bytes, warnings);
-  if (r.ok && r.text === null) r.warnings.push('the decoded bytes are not valid UTF-8');
+  if (r.ok && r.text === null) r.warnings.push(t('toolbox.codec.warn.not-utf8'));
   return r;
 }
 
 // ---------- detection ----------
 
+export type GuessWhy = 'percent' | 'hex-sep' | 'hex-only' | 'b64url-alphabet' | 'b64-alphabet' | 'b64-chars';
+
 export interface Guess {
   codec: Codec;
   score: number;
-  reason: string;
+  reason: string; // why, as display text
+  why: GuessWhy;
 }
+
+const WHY_TEXT: Record<GuessWhy, Key> = {
+  percent: 'toolbox.codec.why.percent',
+  'hex-sep': 'toolbox.codec.why.hex-sep',
+  'hex-only': 'toolbox.codec.why.hex-only',
+  'b64url-alphabet': 'toolbox.codec.why.b64url-alphabet',
+  'b64-alphabet': 'toolbox.codec.why.b64-alphabet',
+  'b64-chars': 'toolbox.codec.why.b64-chars',
+};
 
 // Printable share of a decoded text (tabs / newlines count as printable).
 function printable(text: string): number {
@@ -225,11 +243,11 @@ export function detect(input: string): Guess[] {
   const s = input.trim();
   if (s.length < 2) return [];
   const out: Guess[] = [];
-  const add = (codec: Codec, score: number, reason: string) => out.push({ codec, score, reason });
+  const add = (codec: Codec, score: number, why: GuessWhy) => out.push({ codec, score, reason: t(WHY_TEXT[why]), why });
 
   if (/%[0-9a-fA-F]{2}/.test(s)) {
     const form = /\+/.test(s) && !/\s/.test(s);
-    add(form ? 'url-form' : 'url', 10, 'contains %XX escapes');
+    add(form ? 'url-form' : 'url', 10, 'percent');
   }
 
   const compact = s.replace(/\s+/g, '');
@@ -239,7 +257,7 @@ export function detect(input: string): Guess[] {
     if (r.ok) {
       const sep = /0x|\\x|[\s:,-]/i.test(s);
       const text = r.text !== null && printable(r.text) > 0.95;
-      add('hex', sep ? 8 : text ? 6 : 3, sep ? 'hex bytes with separators' : 'only hex digits');
+      add('hex', sep ? 8 : text ? 6 : 3, sep ? 'hex-sep' : 'hex-only');
     }
   }
 
@@ -253,9 +271,9 @@ export function detect(input: string): Guess[] {
       if (/^eyJ/.test(compact)) score += 2; // base64 of '{"'
       if (/=$/.test(compact) || /^data:/.test(s)) score += 1;
       if (score > 0) {
-        if (urlAlpha && !stdAlpha) add('base64url', score + 1, 'base64url alphabet (- _)');
-        else if (stdAlpha && !urlAlpha) add('base64', score + 1, 'base64 alphabet (+ /)');
-        else if (!urlAlpha && !stdAlpha) add(/=$/.test(compact) ? 'base64' : 'base64url', score, 'base64 characters');
+        if (urlAlpha && !stdAlpha) add('base64url', score + 1, 'b64url-alphabet');
+        else if (stdAlpha && !urlAlpha) add('base64', score + 1, 'b64-alphabet');
+        else if (!urlAlpha && !stdAlpha) add(/=$/.test(compact) ? 'base64' : 'base64url', score, 'b64-chars');
       }
     }
   }

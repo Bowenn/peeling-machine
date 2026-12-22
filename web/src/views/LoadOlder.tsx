@@ -1,7 +1,6 @@
 import type { HistoryState } from '../history';
 import { PAGE_SIZE } from '../history';
-
-const fmt = (n: number) => n.toLocaleString();
+import { rich, useT } from '../i18n';
 
 /**
  * The "load older" row at the foot of every view (B2b): pages history from
@@ -10,44 +9,51 @@ const fmt = (n: number) => n.toLocaleString();
  */
 export function LoadOlder({ history, shown }: { history: HistoryState; shown: number }) {
   const { remaining, store, complete, loading, error, loadOlder } = history;
+  const { t, formatNumber } = useT();
+  const fmt = (n: number) => formatNumber(n);
   const local = complete ? null : (
-    <span className="lo-note" title="Some terms of this filter can't be searched on the server, so each page is filtered here: pages can come back short and counts are upper bounds.">
-      filtered here
+    <span className="lo-note" title={t('views.older.filtered-here-title')}>
+      {t('views.older.filtered-here')}
     </span>
   );
   let body;
   if (error) {
     body = (
       <>
-        <span className="lo-err">Couldn't load older exchanges: {error}</span>
+        <span className="lo-err">{t('views.older.error', { error })}</span>
         <button type="button" className="btn lo-btn" onClick={loadOlder}>
-          Retry
+          {t('views.older.retry')}
         </button>
       </>
     );
   } else if (remaining === 0) {
     body =
       store === 'ring' ? (
-        <span className="lo-wrap" title="The in-memory store keeps only the newest exchanges (--buffer-size, 1000 by default). Run with --store=sqlite to keep history across restarts and search all of it.">
-          Nothing older in memory. Run with <code>--store=sqlite</code> to keep history.
+        <span className="lo-wrap" title={t('views.older.ring-end-title')}>
+          {rich(t('views.older.ring-end'), { flag: <code>--store=sqlite</code> })}
         </span>
       ) : (
-        <span>
-          {fmt(shown)} shown · nothing older matches
-          {store === 'sqlite' ? ' in the saved history' : ''}
-        </span>
+        <span>{t(store === 'sqlite' ? 'views.older.none-history' : 'views.older.none', { shown: fmt(shown) })}</span>
       );
   } else {
     body = (
       <>
         <button type="button" className="btn lo-btn" disabled={loading} onClick={loadOlder}>
-          {loading ? 'Loading…' : `Load ${remaining == null ? PAGE_SIZE : fmt(Math.min(PAGE_SIZE, remaining))} older`}
+          {loading
+            ? t('views.older.loading')
+            : t('views.older.load', { count: remaining == null ? PAGE_SIZE : fmt(Math.min(PAGE_SIZE, remaining)) })}
         </button>
         <span>
           {remaining == null
-            ? `${fmt(shown)} shown`
-            : `${fmt(shown)} of ${fmt(shown + remaining)} shown · ${fmt(remaining)} older ${remaining === 1 ? 'match' : 'matches'}`}
-          {store === 'sqlite' ? ' in history' : store === 'ring' ? ' in the buffer' : ''}
+            ? t(store === 'sqlite' ? 'views.older.shown-history' : store === 'ring' ? 'views.older.shown-buffer' : 'views.older.shown', {
+                shown: fmt(shown),
+              })
+            : t(store === 'sqlite' ? 'views.older.shown-of-history' : store === 'ring' ? 'views.older.shown-of-buffer' : 'views.older.shown-of', {
+                n: remaining,
+                shown: fmt(shown),
+                all: fmt(shown + remaining),
+                remaining: fmt(remaining),
+              })}
         </span>
         {local}
       </>

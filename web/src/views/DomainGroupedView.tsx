@@ -15,6 +15,7 @@ import { Badges } from './Badges';
 import { HeldChip, Icon } from './icons';
 import { Menu } from './Menu';
 import { EmptyState } from './EmptyState';
+import { useT } from '../i18n';
 
 export const TREE = {
   ROW_H: 28,
@@ -50,6 +51,7 @@ export interface DomainTreeProps {
 }
 
 export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onClearFilter, mode: modeProp, footer }: DomainTreeProps) {
+  const { t } = useT();
   const [st, setSt] = useStoredState<TreeSettings>('pm.tree', DEFAULTS);
   const [rootRef, rootSize] = useSize<HTMLDivElement>();
   const [rowsRef, rowsSize, rowsEl] = useSize<HTMLDivElement>();
@@ -181,11 +183,11 @@ export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onCl
     }
   }, [rows, indexOf, rowsEl, scrollToKey, reveal]);
   const onScroll = (ev: React.UIEvent<HTMLDivElement>) => {
-    const t = ev.currentTarget.scrollTop;
-    setScrollTop(t);
-    const i = Math.floor(t / TREE.ROW_H);
+    const y = ev.currentTarget.scrollTop;
+    setScrollTop(y);
+    const i = Math.floor(y / TREE.ROW_H);
     const r = rows[i];
-    anchor.current = r ? { key: r.node.key, offset: t - i * TREE.ROW_H } : null;
+    anchor.current = r ? { key: r.node.key, offset: y - i * TREE.ROW_H } : null;
   };
 
   // ---- badge flash when a node's error / live / held counts go up
@@ -205,8 +207,8 @@ export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onCl
     }
     if (!next.size) return;
     setFlash(next);
-    const t = window.setTimeout(() => setFlash(new Map()), TREE.FLASH_MS);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setFlash(new Map()), TREE.FLASH_MS);
+    return () => window.clearTimeout(timer);
   }, [nodeByKey]);
 
   // ---- keyboard (roving focus, aria-activedescendant)
@@ -260,7 +262,7 @@ export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onCl
 
   // ---- view bar
   const sortItems = (['first', 'name', 'count', 'last'] as TreeSort[]).map((s) => ({
-    label: { first: 'First seen', name: 'Name', count: 'Most traffic', last: 'Last activity' }[s],
+    label: t(`views.tree.sort.${s}`),
     checked: st.sort === s,
     onSelect: () => {
       ord.current.snapshot = null; // take a fresh snapshot for the new sort
@@ -278,21 +280,21 @@ export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onCl
     mode === 'wide' ? (
       <div className="vbar">
         <button type="button" className="sbtn" onClick={expandAll}>
-          <Icon name="expand" size={13} /> Expand all
+          <Icon name="expand" size={13} /> {t('views.tree.expand-all')}
         </button>
         <button type="button" className="sbtn" onClick={collapseAll}>
-          <Icon name="collapse" size={13} /> Collapse all
+          <Icon name="collapse" size={13} /> {t('views.tree.collapse-all')}
         </button>
         <span className="vsep" />
-        <button type="button" className="sbtn" title="Open paths with errors, fold the rest (E)" onClick={focusErrors}>
-          <Icon name="warn" size={12} /> Focus errors
+        <button type="button" className="sbtn" title={t('views.tree.focus-errors-title')} onClick={focusErrors}>
+          <Icon name="warn" size={12} /> {t('views.tree.focus-errors')}
         </button>
         <span className="sp" />
-        {sw('ids', 'Collapse IDs')}
-        {sw('nest', 'Nest subdomains')}
+        {sw('ids', t('views.tree.collapse-ids'))}
+        {sw('nest', t('views.tree.nest'))}
         <span className="vsep" />
         <Menu
-          label="Sort"
+          label={t('views.tree.sort')}
           align="right"
           button={
             <>
@@ -304,35 +306,35 @@ export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onCl
       </div>
     ) : (
       <div className="vbar">
-        <button type="button" className="sbtn ico" aria-label="Expand all" title="Expand all" onClick={expandAll}>
+        <button type="button" className="sbtn ico" aria-label={t('views.tree.expand-all')} title={t('views.tree.expand-all')} onClick={expandAll}>
           <Icon name="expand" size={13} />
         </button>
-        <button type="button" className="sbtn ico" aria-label="Collapse all" title="Collapse all" onClick={collapseAll}>
+        <button type="button" className="sbtn ico" aria-label={t('views.tree.collapse-all')} title={t('views.tree.collapse-all')} onClick={collapseAll}>
           <Icon name="collapse" size={13} />
         </button>
-        <button type="button" className="sbtn" title="Open paths with errors, fold the rest (E)" onClick={focusErrors}>
-          <Icon name="warn" size={12} /> {compact ? 'Errors' : 'Focus errors'}
+        <button type="button" className="sbtn" title={t('views.tree.focus-errors-title')} onClick={focusErrors}>
+          <Icon name="warn" size={12} /> {compact ? t('views.tree.focus-errors-short') : t('views.tree.focus-errors')}
         </button>
         <span className="sp" />
         {compact ? (
           <Menu
-            label="More options"
+            label={t('views.tree.more')}
             className="sbtn ico"
             align="right"
             button={<Icon name="more" />}
             items={[
-              { label: 'Collapse IDs', checked: st.ids, onSelect: () => toggle('ids') },
-              { label: 'Nest subdomains', checked: st.nest, onSelect: () => toggle('nest') },
+              { label: t('views.tree.collapse-ids'), checked: st.ids, onSelect: () => toggle('ids') },
+              { label: t('views.tree.nest'), checked: st.nest, onSelect: () => toggle('nest') },
               'sep',
               ...sortItems,
             ]}
           />
         ) : (
           <>
-            {sw('ids', 'IDs')}
-            {sw('nest', 'Nest')}
+            {sw('ids', t('views.tree.collapse-ids-short'))}
+            {sw('nest', t('views.tree.nest-short'))}
             <span className="vsep" />
-            <Menu label="Sort" className="sbtn ico" align="right" button={<Icon name="sort" size={13} />} items={sortItems} />
+            <Menu label={t('views.tree.sort')} className="sbtn ico" align="right" button={<Icon name="sort" size={13} />} items={sortItems} />
           </>
         )}
       </div>
@@ -345,14 +347,14 @@ export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onCl
     <div className="tree pmv" ref={rootRef}>
       {bar}
       <div className="th" role="presentation">
-        <span className="c1">Host › Path</span>
+        <span className="c1">{t('views.tree.col-name')}</span>
         {compact ? (
-          <span className="cn">N</span>
+          <span className="cn">{t('views.tree.col-n')}</span>
         ) : (
           <>
-            <span className="cn">N / #</span>
-            <span className="cm">Max ms</span>
-            <span className="cl">Last</span>
+            <span className="cn">{t('views.tree.col-n-id')}</span>
+            <span className="cm">{t('views.tree.col-max')}</span>
+            <span className="cl">{t('views.tree.col-last')}</span>
           </>
         )}
       </div>
@@ -363,7 +365,7 @@ export function DomainGroupedView({ exchanges, total, selectedId, onSelect, onCl
           className="tree-rows"
           ref={rowsRef}
           role="tree"
-          aria-label="Exchanges by host and path"
+          aria-label={t('views.tree.aria')}
           tabIndex={0}
           aria-activedescendant={focusKey != null && focusIdx >= 0 ? rowId(focusKey) : undefined}
           onKeyDown={onKeyDown}
@@ -435,6 +437,7 @@ const TreeRow = memo(function TreeRow({
   flash?: Set<string>;
   onClick: () => void;
 }) {
+  const { t } = useT();
   const n = row.node;
   const pad = TREE.BASE_PAD + n.level * TREE.INDENT;
   const base: React.CSSProperties = { position: 'absolute', left: 0, right: 0, top, paddingLeft: pad, ...guides(n.level) };
@@ -475,7 +478,7 @@ const TreeRow = memo(function TreeRow({
           {e.state === 'held' && <HeldChip phase={e.hold?.phase} />}
           {(e.state === 'pending' || e.state === 'receiving') && <i className="ld" />}
           {e.replay_of != null && (
-            <span className="p" title={`Replay of #${e.replay_of}`}>
+            <span className="p" title={t('views.replay-of', { id: e.replay_of })}>
               <Icon name="replay" size={12} />
             </span>
           )}

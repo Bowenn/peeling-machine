@@ -1,12 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"html"
+	"html/template"
 	"io/fs"
 	"net"
 	"net/http"
@@ -151,7 +152,7 @@ func (s *Server) guard(h http.Handler) http.Handler {
 		}
 		if q := r.URL.Query(); q.Has("token") {
 			if !s.tokenEqual(q.Get("token")) {
-				s.tokenRequired(w, r, "That token is not valid.")
+				s.tokenRequired(w, r, "token.invalid")
 				return
 			}
 			s.setSessionCookie(w, r)
@@ -313,19 +314,12 @@ func isLoopbackRemote(r *http.Request) bool {
 var tokenFormTargets = map[string]bool{"/": true, "/pair": true}
 
 // tokenRequired is shown to non-loopback browsers that have no cookie yet.
-// It's plain server-rendered HTML so it works without the GUI bundle. The
-// form submits to the page that was asked for when it is one of
-// tokenFormTargets (/pair), else to /.
-func (s *Server) tokenRequired(w http.ResponseWriter, r *http.Request, msg string) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	// The pasted token may only go to this origin.
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
-	w.WriteHeader(http.StatusUnauthorized)
-	extra := ""
-	if msg != "" {
-		extra = `<p class="err">` + html.EscapeString(msg) + `</p>`
-	}
+// It's plain server-rendered HTML so it works without the GUI bundle, in
+// the request's language (pagelang.go); msgKey names a catalog message to
+// show above the form, or is empty. The form submits to the page that was
+// asked for when it is one of tokenFormTargets (/pair), else to /, and
+// carries the language when ?lang= chose it.
+func (s *Server) tokenRequired(w http.ResponseWriter, r *http.Request, msgKey string) {
 	// A fixed list, never the request path: browsers drop tabs and line
 	// breaks from URLs, so a reflected "/%09/evil.example" would become
 	// "//evil.example" and send the pasted token to another host.
@@ -333,20 +327,41 @@ func (s *Server) tokenRequired(w http.ResponseWriter, r *http.Request, msg strin
 	if tokenFormTargets[r.URL.Path] {
 		action = r.URL.Path
 	}
-	fmt.Fprintf(w, tokenPage, extra, action)
+	d := struct {
+		L      pageLang
+		Msg    string
+		Action string
+	}{L: s.pageLang(r, action, "token.title"), Action: action}
+	if msgKey != "" {
+		d.Msg = d.L.T(msgKey)
+	}
+	var buf bytes.Buffer
+	if err := tokenTmpl.Execute(&buf, d); err != nil {
+		http.Error(w, "render: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Add("Vary", "Accept-Language")
+	// The pasted token may only go to this origin.
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = w.Write(buf.Bytes())
 }
 
-const tokenPage = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
+var tokenTmpl = template.Must(template.New("token").Funcs(pageFuncs).Parse(langSwitch + `<!doctype html>
+<html lang="{{.L.Code}}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Peeling Machine: token required</title>
+<title>{{.L.Title}}</title>
 <style>body{font:16px system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem}
-code{background:#8882;padding:0 .3em}input{width:100%%;font:inherit;padding:.4em;box-sizing:border-box}
-button{margin-top:.6em;font:inherit;padding:.4em 1em}.err{color:#c33}</style></head>
-<body><h1>Token required</h1>%s
-<p>This device is not on the same machine as Peeling Machine, so it needs the API token once.
-Open the link printed by <code>peeling-machine api url</code> on the host machine, or paste the
-output of <code>peeling-machine api token</code> here:</p>
-<form method="get" action="%s"><input name="token" type="password" autocomplete="off" autofocus>
-<button type="submit">Continue</button></form></body></html>
-`
+code{background:#8882;padding:0 .3em}input{width:100%;font:inherit;padding:.4em;box-sizing:border-box}
+button{margin-top:.6em;font:inherit;padding:.4em 1em}.err{color:#c33}
+.langs{margin-top:2.5rem;font-size:.9rem;display:flex;flex-wrap:wrap;gap:.3rem .9rem}</style></head>
+<body><h1>{{.L.T "token.heading"}}</h1>{{if .Msg}}<p class="err">{{.Msg}}</p>{{end}}
+<p>{{.L.F "token.body" "url" (code "peeling-machine api url") "token" (code "peeling-machine api token")}}</p>
+<form method="get" action="{{.Action}}"><input name="token" type="password" autocomplete="off" aria-label="{{.L.T "token.input"}}" autofocus>
+{{if .L.Chosen}}<input type="hidden" name="lang" value="{{.L.Code}}">{{end}}
+<button type="submit">{{.L.T "token.continue"}}</button></form>
+{{template "langs" .L}}</body></html>
+`))

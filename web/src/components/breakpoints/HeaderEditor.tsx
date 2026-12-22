@@ -1,4 +1,5 @@
 import type { HeaderPair } from '../../types';
+import { useT } from '../../i18n';
 
 export interface HeaderRow {
   key: number;
@@ -26,6 +27,7 @@ interface Props {
 
 // Editable [name, value] table with per-row on/off and remove.
 export function HeaderEditor({ rows, onChange }: Props) {
+  const { t } = useT();
   const update = (key: number, patch: Partial<HeaderRow>) =>
     onChange(rows.map((h) => (h.key === key ? { ...h, ...patch } : h)));
   return (
@@ -39,13 +41,13 @@ export function HeaderEditor({ rows, onChange }: Props) {
                   type="checkbox"
                   checked={h.enabled}
                   onChange={(e) => update(h.key, { enabled: e.target.checked })}
-                  aria-label={`Send ${h.name || 'header'}`}
+                  aria-label={h.name ? t('breakpoints.headers.send', { name: h.name }) : t('breakpoints.headers.send-unnamed')}
                 />
               </td>
               <td>
                 <input
                   value={h.name}
-                  placeholder="Name"
+                  placeholder={t('breakpoints.headers.name')}
                   onChange={(e) => update(h.key, { name: e.target.value })}
                   spellCheck={false}
                 />
@@ -53,7 +55,7 @@ export function HeaderEditor({ rows, onChange }: Props) {
               <td>
                 <input
                   value={h.value}
-                  placeholder="Value"
+                  placeholder={t('breakpoints.headers.value')}
                   onChange={(e) => update(h.key, { value: e.target.value })}
                   spellCheck={false}
                 />
@@ -61,7 +63,7 @@ export function HeaderEditor({ rows, onChange }: Props) {
               <td>
                 <button
                   className="icon-btn"
-                  title="Remove header"
+                  title={t('breakpoints.headers.remove')}
                   onClick={() => onChange(rows.filter((x) => x.key !== h.key))}
                 >
                   ×
@@ -72,7 +74,7 @@ export function HeaderEditor({ rows, onChange }: Props) {
         </tbody>
       </table>
       <button className="btn btn-small" onClick={() => onChange([...rows, headerRow('', '')])}>
-        + Add header
+        {t('breakpoints.headers.add')}
       </button>
     </>
   );

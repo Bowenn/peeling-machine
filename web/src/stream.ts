@@ -1,6 +1,7 @@
 // Pure helpers for stream exchanges (ws, tcp, udp): labels for the views,
 // message previews and the message list's filtering and windowing.
 import { base64ToBytes, formatBytes, utf8OrNull } from './body';
+import { t } from './i18n';
 import { kindOf, type Exchange, type ExchangeKind, type StreamMessage } from './types';
 
 const KIND_LABEL: Record<ExchangeKind, string> = { http: 'HTTP', ws: 'WS', tcp: 'TCP', udp: 'UDP' };
@@ -28,10 +29,15 @@ export function streamSummary(ex: Pick<Exchange, 'stream' | 'kind'>): string {
   const s = ex.stream;
   if (!s) return '';
   const bytes = s.client_bytes + s.server_bytes;
-  if (s.passthrough) return `TLS passthrough${s.sni ? ` · ${s.sni}` : ''} · ${formatBytes(bytes)}`;
+  const size = formatBytes(bytes);
+  if (s.passthrough) {
+    return s.sni ? t('stream.summary.passthrough-sni', { sni: s.sni, size }) : t('stream.summary.passthrough', { size });
+  }
   const n = s.client_messages + s.server_messages;
-  const unit = kindOf(ex) === 'udp' ? 'datagram' : kindOf(ex) === 'ws' ? 'message' : 'chunk';
-  return `${n} ${unit}${n === 1 ? '' : 's'} · ${formatBytes(bytes)}`;
+  const k = kindOf(ex);
+  if (k === 'udp') return t('stream.summary.datagrams', { n, size });
+  if (k === 'ws') return t('stream.summary.messages', { n, size });
+  return t('stream.summary.chunks', { n, size });
 }
 
 /** "+12.345 ms" below a second, "+1.234 s" below a minute, "+2:03.5" beyond. */
@@ -64,7 +70,7 @@ export function visibleMessages(msgs: readonly StreamMessage[], dir: DirFilter, 
  */
 export function messagePreview(m: StreamMessage, max = 160): string {
   const bytes = base64ToBytes(m.data);
-  if (bytes.length === 0) return m.size > 0 ? '(not captured)' : '(empty)';
+  if (bytes.length === 0) return m.size > 0 ? t('stream.preview.not-captured') : t('stream.preview.empty');
   const text = utf8OrNull(bytes.subarray(0, Math.min(bytes.length, max * 4)));
   if (text !== null && m.type !== 'binary' && m.type !== 'close' && printable(text)) {
     const one = text.replace(/[\u0000-\u001f\u007f]/g, '·');

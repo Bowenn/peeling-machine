@@ -17,6 +17,7 @@ import type { DecodedBody, HeaderPair } from '../../types';
 import { EventStreamViewer } from './EventStreamViewer';
 import { JsonViewer } from './JsonViewer';
 import { MediaViewer } from './MediaViewer';
+import { useT } from '../../i18n';
 
 interface Props {
   headers: HeaderPair[] | undefined;
@@ -36,6 +37,7 @@ const KINDS: ViewerKind[] = ['json', 'events', 'media', 'text', 'hex'];
 // Compressed bodies are shown decoded (server-side ?decode=1) unless the user
 // asks for the raw bytes.
 export function BodyViewer({ headers, body, truncated, decoded, decodeLoading, decodeError, timing, startedAt, live }: Props) {
+  const { t } = useT();
   const [override, setOverride] = useState<ViewerKind | null>(null);
   const [showRaw, setShowRaw] = useState(false);
 
@@ -54,13 +56,13 @@ export function BodyViewer({ headers, body, truncated, decoded, decodeLoading, d
   const mt = mediaType(ct);
 
   if (raw.length === 0) {
-    return <div className="dim">{live ? '(nothing captured yet)' : '(empty)'}</div>;
+    return <div className="dim">{live ? t('viewer.nothing-yet') : t('viewer.empty')}</div>;
   }
 
   return (
     <div className="body-viewer">
       <div className="viewer-bar">
-        <div className="viewer-switch" role="tablist" aria-label="Body viewer">
+        <div className="viewer-switch" role="tablist" aria-label={t('viewer.switch-label')}>
           {KINDS.map((k) => (
             <button
               key={k}
@@ -68,25 +70,24 @@ export function BodyViewer({ headers, body, truncated, decoded, decodeLoading, d
               aria-selected={kind === k}
               className={`seg ${kind === k ? 'active' : ''}`}
               onClick={() => setOverride(k === auto ? null : k)}
-              title={k === auto ? 'Picked automatically from the content type' : undefined}
+              title={k === auto ? t('viewer.auto-title') : undefined}
             >
-              {VIEWER_LABELS[k]}
+              {t(VIEWER_LABELS[k])}
               {k === auto && <span className="auto-dot" />}
             </button>
           ))}
         </div>
         <span className="dim viewer-size">
-          {formatBytes(raw.length)}
-          {truncated ? ' captured, truncated' : ''}
-          {usingDecoded && ` → ${formatBytes(decodedBytes!.length)} decoded`}
+          {truncated ? t('viewer.size-truncated', { size: formatBytes(raw.length) }) : formatBytes(raw.length)}
+          {usingDecoded && ` → ${t('viewer.size-decoded', { size: formatBytes(decodedBytes!.length) })}`}
         </span>
         {compressed && (
           <span className="encoding-chip">
             {encoding}
-            {decodeLoading && !decoded && ' · decoding…'}
+            {decodeLoading && !decoded && ` · ${t('viewer.decoding')}`}
             {decodedBytes !== null && (
               <button className="link-btn" onClick={() => setShowRaw((v) => !v)}>
-                {showRaw ? 'show decoded' : 'show raw'}
+                {showRaw ? t('viewer.show-decoded') : t('viewer.show-raw')}
               </button>
             )}
           </span>
@@ -95,23 +96,24 @@ export function BodyViewer({ headers, body, truncated, decoded, decodeLoading, d
 
       {truncated && kind !== 'media' && (
         <div className="viewer-notice warn">
-          Only the first {formatBytes(raw.length)} were captured (BodyCap); the client received the whole body.
+          {t('viewer.truncated', { size: formatBytes(raw.length) })}
         </div>
       )}
-      {compressed && decodeError && <div className="viewer-notice warn">Could not fetch the decoded body: {decodeError}</div>}
+      {compressed && decodeError && <div className="viewer-notice warn">{t('viewer.decode-fetch-failed', { error: decodeError })}</div>}
       {compressed && decoded?.error && (
         <div className="viewer-notice warn">
-          Decoding {decoded.encoding} stopped: {decoded.error}
-          {decodedBytes?.length ? ` — showing the ${formatBytes(decodedBytes.length)} recovered.` : '.'}
-          {truncated && ' The captured copy is truncated, so this is expected.'}
+          {decodedBytes?.length
+            ? t('viewer.decode-stopped-recovered', { encoding: decoded.encoding, error: decoded.error, size: formatBytes(decodedBytes.length) })
+            : t('viewer.decode-stopped', { encoding: decoded.encoding, error: decoded.error })}
+          {truncated && ` ${t('viewer.decode-stopped-truncated')}`}
         </div>
       )}
       {compressed && decoded?.truncated && (
-        <div className="viewer-notice">Decoded output was capped at 8 MiB.</div>
+        <div className="viewer-notice">{t('viewer.decode-capped')}</div>
       )}
 
       {kind === 'json' &&
-        (text !== null ? <JsonViewer text={text} /> : <div className="viewer-notice">This body is not UTF-8 text.</div>)}
+        (text !== null ? <JsonViewer text={text} /> : <div className="viewer-notice">{t('viewer.not-utf8')}</div>)}
       {kind === 'events' && (
         <EventStreamViewer
           bytes={bytes}
@@ -126,7 +128,7 @@ export function BodyViewer({ headers, body, truncated, decoded, decodeLoading, d
       )}
       {kind === 'text' && (
         <>
-          {text === null && <div className="viewer-notice">Not valid UTF-8; invalid bytes are shown as �.</div>}
+          {text === null && <div className="viewer-notice">{t('viewer.invalid-utf8')}</div>}
           <pre className="body-pre">{text ?? utf8Lenient(bytes)}</pre>
         </>
       )}

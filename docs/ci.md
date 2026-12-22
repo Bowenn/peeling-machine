@@ -219,7 +219,7 @@ proxy's own ports are refused either way.
 ### Runtimes that need more
 
 - **Go** on macOS and Windows ignores `SSL_CERT_FILE` and uses the system's
-  trust store: install the CA there (README, *Installing the CA on macOS*), or
+  trust store: install the CA there ([guide: Trust the CA](guide/en/01-install.md#trust-the-ca)), or
   load `NODE_EXTRA_CA_CERTS`'s file into `tls.Config.RootCAs` in tests. Go
   never proxies `localhost` / `127.0.0.1` through `HTTP_PROXY`; use a name that
   resolves to the machine instead, or set the transport's `Proxy` yourself.

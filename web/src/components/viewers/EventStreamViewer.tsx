@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { StreamFormat } from '../../body';
 import { arrivalMs, parseStream, type StreamEntry } from './streams';
+import { useT } from '../../i18n';
 
 interface Props {
   bytes: Uint8Array;
@@ -27,6 +28,7 @@ function fmtOffset(ms: number): string {
 }
 
 export function EventStreamViewer({ bytes, format, timing, startedAt, live }: Props) {
+  const { t } = useT();
   const entries = useMemo(() => parseStream(format, bytes), [format, bytes]);
   const [filter, setFilter] = useState('');
   const [showComments, setShowComments] = useState(false);
@@ -49,7 +51,7 @@ export function EventStreamViewer({ bytes, format, timing, startedAt, live }: Pr
       return next;
     });
 
-  const label = format === 'sse' ? 'event' : 'line';
+  const sse = format === 'sse';
   const count = entries.length - comments;
 
   return (
@@ -57,28 +59,27 @@ export function EventStreamViewer({ bytes, format, timing, startedAt, live }: Pr
       <div className="viewer-toolbar">
         <input
           className="viewer-search"
-          placeholder={`Filter ${label}s…`}
+          placeholder={sse ? t('viewer.events.filter-sse') : t('viewer.events.filter-ndjson')}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
         <span className="dim">
-          {count} {label}
-          {count === 1 ? '' : 's'}
-          {live && <span className="live-badge">live</span>}
+          {sse ? t('viewer.events.count-sse', { n: count }) : t('viewer.events.count-ndjson', { n: count })}
+          {live && <span className="live-badge">{t('viewer.events.live')}</span>}
         </span>
         <span className="spacer" />
         {comments > 0 && (
           <label className="dim checkbox">
             <input type="checkbox" checked={showComments} onChange={(e) => setShowComments(e.target.checked)} />
-            {comments} comment{comments === 1 ? '' : 's'}
+            {t('viewer.events.comments', { n: comments })}
           </label>
         )}
       </div>
       {!timing?.length && (
-        <div className="viewer-notice">No arrival times recorded for this body; events are shown in order.</div>
+        <div className="viewer-notice">{t('viewer.events.no-timing')}</div>
       )}
       <div className="stream-list mono">
-        {shown.length === 0 && <div className="dim stream-empty">{live ? 'Waiting for events…' : 'No events.'}</div>}
+        {shown.length === 0 && <div className="dim stream-empty">{live ? t('viewer.events.waiting') : t('viewer.events.none')}</div>}
         {shown.map((e) => (
           <EntryRow
             key={e.index}
@@ -110,20 +111,21 @@ function EntryRow({
   onToggle: () => void;
   pending: boolean;
 }) {
+  const { t } = useT();
   const pretty = open ? prettyData(entry.data) : null;
   const firstLine = entry.data.split('\n', 1)[0];
   return (
     <div className={`stream-entry ${entry.kind === 'comment' ? 'stream-comment' : ''} ${pending ? 'stream-pending' : ''}`}>
       <button className="stream-head" onClick={onToggle}>
         <span className="stream-idx">{entry.kind === 'comment' ? ':' : `#${entry.seq}`}</span>
-        <span className="stream-time" title={ms !== undefined ? new Date(start + ms).toISOString() : 'arrival time unknown'}>
+        <span className="stream-time" title={ms !== undefined ? new Date(start + ms).toISOString() : t('viewer.events.time-unknown')}>
           {ms !== undefined ? fmtOffset(ms) : '—'}
         </span>
         {entry.kind === 'event' && <span className="stream-event">{entry.event || 'message'}</span>}
-        {entry.kind === 'comment' && <span className="stream-event dim">comment</span>}
+        {entry.kind === 'comment' && <span className="stream-event dim">{t('viewer.events.comment')}</span>}
         {entry.id !== undefined && <span className="stream-id">id={entry.id}</span>}
-        <span className="stream-preview">{firstLine || <span className="dim">(empty data)</span>}</span>
-        {pending && <span className="dim">receiving…</span>}
+        <span className="stream-preview">{firstLine || <span className="dim">{t('viewer.events.empty-data')}</span>}</span>
+        {pending && <span className="dim">{t('viewer.events.receiving')}</span>}
       </button>
       {open && pretty && (
         <pre className={`body-pre stream-data ${pretty.json ? 'is-json' : ''}`}>

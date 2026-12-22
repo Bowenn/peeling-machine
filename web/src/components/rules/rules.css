@@ -87,12 +87,16 @@
   color: var(--text-dim);
   padding: 4px 4px;
   border-bottom: 1px solid var(--border);
+  /* long languages: an ellipsis, never two headers running together */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .rules-table th:nth-child(2) {
   width: 15%;
 }
 .rules-table th:nth-child(3) {
-  width: 72px;
+  width: 88px;
 }
 .rules-table th:nth-child(4),
 .rules-table th:nth-child(5) {
@@ -110,7 +114,7 @@
   vertical-align: middle;
 }
 .rules-col-on {
-  width: 34px;
+  width: 48px;
   text-align: center;
 }
 .rules-row.disabled td:not(.rules-col-on):not(.rules-row-btns) {

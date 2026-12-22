@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { setProfile, throttleProfiles, type RewriteRule } from './rulesApi';
+import { PROFILES, setProfile, throttleProfiles, type RewriteRule } from './rulesApi';
 
 const header: RewriteRule = {
   id: 'add-debug',
@@ -47,5 +47,11 @@ describe('setProfile', () => {
 
   it('leaves presets alone when a custom profile goes on', () => {
     expect(setProfile([fast, mine], 'rule-3', true).map((r) => r.enabled)).toEqual([true, true]);
+  });
+});
+
+describe('PROFILES', () => {
+  it('keeps PROFILES names English (persisted data)', () => {
+    expect(PROFILES.map((p) => p.name)).toEqual(['Slow 3G', 'Fast 3G', 'DSL', '+1 s latency']);
   });
 });

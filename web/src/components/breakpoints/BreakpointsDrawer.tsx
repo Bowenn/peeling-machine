@@ -3,6 +3,7 @@ import type { Exchange, HeldItem } from '../../types';
 import { BreakpointsPanel } from './BreakpointsPanel';
 import { HoldQueue } from './HoldQueue';
 import { HeldEditModal } from './HeldEditModal';
+import { rich, useT } from '../../i18n';
 import './breakpoints.css';
 
 interface Props {
@@ -20,13 +21,12 @@ interface Props {
 // The Breakpoints tab of the side drawer (A2): the hold queue on top (what
 // is paused now) and the breakpoint rules below. The tab head is SideDrawer's.
 export function BreakpointsDrawer({ queue, selected, onSelectExchange }: Props) {
+  const { t } = useT();
   const [editId, setEditId] = useState<number | null>(null);
   return (
-    <aside className="bp-drawer" aria-label="Breakpoints">
+    <aside className="bp-drawer" aria-label={t('breakpoints.drawer.aria')}>
       <section className="bp-section">
-        <h3>
-          Held <span className="dim">{queue.items.length}</span>
-        </h3>
+        <h3>{rich(t('breakpoints.drawer.held'), { count: <span className="dim">{queue.items.length}</span> })}</h3>
         {queue.error && <div className="error-box">{queue.error}</div>}
         <HoldQueue
           items={queue.items}
@@ -36,15 +36,11 @@ export function BreakpointsDrawer({ queue, selected, onSelectExchange }: Props) 
           onEdit={setEditId}
           onSelectExchange={onSelectExchange}
         />
-        <p className="bp-note dim">
-          Each item is let go only after the previous one is on the wire. HTTP/1.1 sends one request at
-          a time per connection, so reordering works across connections, not between two requests on one
-          keep-alive connection.
-        </p>
+        <p className="bp-note dim">{t('breakpoints.drawer.note')}</p>
       </section>
 
       <section className="bp-section">
-        <h3>Rules</h3>
+        <h3>{t('breakpoints.drawer.rules')}</h3>
         <BreakpointsPanel selected={selected} />
       </section>
 

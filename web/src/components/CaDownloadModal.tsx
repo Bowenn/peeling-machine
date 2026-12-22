@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { caDownloadUrl } from '../api';
+import { rich, useT, type Key } from '../i18n';
 
 interface Props {
   open: boolean;
@@ -7,34 +8,35 @@ interface Props {
 }
 
 interface UninstallLink {
-  platform: string;
+  platform: Key;
   href: string;
 }
 
 const UNINSTALL_LINKS: UninstallLink[] = [
   {
-    platform: 'macOS (Keychain Access)',
+    platform: 'ca.uninstall.macos',
     href: 'https://support.apple.com/guide/keychain-access/remove-a-certificate-kyca3004/mac',
   },
   {
-    platform: 'Windows (certmgr)',
+    platform: 'ca.uninstall.windows',
     href: 'https://learn.microsoft.com/en-us/windows-hardware/drivers/install/trusted-root-certification-authorities-certificate-store',
   },
   {
-    platform: 'Linux (ca-certificates)',
+    platform: 'ca.uninstall.linux',
     href: 'https://ubuntu.com/server/docs/security-trust-store',
   },
   {
-    platform: 'iOS (Profiles & Device Management)',
+    platform: 'ca.uninstall.ios',
     href: 'https://support.apple.com/guide/iphone/install-or-remove-configuration-profiles-iph6c493b19/ios',
   },
   {
-    platform: 'Android (user credentials)',
+    platform: 'ca.uninstall.android',
     href: 'https://support.google.com/pixelphone/answer/2844832',
   },
 ];
 
 export function CaDownloadModal({ open, onClose }: Props) {
+  const { t } = useT();
   const [ackDecrypt, setAckDecrypt] = useState(false);
   const [ackOwn, setAckOwn] = useState(false);
 
@@ -82,13 +84,11 @@ export function CaDownloadModal({ open, onClose }: Props) {
       >
         <h2 id="ca-modal-title" className="modal-title">
           <span className="modal-warn-icon" aria-hidden>!</span>
-          Install Peeling Machine Root CA
+          {t('ca.title')}
         </h2>
 
         <p className="modal-lead">
-          Installing this certificate grants Peeling Machine the ability to
-          <strong> decrypt TLS traffic</strong> from any app or browser on the
-          installing device that trusts it. Treat it like a key to your device.
+          {rich(t('ca.lead'), { decrypt: <strong>{t('ca.lead-decrypt')}</strong> })}
         </p>
 
         <label className="modal-check">
@@ -98,8 +98,7 @@ export function CaDownloadModal({ open, onClose }: Props) {
             onChange={(e) => setAckDecrypt(e.target.checked)}
           />
           <span>
-            I understand installing this CA lets Peeling Machine decrypt all
-            TLS traffic from this machine.
+            {t('ca.ack-decrypt')}
           </span>
         </label>
 
@@ -110,18 +109,17 @@ export function CaDownloadModal({ open, onClose }: Props) {
             onChange={(e) => setAckOwn(e.target.checked)}
           />
           <span>
-            I will <strong>not</strong> install this CA on devices I do not
-            own, and I will uninstall it when finished.
+            {rich(t('ca.ack-own'), { not: <strong>{t('ca.ack-own-not')}</strong> })}
           </span>
         </label>
 
         <div className="modal-uninstall">
-          <h3>How to uninstall</h3>
+          <h3>{t('ca.uninstall')}</h3>
           <ul>
             {UNINSTALL_LINKS.map((l) => (
               <li key={l.platform}>
                 <a href={l.href} target="_blank" rel="noreferrer noopener">
-                  {l.platform}
+                  {t(l.platform)}
                 </a>
               </li>
             ))}
@@ -130,14 +128,14 @@ export function CaDownloadModal({ open, onClose }: Props) {
 
         <div className="modal-actions">
           <button className="btn" onClick={onClose}>
-            Cancel
+            {t('ca.cancel')}
           </button>
           <button
             className="btn btn-primary"
             disabled={!ready}
             onClick={doDownload}
           >
-            Download CA
+            {t('ca.download')}
           </button>
         </div>
       </div>

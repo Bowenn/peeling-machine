@@ -16,6 +16,7 @@
 //   says so in a note.
 import type { Exchange, HeaderPair } from './types';
 import { base64ToBytes } from './body';
+import { t } from './i18n';
 
 export const HOP_BY_HOP = [
   'connection',
@@ -148,16 +149,14 @@ export function toCurl(
     } else if (body.length <= MAX_INLINE_BINARY) {
       prefix = `printf ${printfFormat(body)} | `;
       opts.push('--data-binary @-');
-      notes.push(`The ${body.length}-byte binary body is piped in with printf.`);
+      notes.push(t('curl.note.piped', { n: body.length }));
     } else {
       opts.push('--data-binary @body.bin');
-      notes.push(
-        `The ${body.length}-byte binary body is too large to inline: save it as body.bin first (e.g. from the HAR export).`,
-      );
+      notes.push(t('curl.note.too-large', { n: body.length }));
     }
   }
   if (ex.req_truncated) {
-    notes.push(`Only the first ${body.length} bytes of the request body were captured; the command sends just those.`);
+    notes.push(t('curl.note.truncated', { n: body.length }));
   }
   return { command: prefix + [`curl ${shellQuote(url)}`, ...opts].join(' \\\n  '), notes };
 }

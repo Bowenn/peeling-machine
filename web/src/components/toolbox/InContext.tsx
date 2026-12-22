@@ -7,8 +7,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../../views/icons';
 import { useNow } from '../../useNow';
 import { copyText } from '../viewers/copy';
+import { t as tr, useT } from '../../i18n';
 import { decodeJwt, extractToken, looksLikeJwt } from './jwt';
-import { looksLikeTimestamp, parseTimestamp, relativeTime, unixKindFor } from './timestamp';
+import { dateLocale, looksLikeTimestamp, parseTimestamp, relativeTime, unixKindFor } from './timestamp';
 import { useToolboxLoad } from './toolboxState';
 
 const JWT_HEADERS = new Set(['authorization', 'proxy-authorization', 'cookie', 'set-cookie']);
@@ -20,16 +21,19 @@ function tokenIn(name: string, value: string): { token: string; note?: string } 
   if (n === 'cookie' || n === 'set-cookie') {
     for (const p of (n === 'cookie' ? value.split(/;\s*/) : [value.split(';')[0]])) {
       const i = p.indexOf('=');
-      if (i > 0 && looksLikeJwt(p.slice(i + 1))) return { token: p.slice(i + 1), note: `cookie ${p.slice(0, i)}` };
+      if (i > 0 && looksLikeJwt(p.slice(i + 1))) return { token: p.slice(i + 1), note: tr('toolbox.source.cookie', { name: p.slice(0, i) }) };
     }
     return null;
   }
-  return looksLikeJwt(value) ? { token: extractToken(value), note: /^bearer\s/i.test(value) ? 'Bearer removed' : undefined } : null;
+  return looksLikeJwt(value) ? { token: extractToken(value), note: /^bearer\s/i.test(value) ? tr('toolbox.source.bearer-removed') : undefined } : null;
 }
 
 export function HeaderValue({ name, value, exchangeId, where }: { name: string; value: string; exchangeId: number; where: 'request' | 'response' }) {
   const load = useToolboxLoad();
-  const found = useMemo(() => (load ? tokenIn(name, value) : null), [load, name, value]);
+  const { t, lang } = useT();
+  // lang: the note is display text.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const found = useMemo(() => (load ? tokenIn(name, value) : null), [load, name, value, lang]);
   const now = useNow(!!found, 30_000);
   if (!found || !load) return <>{value}</>;
   const r = decodeJwt(found.token, now);
@@ -37,22 +41,22 @@ export function HeaderValue({ name, value, exchangeId, where }: { name: string; 
   const pill = !r.ok ? null : r.jwt.status === 'expired' ? (
     <span className="tb-pill r">
       <i />
-      expired {exp?.relative}
+      {t('toolbox.ctx.expired', { when: exp?.relative ?? '' })}
     </span>
   ) : r.jwt.status === 'active' ? (
     <span className="tb-pill g">
       <i />
-      expires {exp?.relative}
+      {t('toolbox.ctx.expires', { when: exp?.relative ?? '' })}
     </span>
   ) : r.jwt.status === 'not-yet-valid' ? (
     <span className="tb-pill y">
       <i />
-      not yet valid
+      {t('toolbox.ctx.not-yet-valid')}
     </span>
   ) : (
     <span className="tb-pill d">
       <i />
-      no expiry
+      {t('toolbox.ctx.no-expiry')}
     </span>
   );
   return (
@@ -60,7 +64,7 @@ export function HeaderValue({ name, value, exchangeId, where }: { name: string; 
       {value}
       <span className="ctx-acts">
         <button type="button" className="ctxa" onClick={() => load('jwt', found.token, { exchangeId, where, path: name, note: found.note })}>
-          <Icon name="key" size={11} /> Decode JWT
+          <Icon name="key" size={11} /> {t('toolbox.ctx.decode-jwt')}
         </button>
         {pill}
       </span>
@@ -72,6 +76,7 @@ export function HeaderValue({ name, value, exchangeId, where }: { name: string; 
 // hover card with the date, "Open in Time".
 export function TimestampValue({ value, children }: { value: unknown; children: ReactNode }) {
   const load = useToolboxLoad();
+  const { t, lang } = useT();
   const kind = useMemo(() => (load ? looksLikeTimestamp(value) : null), [load, value]);
   const [card, setCard] = useState<DOMRect | null>(null);
   const hide = useRef<number | undefined>(undefined);
@@ -86,8 +91,15 @@ export function TimestampValue({ value, children }: { value: unknown; children: 
   if (!kind || !load) return <>{children}</>;
   const r = parseTimestamp(String(value));
   if (!r.ok) return <>{children}</>;
-  const label = typeof value === 'number' ? `Unix ${{ 'unix-s': 'seconds', 'unix-ms': 'ms', 'unix-us': 'µs', 'unix-ns': 'ns' }[unixKindFor(value)]}` : kind === 'http-date' ? 'HTTP date' : 'ISO 8601';
-  const local = new Date(r.ms).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short' });
+  const label =
+    typeof value === 'number'
+      ? t('toolbox.time.unix-unit', {
+          unit: t(({ 'unix-s': 'toolbox.time.unit.seconds', 'unix-ms': 'toolbox.time.unit.ms', 'unix-us': 'toolbox.time.unit.us', 'unix-ns': 'toolbox.time.unit.ns' } as const)[unixKindFor(value)]),
+        })
+      : kind === 'http-date'
+        ? t('toolbox.time.kind.http-date')
+        : 'ISO 8601';
+  const local = new Date(r.ms).toLocaleString(dateLocale(lang), { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short' });
   return (
     <span
       className="tsu"
@@ -121,7 +133,7 @@ export function TimestampValue({ value, children }: { value: unknown; children: 
               load('time', String(value));
             }}
           >
-            Open in Time
+            {t('toolbox.ctx.open-in-time')}
           </button>
         </span>
       )}
@@ -133,6 +145,7 @@ export function TimestampValue({ value, children }: { value: unknown; children: 
 // pill to decode it in the Codec tool (or the JWT tool for a token) or copy.
 export function SelectionDecode({ exchangeId }: { exchangeId?: number }) {
   const load = useToolboxLoad();
+  const { t } = useT();
   const [sel, setSel] = useState<{ text: string; rect: DOMRect; where?: string } | null>(null);
   useEffect(() => {
     if (!load) return;
@@ -170,11 +183,11 @@ export function SelectionDecode({ exchangeId }: { exchangeId?: number }) {
         type="button"
         className="ctxa"
         onClick={() => {
-          load(jwt ? 'jwt' : 'codec', jwt ? extractToken(sel.text) : sel.text, { exchangeId, where: sel.where, path: 'selection' });
+          load(jwt ? 'jwt' : 'codec', jwt ? extractToken(sel.text) : sel.text, { exchangeId, where: sel.where, path: t('toolbox.source.selection') });
           setSel(null);
         }}
       >
-        <Icon name="code" size={11} /> {jwt ? 'Decode JWT' : 'Decode…'}
+        <Icon name="code" size={11} /> {jwt ? t('toolbox.ctx.decode-jwt') : t('toolbox.ctx.decode')}
       </button>
       <button
         type="button"
@@ -184,7 +197,7 @@ export function SelectionDecode({ exchangeId }: { exchangeId?: number }) {
           setSel(null);
         }}
       >
-        <Icon name="copy" size={11} /> Copy
+        <Icon name="copy" size={11} /> {t('toolbox.ctx.copy')}
       </button>
     </div>
   );

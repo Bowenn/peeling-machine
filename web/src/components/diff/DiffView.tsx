@@ -6,6 +6,7 @@ import type { Exchange, HeaderPair } from '../../types';
 import { Icon } from '../../views/icons';
 import { useSize } from '../../views/hooks';
 import { useStoredState } from '../../views/persist';
+import { rich, useT } from '../../i18n';
 import {
   VOLATILE_HEADERS,
   diffCandidates,
@@ -30,6 +31,7 @@ const SPLIT_MIN = 900;
 const NARROW = 560;
 
 export function DiffView({ diff, listed, selectedId }: Props) {
+  const { t } = useT();
   const { state } = diff;
   const a = useDiffSide(state.a, listed);
   const b = useDiffSide(state.b, listed);
@@ -46,6 +48,7 @@ export function DiffView({ diff, listed, selectedId }: Props) {
     if (!a?.summary || !b?.summary) return null;
     return diffExchanges(a.full ?? a.summary, b.full ?? b.summary, { ignoreHeaders: ignoreVolatile ? VOLATILE_HEADERS : [], sortKeys });
   }, [a?.summary, a?.full, b?.summary, b?.full, ignoreVolatile, sortKeys]);
+
   const same = state.a != null && state.a === state.b;
   const opts = { layout, hideSame, narrow };
 
@@ -56,45 +59,44 @@ export function DiffView({ diff, listed, selectedId }: Props) {
           <Slot letter="a" side={a} diff={diff} listed={listed} selectedId={selectedId} other={b} />
           <Slot letter="b" side={b} diff={diff} listed={listed} selectedId={selectedId} other={a} same={same} />
         </div>
-        <button type="button" className="df-swp" title="Swap A and B" aria-label="Swap A and B" onClick={diff.swap}>
+        <button type="button" className="df-swp" title={t('diff.swap')} aria-label={t('diff.swap')} onClick={diff.swap}>
           <Icon name="swap" size={12} />
         </button>
-        <button type="button" className="df-swp" title="Close the diff (Esc)" aria-label="Close the diff" onClick={diff.close}>
+        <button type="button" className="df-swp" title={t('diff.close-title')} aria-label={t('diff.close')} onClick={diff.close}>
           <Icon name="x" size={11} />
         </button>
       </div>
 
       <div className="df-opts">
-        <div className="vseg tb-sm" role="group" aria-label="Layout">
+        <div className="vseg tb-sm" role="group" aria-label={t('diff.layout')}>
           <button type="button" aria-pressed={layout === 'split'} onClick={() => setLayoutPref({ v: 'split' })}>
-            Split
+            {t('diff.layout.split')}
           </button>
           <button type="button" aria-pressed={layout === 'unified'} onClick={() => setLayoutPref({ v: 'unified' })}>
-            Unified
+            {t('diff.layout.unified')}
           </button>
         </div>
-        <Switch on={hideSame} onChange={setHideSame} label={narrow ? 'Hide same' : 'Hide unchanged'} />
-        {!narrow && <Switch on={ignoreVolatile} onChange={setIgnoreVolatile} label="Ignore volatile headers" />}
-        {!narrow && <Switch on={sortKeys} onChange={setSortKeys} label="Sort JSON keys" />}
+        <Switch on={hideSame} onChange={setHideSame} label={narrow ? t('diff.opt.hide-same') : t('diff.opt.hide-unchanged')} />
+        {!narrow && <Switch on={ignoreVolatile} onChange={setIgnoreVolatile} label={t('diff.opt.ignore-volatile')} />}
+        {!narrow && <Switch on={sortKeys} onChange={setSortKeys} label={t('diff.opt.sort-keys')} />}
         <span className="df-sp" />
         {d && !same && <Summary d={d} />}
       </div>
 
       <div className="df-body">
         {state.picking && !(a?.summary && b?.summary) ? (
-          <Center icon="cursor" title={`Pick ${state.picking.toUpperCase()} in the list`}>
-            Click an exchange in any view. Esc cancels.
+          <Center icon="cursor" title={t('diff.state.pick-title', { slot: state.picking.toUpperCase() })}>
+            {t('diff.state.pick-body')}
           </Center>
         ) : a?.gone || b?.gone ? (
           <Gone side={(a?.gone ? a : b)!} letter={a?.gone ? 'A' : 'B'} listed={listed} diff={diff} other={(a?.gone ? b : a) ?? null} />
         ) : same && a?.summary ? (
-          <Center icon="tri" title={`A and B are the same exchange (#${a.id})`} warn>
-            Pick another B
-            {suggestionLinks(a.summary, listed, (id) => diff.setSlot('b', id))}
+          <Center icon="tri" title={t('diff.state.same-title', { id: a.id })} warn>
+            <PickAnother letter="B" suggestion={suggestionLink(a.summary, listed, (id) => diff.setSlot('b', id))} />
           </Center>
         ) : !ready || !d ? (
-          <Center icon="clock" title="Loading…">
-            Fetching the exchanges.
+          <Center icon="clock" title={t('diff.state.loading')}>
+            {t('diff.state.loading-body')}
           </Center>
         ) : d.identical && !d.incomplete ? (
           <Identical d={d} ignoreVolatile={ignoreVolatile} onCompareAll={() => setIgnoreVolatile(false)} />
@@ -125,6 +127,7 @@ function Slot({
   other: Side | null;
   same?: boolean;
 }) {
+  const { t } = useT();
   const [menu, setMenu] = useState(false);
   const [typing, setTyping] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -161,7 +164,7 @@ function Slot({
     cls += ' picking';
     body = (
       <>
-        <span className="df-pt df-ui">Click an exchange in any view…</span>
+        <span className="df-pt df-ui">{t('diff.slot.picking')}</span>
         <span className="df-sp" />
         <span className="kc">Esc</span>
       </>
@@ -170,9 +173,9 @@ function Slot({
     cls += ' empty';
     body = (
       <>
-        <span className="df-pt df-ui">Pick an exchange</span>
+        <span className="df-pt df-ui">{t('diff.slot.empty')}</span>
         <span className="df-sp" />
-        <span className="df-tm df-ui">Use selected · type #id</span>
+        <span className="df-tm df-ui">{t('diff.slot.empty-hint')}</span>
       </>
     );
   } else if (side.gone) {
@@ -180,8 +183,8 @@ function Slot({
     body = (
       <>
         <span className="df-id">#{side.id}</span>
-        <span className="df-pt">{ex ? `${ex.method} ${ex.path}` : 'unknown'}</span>
-        <span className="df-gone">#{side.id} is gone</span>
+        <span className="df-pt">{ex ? `${ex.method} ${ex.path}` : t('diff.slot.unknown')}</span>
+        <span className="df-gone">{t('diff.gone', { id: side.id })}</span>
       </>
     );
   } else {
@@ -190,7 +193,7 @@ function Slot({
       <>
         <span className="df-id">#{ex.id}</span>
         {ex.replay_of != null && (
-          <span className="df-rp" title={`Replay of #${ex.replay_of}`}>
+          <span className="df-rp" title={t('diff.slot.replay-of', { id: ex.replay_of })}>
             <Icon name="replay" size={11} />
           </span>
         )}
@@ -200,13 +203,13 @@ function Slot({
         </span>
         <span className={`df-st ${statusClass(ex)}`}>{ex.error ? 'ERR' : ex.status || '…'}</span>
         <span className="df-tm">{new Date(ex.started_at).toLocaleTimeString()}</span>
-        {same && <span className="df-same">same as A</span>}
+        {same && <span className="df-same">{t('diff.slot.same-as-a')}</span>}
         {side.fetched && (
-          <span className="df-cv" title="No longer in the GUI's list; fetched from the server">
+          <span className="df-cv" title={t('diff.slot.fetched')}>
             <Icon name="cloud" size={11} />
           </span>
         )}
-        {side.loading && <span className="df-spin" title="Loading bodies" />}
+        {side.loading && <span className="df-spin" title={t('diff.slot.loading')} />}
         <span className="df-sp" />
       </>
     ) : (
@@ -220,7 +223,7 @@ function Slot({
 
   return (
     <div className="df-slot-wrap" ref={ref}>
-      <button type="button" className={cls} onClick={() => setMenu((m) => !m)} aria-haspopup="menu" aria-expanded={menu} aria-label={`Slot ${L}`}>
+      <button type="button" className={cls} onClick={() => setMenu((m) => !m)} aria-haspopup="menu" aria-expanded={menu} aria-label={t('diff.slot.label', { slot: L })}>
         <span className="df-L">{L}</span>
         {body}
         <span className="df-cv">
@@ -229,10 +232,10 @@ function Slot({
       </button>
       {menu && (
         <div className="sc-pop sc-menu df-menu" role="menu">
-          <div className="sc-mh">Slot {L}</div>
+          <div className="sc-mh">{t('diff.slot.label', { slot: L })}</div>
           <button type="button" className="sc-mi" disabled={selectedId == null} onClick={() => selectedId != null && set(selectedId)}>
             <Icon name="cursor" size={12} />
-            Use selected{selectedId != null ? ` (#${selectedId})` : ''}
+            {selectedId != null ? t('diff.slot.use-selected-id', { id: selectedId }) : t('diff.slot.use-selected')}
           </button>
           {typing ? (
             <form
@@ -244,12 +247,12 @@ function Slot({
               }}
             >
               #
-              <input name="id" autoFocus inputMode="numeric" placeholder="id" aria-label="Exchange id" />
+              <input name="id" autoFocus inputMode="numeric" placeholder={t('diff.slot.id-placeholder')} aria-label={t('diff.slot.id-label')} />
             </form>
           ) : (
             <button type="button" className="sc-mi" onClick={() => setTyping(true)}>
               <Icon name="pencil" size={12} />
-              Type an id…
+              {t('diff.slot.type-id')}
             </button>
           )}
           <button
@@ -261,15 +264,15 @@ function Slot({
             }}
           >
             <Icon name="cursor" size={12} />
-            Pick in the list…
+            {t('diff.slot.pick')}
           </button>
           {suggestions.length > 0 && (
             <>
               <div className="sc-msep" />
-              <div className="sc-mh">Suggestions</div>
+              <div className="sc-mh">{t('diff.slot.suggestions')}</div>
               {suggestions.map((c) => (
                 <button key={c.ex.id} type="button" className="sc-mi" onClick={() => set(c.ex.id)}>
-                  <Icon name={c.why.startsWith('original') || c.why.startsWith('replay') ? 'replay' : 'diff'} size={12} />#{c.ex.id} · {c.why}
+                  <Icon name={c.kind === 'original' || c.kind === 'replay' ? 'replay' : 'diff'} size={12} />#{c.ex.id} · {c.why}
                 </button>
               ))}
             </>
@@ -279,7 +282,7 @@ function Slot({
               <div className="sc-msep" />
               <button type="button" className="sc-mi" onClick={() => set(null)}>
                 <Icon name="x" size={11} />
-                Clear
+                {t('diff.slot.clear')}
               </button>
             </>
           )}
@@ -296,17 +299,21 @@ function statusClass(ex: Exchange): string {
   return `status-${Math.floor(s / 100)}xx`;
 }
 
-function suggestionLinks(base: Exchange, listed: Exchange[], onPick: (id: number) => void): ReactNode {
+// The best suggestion as a link, or null without one.
+function suggestionLink(base: Exchange, listed: Exchange[], onPick: (id: number) => void): ReactNode {
   const c = diffCandidates(base, listed)[0];
-  if (!c) return '.';
+  if (!c) return null;
   return (
-    <>
-      , or use a suggestion:{' '}
-      <button type="button" className="df-link" onClick={() => onPick(c.ex.id)}>
-        #{c.ex.id} · {c.why}
-      </button>
-    </>
+    <button type="button" className="df-link" onClick={() => onPick(c.ex.id)}>
+      #{c.ex.id} · {c.why}
+    </button>
   );
+}
+
+// "Pick another B." or "Pick another B, or use a suggestion: <link>".
+function PickAnother({ letter, suggestion }: { letter: string; suggestion: ReactNode }) {
+  const { t } = useT();
+  return <>{suggestion ? rich(t('diff.pick-another-or', { slot: letter }), { link: suggestion }) : t('diff.pick-another', { slot: letter })}</>;
 }
 
 function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
@@ -319,14 +326,16 @@ function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) =
 }
 
 function Summary({ d }: { d: ExchangeDiff }) {
+  const { t } = useT();
   const parts: ReactNode[] = [];
-  if (d.summary.requestLine) parts.push('request line');
-  if (d.summary.headers) parts.push(<><b>{d.summary.headers}</b> header{d.summary.headers === 1 ? '' : 's'}</>);
+  if (d.summary.requestLine) parts.push(t('diff.summary.request-line'));
+  // The count is bold: the plural form is picked by n, {count} filled by rich.
+  if (d.summary.headers) parts.push(rich(t('diff.summary.headers', { n: d.summary.headers }), { count: <b>{d.summary.headers}</b> }));
   const bodyLines = [d.reqBody, d.respBody].reduce((n, x) => n + (x.kind === 'text' ? x.diff.added + x.diff.removed : 0), 0);
   const bodyOther = [d.reqBody, d.respBody].some((x) => (x.kind === 'binary' || x.kind === 'too-large') && !x.equal);
-  if (bodyLines) parts.push(<><b>{bodyLines}</b> body line{bodyLines === 1 ? '' : 's'} changed</>);
-  else if (bodyOther) parts.push('body differs');
-  if (!parts.length) parts.push('no differences');
+  if (bodyLines) parts.push(rich(t('diff.summary.body-lines', { n: bodyLines }), { count: <b>{bodyLines}</b> }));
+  else if (bodyOther) parts.push(t('diff.summary.body-differs'));
+  if (!parts.length) parts.push(t('diff.summary.none'));
   return (
     <span className="df-sum">
       {parts.map((p, i) => (
@@ -354,28 +363,30 @@ function Center({ icon, title, children, warn }: { icon: 'cursor' | 'tri' | 'clo
 }
 
 function Identical({ d, ignoreVolatile, onCompareAll }: { d: ExchangeDiff; ignoreVolatile: boolean; onCompareAll: () => void }) {
+  const { t } = useT();
   const ignored = [...d.reqHeaders, ...d.respHeaders].filter((h) => h.ignored && h.kind !== 'same');
   return (
-    <Center icon="check" title="A and B are identical">
+    <Center icon="check" title={t('diff.identical.title')}>
       {ignored.length > 0 && ignoreVolatile ? (
         <>
-          Ignoring {ignored.length} volatile header{ignored.length === 1 ? '' : 's'} ({ignored.map((h) => h.name).join(', ')}).{' '}
+          {t('diff.identical.ignoring', { n: ignored.length, names: ignored.map((h) => h.name).join(', ') })}{' '}
           <button type="button" className="df-link" onClick={onCompareAll}>
-            Compare them too
+            {t('diff.identical.compare-too')}
           </button>
         </>
       ) : (
-        'Request line, headers and bodies match.'
+        t('diff.identical.match')
       )}
     </Center>
   );
 }
 
 function Gone({ side, letter, listed, diff, other }: { side: Side; letter: 'A' | 'B'; listed: Exchange[]; diff: Diff; other: Side | null }) {
+  const { t } = useT();
   return (
-    <Center icon="tri" title={`#${side.id} is gone`} warn>
-      It left memory and the server no longer has it. Pick another {letter}
-      {other?.summary ? suggestionLinks(other.summary, listed, (id) => diff.setSlot(letter === 'A' ? 'a' : 'b', id)) : '.'}
+    <Center icon="tri" title={t('diff.gone', { id: side.id })} warn>
+      {t('diff.gone-body')}{' '}
+      <PickAnother letter={letter} suggestion={other?.summary ? suggestionLink(other.summary, listed, (id) => diff.setSlot(letter === 'A' ? 'a' : 'b', id)) : null} />
     </Center>
   );
 }
@@ -389,18 +400,20 @@ interface Opts {
 }
 
 function Sections({ d, a, b, opts }: { d: ExchangeDiff; a: Side; b: Side; opts: Opts }) {
+  const { t } = useT();
   const A = a.summary!;
   const B = b.summary!;
+  const delta = B.duration_ms - A.duration_ms;
   return (
     <>
       <RequestLine d={d} a={A} b={B} />
-      <HeadersSection title="Request headers" rows={d.reqHeaders} a={A.id} b={B.id} opts={opts} />
-      <HeadersSection title="Response headers" rows={d.respHeaders} a={A.id} b={B.id} opts={opts} />
-      <BodySection title="Request body" body={d.reqBody} ctype={ctype(A.req_headers)} opts={opts} />
-      <BodySection title="Response body" body={d.respBody} ctype={ctype(A.resp_headers)} opts={opts} />
-      <Fold title="Timing" initiallyOpen={false} note={`A ${A.duration_ms} ms · B ${B.duration_ms} ms`}>
+      <HeadersSection title={t('diff.sec.req-headers')} rows={d.reqHeaders} a={A.id} b={B.id} opts={opts} />
+      <HeadersSection title={t('diff.sec.resp-headers')} rows={d.respHeaders} a={A.id} b={B.id} opts={opts} />
+      <BodySection title={t('diff.sec.req-body')} body={d.reqBody} ctype={ctype(A.req_headers)} opts={opts} />
+      <BodySection title={t('diff.sec.resp-body')} body={d.respBody} ctype={ctype(A.resp_headers)} opts={opts} />
+      <Fold title={t('diff.sec.timing')} initiallyOpen={false} note={t('diff.timing.note', { a: A.duration_ms, b: B.duration_ms })}>
         <div className="df-notice">
-          {A.duration_ms === B.duration_ms ? 'Same duration.' : `B took ${B.duration_ms - A.duration_ms > 0 ? '+' : ''}${B.duration_ms - A.duration_ms} ms compared with A.`}
+          {delta === 0 ? t('diff.timing.same') : t('diff.timing.delta', { delta: `${delta > 0 ? '+' : ''}${delta}` })}
         </div>
       </Fold>
     </>
@@ -429,25 +442,26 @@ function Fold({ title, count, note, initiallyOpen, children }: { title: string; 
 }
 
 function RequestLine({ d, a, b }: { d: ExchangeDiff; a: Exchange; b: Exchange }) {
+  const { t } = useT();
   const pathA = a.path.split('?')[0];
   const pathB = b.path.split('?')[0];
   const rows: { part: string; a: string | null; b: string | null; param?: boolean }[] = [
-    { part: 'method', a: a.method, b: b.method },
-    { part: 'host', a: a.host, b: b.host },
-    { part: 'path', a: pathA, b: pathB },
+    { part: t('diff.part.method'), a: a.method, b: b.method },
+    { part: t('diff.part.host'), a: a.host, b: b.host },
+    { part: t('diff.part.path'), a: pathA, b: pathB },
     ...d.query.map((q) => ({ part: q.name, a: q.a.length ? q.a.join(', ') : null, b: q.b.length ? q.b.join(', ') : null, param: true })),
-    { part: 'status', a: a.error ? `ERR ${a.error}` : String(a.status), b: b.error ? `ERR ${b.error}` : String(b.status) },
+    { part: t('diff.part.status'), a: a.error ? `ERR ${a.error}` : String(a.status), b: b.error ? `ERR ${b.error}` : String(b.status) },
   ];
   const changed = rows.filter((r) => r.a !== r.b).length;
   if (!changed) {
     return (
-      <Fold title="Request line" initiallyOpen={false} note={`same: ${a.method} ${a.path} · ${a.status}`}>
-        <HeaderTable rows={rows.map((r) => ({ name: r.part, kind: 'same' as const, a: [r.a ?? ''], b: [r.b ?? ''] }))} a={a.id} b={b.id} nameLabel="Part" />
+      <Fold title={t('diff.sec.request-line')} initiallyOpen={false} note={t('diff.request-line.same', { line: `${a.method} ${a.path} · ${a.status}` })}>
+        <HeaderTable rows={rows.map((r) => ({ name: r.part, kind: 'same' as const, a: [r.a ?? ''], b: [r.b ?? ''] }))} a={a.id} b={b.id} nameLabel={t('diff.col.part')} />
       </Fold>
     );
   }
   return (
-    <Fold title="Request line" count={changed} initiallyOpen>
+    <Fold title={t('diff.sec.request-line')} count={changed} initiallyOpen>
       <HeaderTable
         rows={rows.map((r) => ({
           name: r.part,
@@ -457,13 +471,14 @@ function RequestLine({ d, a, b }: { d: ExchangeDiff; a: Exchange; b: Exchange })
         }))}
         a={a.id}
         b={b.id}
-        nameLabel="Part"
+        nameLabel={t('diff.col.part')}
       />
     </Fold>
   );
 }
 
 function HeadersSection({ title, rows, a, b, opts }: { title: string; rows: HeaderDiff[]; a: number; b: number; opts: Opts }) {
+  const { t } = useT();
   const [showIgnored, setShowIgnored] = useState(false);
   const [showSame, setShowSame] = useState(!opts.hideSame);
   useEffect(() => setShowSame(!opts.hideSame), [opts.hideSame]);
@@ -472,7 +487,14 @@ function HeadersSection({ title, rows, a, b, opts }: { title: string; rows: Head
   const same = rows.filter((r) => r.kind === 'same');
   if (!changed.length) {
     return (
-      <Fold title={title} initiallyOpen={false} note={rows.length ? `same (${same.length})${ignored.length ? ` · ${ignored.length} volatile ignored` : ''}` : 'none'}>
+      <Fold title={title} initiallyOpen={false} note={
+          rows.length
+            ? ignored.length
+              ? t('diff.headers.same-ignored', { same: same.length, n: ignored.length })
+              : t('diff.headers.same', { n: same.length })
+            : t('diff.headers.none')
+        }
+      >
         {rows.length > 0 && <HeaderTable rows={rows} a={a} b={b} narrow={opts.narrow} />}
       </Fold>
     );
@@ -482,13 +504,13 @@ function HeadersSection({ title, rows, a, b, opts }: { title: string; rows: Head
     <>
       {ignored.length > 0 && !showIgnored && (
         <FoldRow
-          label={`${ignored.length} volatile ignored`}
-          names={`${ignored.map((h) => (h.a.length > 1 || h.b.length > 1 ? `${h.name} (×${Math.max(h.a.length, h.b.length)})` : h.name)).join(', ')} differ`}
+          label={t('diff.headers.volatile-ignored', { n: ignored.length })}
+          names={t('diff.headers.differ', { names: ignored.map((h) => (h.a.length > 1 || h.b.length > 1 ? `${h.name} (×${Math.max(h.a.length, h.b.length)})` : h.name)).join(', ') })}
           onShow={() => setShowIgnored(true)}
           narrow={opts.narrow}
         />
       )}
-      {same.length > 0 && !showSame && <FoldRow label={`${same.length} unchanged`} names={same.map((h) => h.name).join(', ')} onShow={() => setShowSame(true)} narrow={opts.narrow} />}
+      {same.length > 0 && !showSame && <FoldRow label={t('diff.headers.unchanged', { n: same.length })} names={same.map((h) => h.name).join(', ')} onShow={() => setShowSame(true)} narrow={opts.narrow} />}
     </>
   );
   return (
@@ -499,12 +521,13 @@ function HeadersSection({ title, rows, a, b, opts }: { title: string; rows: Head
 }
 
 function FoldRow({ label, names, onShow, narrow }: { label: string; names: string; onShow: () => void; narrow?: boolean }) {
+  const { t } = useT();
   if (narrow) {
     return (
       <div className="df-hfold">
         {label} ·{' '}
         <button type="button" className="df-link" onClick={onShow}>
-          Show
+          {t('diff.show')}
         </button>
       </div>
     );
@@ -516,7 +539,7 @@ function FoldRow({ label, names, onShow, narrow }: { label: string; names: strin
       <td>{names}</td>
       <td>
         <button type="button" className="df-link" onClick={onShow}>
-          Show
+          {t('diff.show')}
         </button>
       </td>
     </tr>
@@ -525,7 +548,8 @@ function FoldRow({ label, names, onShow, narrow }: { label: string; names: strin
 
 const MARK: Record<string, string> = { same: '', changed: '~', added: '+', removed: '−' };
 
-function HeaderTable({ rows, a, b, nameLabel = 'Name', narrow, extra }: { rows: HeaderDiff[]; a: number; b: number; nameLabel?: string; narrow?: boolean; extra?: ReactNode }) {
+function HeaderTable({ rows, a, b, nameLabel, narrow, extra }: { rows: HeaderDiff[]; a: number; b: number; nameLabel?: string; narrow?: boolean; extra?: ReactNode }) {
+  const { t } = useT();
   if (narrow) {
     return (
       <div className="df-hlist">
@@ -557,7 +581,7 @@ function HeaderTable({ rows, a, b, nameLabel = 'Name', narrow, extra }: { rows: 
       <thead>
         <tr>
           <th />
-          <th>{nameLabel}</th>
+          <th>{nameLabel ?? t('diff.col.name')}</th>
           <th>
             <span className="df-abt A">A</span> #{a}
           </th>
@@ -579,10 +603,10 @@ function HeaderTable({ rows, a, b, nameLabel = 'Name', narrow, extra }: { rows: 
                 {r.name}
               </td>
               <td className={r.kind === 'changed' || r.kind === 'removed' ? 'dl' : r.kind === 'added' ? 'nil' : undefined} title={va}>
-                {r.kind === 'added' ? 'absent' : w ? <Words segs={w.a} /> : va}
+                {r.kind === 'added' ? t('diff.absent') : w ? <Words segs={w.a} /> : va}
               </td>
               <td className={r.kind === 'changed' || r.kind === 'added' ? 'ad' : r.kind === 'removed' ? 'nil' : undefined} title={vb}>
-                {r.kind === 'removed' ? 'absent' : w ? <Words segs={w.b} /> : vb}
+                {r.kind === 'removed' ? t('diff.absent') : w ? <Words segs={w.b} /> : vb}
               </td>
             </tr>
           );
@@ -616,11 +640,12 @@ function fmtSize(n: number): string {
 }
 
 function BodySection({ title, body, ctype, opts }: { title: string; body: BodyDiff; ctype?: string; opts: Opts }) {
+  const { t } = useT();
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
-  if (body.kind === 'empty') return <Fold title={title} initiallyOpen={false} note="both empty">{null}</Fold>;
+  if (body.kind === 'empty') return <Fold title={title} initiallyOpen={false} note={t('diff.body.both-empty')}>{null}</Fold>;
   if (body.kind === 'unavailable') {
     return (
-      <Fold title={title} initiallyOpen note="loading…">
+      <Fold title={title} initiallyOpen note={t('diff.body.loading')}>
         <div className="df-skel-box">
           <div className="df-skel" style={{ width: '30%' }} />
           <div className="df-skel" style={{ width: '60%' }} />
@@ -634,7 +659,9 @@ function BodySection({ title, body, ctype, opts }: { title: string; body: BodyDi
     <div className="tb-warnband df-mb6">
       <Icon name="tri" size={12} />
       <span>
-        <b>{body.truncatedA && body.truncatedB ? 'A and B' : body.truncatedA ? 'A' : 'B'}: captured body is truncated</b> (the proxy keeps only the first part of each body, up to --body-cap). Lines past the cut show as removed; read them as unknown, not deleted.
+        {rich(t('diff.body.truncated'), {
+          title: <b>{t('diff.body.truncated-title', { side: body.truncatedA && body.truncatedB ? t('diff.body.a-and-b') : body.truncatedA ? 'A' : 'B' })}</b>,
+        })}
       </span>
     </div>
   );
@@ -642,13 +669,17 @@ function BodySection({ title, body, ctype, opts }: { title: string; body: BodyDi
     const what =
       body.kind === 'too-large' ? (
         <>
-          <b>Too large to diff line by line</b> ({fmtSize(body.sizeA)} vs {fmtSize(body.sizeB)}): sizes and a same / different check only.{' '}
-          <b className={body.equal ? 'df-g' : 'df-o'}>{body.equal ? 'Identical.' : 'Different.'}</b>
+          {rich(t('diff.body.too-large', { a: fmtSize(body.sizeA), b: fmtSize(body.sizeB) }), { title: <b>{t('diff.body.too-large-title')}</b> })}{' '}
+          <b className={body.equal ? 'df-g' : 'df-o'}>{body.equal ? t('diff.body.identical') : t('diff.body.different')}</b>
         </>
       ) : (
         <>
-          <b>Binary.</b>{' '}
-          {body.equal ? `Identical (${fmtSize(body.sizeA)}).` : body.sizeA === body.sizeB ? `Same size, bytes differ · ${fmtSize(body.sizeA)} each.` : `Sizes differ (${fmtSize(body.sizeA)} vs ${fmtSize(body.sizeB)}).`}
+          <b>{t('diff.body.binary')}</b>{' '}
+          {body.equal
+            ? t('diff.body.binary-identical', { size: fmtSize(body.sizeA) })
+            : body.sizeA === body.sizeB
+              ? t('diff.body.binary-same-size', { size: fmtSize(body.sizeA) })
+              : t('diff.body.binary-sizes', { a: fmtSize(body.sizeA), b: fmtSize(body.sizeB) })}
         </>
       );
     return (
@@ -662,10 +693,10 @@ function BodySection({ title, body, ctype, opts }: { title: string; body: BodyDi
     );
   }
   const n = body.diff.added + body.diff.removed;
-  const desc = `${body.json ? 'JSON · pretty-printed' : ctype ?? 'text'} · ${body.sizeA === body.sizeB ? fmtSize(body.sizeA) : `${fmtSize(body.sizeA)} → ${fmtSize(body.sizeB)}`}`;
+  const desc = `${body.json ? t('diff.body.json-pretty') : ctype ?? t('diff.body.text')} · ${body.sizeA === body.sizeB ? fmtSize(body.sizeA) : `${fmtSize(body.sizeA)} → ${fmtSize(body.sizeB)}`}`;
   if (!n) {
     return (
-      <Fold title={title} initiallyOpen={false} note={body.equal ? `identical · ${fmtSize(body.sizeA)}` : `same after formatting · ${desc}`}>
+      <Fold title={title} initiallyOpen={false} note={body.equal ? t('diff.body.identical-note', { size: fmtSize(body.sizeA) }) : t('diff.body.same-after-format', { desc })}>
         {null}
       </Fold>
     );
@@ -675,7 +706,7 @@ function BodySection({ title, body, ctype, opts }: { title: string; body: BodyDi
   return (
     <Fold title={title} count={n} initiallyOpen note={desc}>
       {truncNote}
-      {!body.diff.aligned && <div className="df-notice df-mb6">Too many changes to align: shown as one removed and one added block.</div>}
+      {!body.diff.aligned && <div className="df-notice df-mb6">{t('diff.body.unaligned')}</div>}
       {opts.layout === 'split' && !opts.narrow ? <SplitLines items={items} json={body.json} onExpand={expand} /> : <UnifiedLines items={items} json={body.json} onExpand={expand} />}
     </Fold>
   );
@@ -694,12 +725,11 @@ function Text({ text, json, segs }: { text: string; json: boolean; segs?: Segmen
 }
 
 function FoldLine({ item, onExpand }: { item: Extract<Item, { kind: 'fold' }>; onExpand: (id: number) => void }) {
+  const { t } = useT();
   return (
     <button type="button" className="df-fold2" onClick={() => onExpand(item.id)}>
       <Icon name="chev" size={10} />
-      <span className="df-a">
-        {item.count} unchanged line{item.count === 1 ? '' : 's'}
-      </span>
+      <span className="df-a">{t('diff.fold.lines', { n: item.count })}</span>
       <span>
         · {item.from}–{item.to}
       </span>

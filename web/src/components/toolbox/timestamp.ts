@@ -1,17 +1,26 @@
 // Timestamp detection and conversion for the toolbox (B4): Unix seconds,
 // milliseconds, microseconds and nanoseconds (picked by magnitude), ISO 8601
 // and HTTP dates. Pure; "now" is always passed in.
+import { intlLocale, t, type Key } from '../../i18n';
 
 export type TsKind = 'unix-s' | 'unix-ms' | 'unix-us' | 'unix-ns' | 'iso' | 'http-date';
 
-export const TS_KINDS: { kind: TsKind; label: string }[] = [
-  { kind: 'unix-s', label: 'Unix seconds' },
-  { kind: 'unix-ms', label: 'Unix milliseconds' },
-  { kind: 'unix-us', label: 'Unix microseconds' },
-  { kind: 'unix-ns', label: 'Unix nanoseconds' },
-  { kind: 'iso', label: 'ISO 8601' },
-  { kind: 'http-date', label: 'HTTP date' },
-];
+const KIND_LABEL: Record<TsKind, Key> = {
+  'unix-s': 'toolbox.time.kind.unix-s',
+  'unix-ms': 'toolbox.time.kind.unix-ms',
+  'unix-us': 'toolbox.time.kind.unix-us',
+  'unix-ns': 'toolbox.time.kind.unix-ns',
+  iso: 'toolbox.time.kind.iso',
+  'http-date': 'toolbox.time.kind.http-date',
+};
+
+// Labels in the active language (read when used).
+export const TS_KINDS: { kind: TsKind; readonly label: string }[] = (Object.keys(KIND_LABEL) as TsKind[]).map((kind) => ({
+  kind,
+  get label() {
+    return t(KIND_LABEL[kind]);
+  },
+}));
 
 export type TsResult =
   | {
@@ -60,14 +69,14 @@ export function unixKindFor(n: number): 'unix-s' | 'unix-ms' | 'unix-us' | 'unix
 
 export function parseTimestamp(input: string, force?: TsKind): TsResult {
   const s = input.trim().replace(/^"|"$/g, '');
-  if (!s) return { ok: false, error: 'empty' };
+  if (!s) return { ok: false, error: t('toolbox.time.err.empty') };
 
   if (/^-?\d+(\.\d+)?$/.test(s)) {
     const n = Number(s);
     const digits = s.replace(/^-/, '').split('.')[0].length;
     const magnitude = unixKindFor(n);
     let kind: TsKind = force ?? magnitude;
-    if (!(kind in UNIX_SCALE)) return { ok: false, error: `a number is not ${label(kind)}` };
+    if (!(kind in UNIX_SCALE)) return { ok: false, error: t('toolbox.time.err.number-not', { kind: label(kind) }) };
     const inRange = (k: TsKind) => {
       const v = n * UNIX_SCALE[k as keyof typeof UNIX_SCALE];
       return v >= MIN_MS && v <= MAX_MS;
@@ -100,7 +109,7 @@ export function parseTimestamp(input: string, force?: TsKind): TsResult {
     // zone as local time; keep that, and say so.
     const norm = s.replace(' ', 'T').replace(',', '.').replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
     const ms = Date.parse(/^[+-]\d{2}$/.test(zone ?? '') ? norm + ':00' : norm);
-    if (Number.isNaN(ms)) return { ok: false, error: 'not a valid date' };
+    if (Number.isNaN(ms)) return { ok: false, error: t('toolbox.time.err.invalid-date') };
     const dateOnly = !s.includes(':');
     return {
       ok: true,
@@ -116,11 +125,11 @@ export function parseTimestamp(input: string, force?: TsKind): TsResult {
 
   if (HTTP_DATE.test(s) && (!force || force === 'http-date')) {
     const ms = Date.parse(s);
-    if (Number.isNaN(ms)) return { ok: false, error: 'not a valid date' };
+    if (Number.isNaN(ms)) return { ok: false, error: t('toolbox.time.err.invalid-date') };
     return { ok: true, kind: 'http-date', ms, numericKinds: [], outOfRange: ms < MIN_MS || ms > MAX_MS || undefined };
   }
 
-  return { ok: false, error: 'not a timestamp: expected a Unix time, an ISO 8601 date or an HTTP date' };
+  return { ok: false, error: t('toolbox.time.err.not-timestamp') };
 }
 
 // The calendar year of an epoch-ms value, also far outside Date's range.
@@ -130,7 +139,13 @@ export function yearOf(ms: number): number {
 }
 
 function label(k: TsKind): string {
-  return TS_KINDS.find((x) => x.kind === k)?.label ?? k;
+  return KIND_LABEL[k] ? t(KIND_LABEL[k]) : k;
+}
+
+// The locale the toolbox formats dates in: en-US in English (as before the
+// GUI had languages), else the GUI's language.
+export function dateLocale(lang: string): string {
+  return lang === 'en' ? 'en-US' : intlLocale(lang);
 }
 
 export interface TsFormats {
@@ -173,12 +188,29 @@ export function formatLocal(d: Date, timeZone?: string): string {
   return `${p('year')}-${p('month')}-${p('day')} ${p('hour')}:${p('minute')}:${p('second')}.${msPart} ${p('timeZoneName')}`;
 }
 
-// "just now", "in 14 min", "3 h ago", "2 d ago", "in 1 y".
+type RelUnit = 's' | 'min' | 'h' | 'd' | 'y';
+const REL_FUTURE: Record<RelUnit, Key> = {
+  s: 'toolbox.time.rel.in.s',
+  min: 'toolbox.time.rel.in.min',
+  h: 'toolbox.time.rel.in.h',
+  d: 'toolbox.time.rel.in.d',
+  y: 'toolbox.time.rel.in.y',
+};
+const REL_PAST: Record<RelUnit, Key> = {
+  s: 'toolbox.time.rel.ago.s',
+  min: 'toolbox.time.rel.ago.min',
+  h: 'toolbox.time.rel.ago.h',
+  d: 'toolbox.time.rel.ago.d',
+  y: 'toolbox.time.rel.ago.y',
+};
+
+// "just now", "in 14 min", "3 h ago", "2 d ago", "in 1 y" (in the active
+// language).
 export function relativeTime(ms: number, now: number): string {
   const diff = ms - now;
   const a = Math.abs(diff) / 1000;
-  if (a < 5) return 'just now';
-  const units: [number, string][] = [
+  if (a < 5) return t('toolbox.time.rel.just-now');
+  const units: [number, RelUnit][] = [
     [60, 's'],
     [60, 'min'],
     [24, 'h'],
@@ -186,14 +218,14 @@ export function relativeTime(ms: number, now: number): string {
     [Infinity, 'y'],
   ];
   let v = a;
-  let unit = 's';
+  let unit: RelUnit = 's';
   for (const [size, name] of units) {
     unit = name;
     if (v < size) break;
     v /= size;
   }
   const n = Math.floor(v);
-  return diff > 0 ? `in ${n} ${unit}` : `${n} ${unit} ago`;
+  return t(diff > 0 ? REL_FUTURE[unit] : REL_PAST[unit], { n });
 }
 
 // For in-context hints (a JSON value or header that is probably a date):

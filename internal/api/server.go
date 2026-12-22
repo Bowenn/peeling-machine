@@ -22,6 +22,7 @@ import (
 	"github.com/bowen/peeling-machine/internal/ca"
 	"github.com/bowen/peeling-machine/internal/capture"
 	"github.com/bowen/peeling-machine/internal/decode"
+	"github.com/bowen/peeling-machine/internal/i18n"
 	"github.com/bowen/peeling-machine/internal/rewrite"
 	"github.com/bowen/peeling-machine/web"
 )
@@ -53,6 +54,9 @@ type Server struct {
 	// (/pair, /setup): the address a phone enters and whether the proxy is
 	// on the LAN at all.
 	ProxyAddr string
+	// Locales are the languages of the pairing and token pages; nil means
+	// i18n.Builtin().
+	Locales *i18n.Set
 
 	// lanAddrs lists this machine's interface addresses for /pair; nil
 	// means interfaceAddrs. Tests set it before serving.

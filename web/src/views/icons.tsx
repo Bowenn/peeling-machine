@@ -1,5 +1,6 @@
 // 16×16 stroke icons used by B3 (currentColor). Swap for your existing icon set if you have one.
 import type { ReactNode } from 'react';
+import { useT } from '../i18n';
 
 const P: Record<string, ReactNode> = {
   list: <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />,
@@ -161,8 +162,9 @@ export function Icon({ name, size = 14, sw = 1.6, className }: { name: IconName;
 
 /** ⏸ chip: yellow for a request-phase hold, purple for a response-phase hold. */
 export function HeldChip({ phase = 'request' }: { phase?: 'request' | 'response' }) {
+  const { t } = useT();
   return (
-    <span className={phase === 'response' ? 'hc p' : 'hc'} title={`Held at breakpoint (${phase} phase)`}>
+    <span className={phase === 'response' ? 'hc p' : 'hc'} title={t(phase === 'response' ? 'views.held-chip.response' : 'views.held-chip.request')}>
       <Icon name="pause" size={8} sw={1} />
     </span>
   );

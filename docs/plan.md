@@ -62,6 +62,7 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 14 | ✅ **A6** JSON-defined protocol decoders | Builds on A5's raw streams |
 | 15 | ✅ **C3** Headless/CI mode (C3a), then VS Code extension (C3b) | The extension mostly wraps the GUI and MCP, so it comes late |
 | 16 | ✅ **B5** Phone pairing page | Needs the LAN opt-in from item 0 |
+| 17 | **B6** Multilingual: English, Simplified Chinese, Japanese, Korean, Spanish; outside languages via `--locales`; user guide | Developers in Asia and Latin America; decided 2026-12-21 |
 | — | **A7** Packet-level capture | Separate program; unscheduled |
 
 ---
@@ -315,13 +316,35 @@ The remainder of B2, unblocked by A4.
 **Files:** `web/src/components/toolbox/`, `web/src/components/diff/`,
 `web/src/components/shortcuts/` *(new)*.
 
+### B6 — Multilingual
+
+Design: [`docs/superpowers/specs/2026-12-21-i18n-design.md`](superpowers/specs/2026-12-21-i18n-design.md),
+delivery plan: [`docs/superpowers/plans/2026-12-21-i18n-delivery.md`](superpowers/plans/2026-12-21-i18n-delivery.md)
+(approved 2026-12-21).
+
+**Scope**
+- GUI, pairing pages and VS Code extension in `en`, `zh-CN`, `ja`, `ko`, `es`;
+  Claude translates, English is the only source of truth, every translation
+  says so.
+- A user guide (`docs/guide/`) holds the user-facing detail; `README.md`
+  becomes a short overview; both in the five languages.
+- Users add or override languages with JSON files in `--locales <dir>`
+  (GUI and pairing pages; not the extension).
+- CLI, logs, API errors, MCP output and developer docs stay English.
+
+**Deliveries:** 1 English guide + short README · 3a catalogs, GUI, pairing
+pages · 3c VS Code extension (these three in parallel) · then 2 doc
+translations (after 1) and 3b outside languages (after 3a).
+
 ### B5 — Phone pairing page
 
 Scoped to a web page only (no companion native app), per decision on 2026-04-23.
 
 **Scope**
 - `GET /pair` (served by `internal/api`) renders a page with:
-  - a QR encoding `{proxy: "<lan-ip>:8080", ca_sha256: "…", ca_url: "http://<lan-ip>:9090/api/ca"}`;
+  - a QR encoding `{proxy: "<lan-ip>:8080", ca_sha256: "…", ca_url: "http://<lan-ip>:9090/api/ca"}`
+    (as shipped: the QR opens the public phone-facing `/setup` page instead,
+    since a phone camera can't act on JSON; see Shipped);
   - the host's LAN IP, with a picker if multi-homed;
   - per-platform install instructions (iOS, Android user-trust store, …).
 - Requires the LAN opt-in from Track 0; the page explains how to turn it on.
@@ -362,7 +385,8 @@ Scoped to a web page only (no companion native app), per decision on 2026-04-23.
 
 **Scope — VS Code extension**
 - Start/stop the proxy, show the GUI in a webview, commands for replay and
-  filters.
+  filters. (As shipped: the GUI opens in the browser, decided 2026-12-20; see
+  Follow-ups.)
 - Route VS Code debug sessions through the proxy automatically by setting
   `HTTP(S)_PROXY` and CA trust variables (`NODE_EXTRA_CA_CERTS`,
   `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, …) in the launch environment.
@@ -457,7 +481,7 @@ related work; bigger ones become items.
 - **B4:** an editor opened from a pin or a broken button is anchored at the
   rail's left edge; very crowded Timeline bars show no A / B diff tag; shortcut
   targets changed elsewhere reach the buttons within about 4 s.
-- **Web tooling:** no ESLint (only `tsc -b`). Done 2026-12-20 in PR #24:
+- **Web tooling:** no ESLint (only `tsc -b`). Done 2026-12-19 in PR #24:
   vitest 4.1.12, vite 8.4.4, `@vitejs/plugin-react` 6.3.1; `pnpm audit` clean;
   Node 20.19+ / 22.12+ now required. vitest 5 is out (not needed for any
   advisory).
