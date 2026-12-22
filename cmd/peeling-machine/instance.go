@@ -77,7 +77,7 @@ func proxyFlags(fs *flag.FlagSet, cfg *config.Config) {
 
 // headlessFlags defines the options shared by run and record.
 func headlessFlags(fs *flag.FlagSet, o *headlessOpts) {
-	fs.StringVar(&o.harPath, "har", o.harPath, "write the captured HTTP and WebSocket exchanges to this HAR file on exit (0600; tcp / udp are left out)")
+	fs.StringVar(&o.harPath, "har", o.harPath, "write the captured HTTP and WebSocket exchanges to this HAR file on exit (0600 on Unix; on Windows it inherits the folder's permissions; tcp / udp are left out)")
 	fs.StringVar(&o.addrFile, "addr-file", o.addrFile, "once listening, write the bound addresses and CA paths to this file as JSON (removed on exit); useful with port 0")
 	fs.BoolVar(&o.ephemeralCA, "ephemeral-ca", o.ephemeralCA, "use a new CA (and API token) in a temporary directory, removed on exit, instead of --ca-dir")
 	fs.BoolVar(&o.summary, "summary", o.summary, "print counts by status to stderr on exit")
