@@ -54,7 +54,7 @@ export class TerminalRouting {
       return;
     }
     for (const [k, v] of Object.entries(st.vars)) this.env.replace(k, v);
-    this.env.description = `Peeling Machine: proxy ${st.candidate.addrs.proxy_url} and its CA`;
+    this.env.description = vscode.l10n.t('Peeling Machine: proxy {0} and its CA', st.candidate.addrs.proxy_url);
     this.log(`new terminals routed through ${st.candidate.addrs.proxy_url}`);
   }
 }

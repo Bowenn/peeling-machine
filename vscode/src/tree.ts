@@ -25,7 +25,7 @@ export class ExchangeItem extends vscode.TreeItem {
     this.iconPath = new vscode.ThemeIcon(icon, color ? new vscode.ThemeColor(color) : undefined);
     this.contextValue = replayable(exchange) ? 'exchange.replayable' : 'exchange';
     this.tooltip = tooltip(exchange);
-    this.command = { command: 'peelingMachine.openExchange', title: 'Open', arguments: [exchange.id] };
+    this.command = { command: 'peelingMachine.openExchange', title: vscode.l10n.t('Open'), arguments: [exchange.id] };
   }
 }
 
@@ -35,7 +35,7 @@ function tooltip(e: Exchange): vscode.MarkdownString {
   md.appendCodeblock(label(e), 'text');
   const d = description(e);
   if (d) md.appendMarkdown(d.replace(/[\\`*_{}[\]()#+\-.!|<>]/g, '\\$&'));
-  if (e.error) md.appendMarkdown(`\n\nerror: ${e.error.replace(/[\\`*_{}[\]()#+\-.!|<>]/g, '\\$&')}`);
+  if (e.error) md.appendMarkdown('\n\n' + vscode.l10n.t('error: {0}', e.error.replace(/[\\`*_{}[\]()#+\-.!|<>]/g, '\\$&')));
   return md;
 }
 
@@ -132,13 +132,13 @@ export class ExchangesProvider implements vscode.TreeDataProvider<ExchangeItem> 
       }
       this.counts = { total: all.total, matched: this.query ? page.total : undefined };
       this.countsChanged.fire();
-      this.setMessage(this.query ? `Filter: ${this.query} (${page.total ?? page.exchanges.length} match)` : undefined);
+      this.setMessage(this.query ? vscode.l10n.t('Filter: {0} ({1} matching)', this.query, page.total ?? page.exchanges.length) : undefined);
     } catch (e) {
       if (c !== this.client) return;
       if (e instanceof ApiError && e.status === 400 && this.query) {
-        this.setMessage(`Filter not valid: ${e.message}`);
+        this.setMessage(vscode.l10n.t('Filter not valid: {0}', e.message));
       } else {
-        this.setMessage(`Could not list exchanges: ${(e as Error).message}`);
+        this.setMessage(vscode.l10n.t('Could not list exchanges: {0}', (e as Error).message));
       }
     }
   }
@@ -179,14 +179,14 @@ export class ExchangeDocuments implements vscode.TextDocumentContentProvider {
     const id = Number(new URLSearchParams(uri.query).get('id'));
     const c = this.client();
     this.live.delete(uri.toString());
-    if (!c) return 'Peeling Machine is not running.\n';
-    if (!Number.isInteger(id) || id <= 0) return `Not an exchange: ${uri.toString()}\n`;
+    if (!c) return vscode.l10n.t('Peeling Machine is not running.') + '\n';
+    if (!Number.isInteger(id) || id <= 0) return vscode.l10n.t('Not an exchange: {0}', uri.toString()) + '\n';
     try {
       const e = await c.json<Exchange>('GET', `/api/exchanges/${id}`, { decode: 1 });
       if (e.state && e.state !== 'done') this.live.set(uri.toString(), uri);
       return render(e);
     } catch (e) {
-      return `Exchange #${id}: ${(e as Error).message}\n`;
+      return vscode.l10n.t('Exchange #{0}: {1}', id, (e as Error).message) + '\n';
     }
   }
 
