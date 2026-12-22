@@ -15,6 +15,13 @@ HTTP(S) debugging proxy, from VS Code:
 It is not published to the Marketplace; build the `.vsix` yourself
 ([Development](#development)).
 
+**Languages:** English, 简体中文 (Simplified Chinese), 日本語 (Japanese),
+한국어 (Korean) and Español (Spanish), following VS Code's display language.
+Translations by Claude; English is authoritative. The server's outside
+language files (`--locales`) don't apply to the extension: VS Code reads an
+extension's command and setting names only from the extension's own files.
+Log lines in the output channel and the exchange documents stay English.
+
 ## Requirements
 
 The `peeling-machine` binary, on `PATH` or named by
@@ -196,11 +203,25 @@ code --install-extension peeling-machine.vsix
 `vscode/` is its own pnpm project (not a workspace shared with `web/`),
 so the GUI's build, its lockfile and the Go embed are untouched. It has no
 runtime dependencies: Node's `http` talks to the API, and the `.vsix` holds
-only `out/`.
+`out/`, `package.nls*.json` and `l10n/bundle.l10n.*.json`.
+
+Translations: the contribution text in `package.json` is `%key%`
+references into `package.nls.json` (English) and `package.nls.<locale>.json`
+(`zh-cn`, `ja`, `ko`, `es`); runtime messages are `vscode.l10n.t('English
+text', …)` with `{0}` placeholders, translated in `l10n/bundle.l10n.<locale>.json`.
+Keep every message a string literal: `test/l10n.test.ts` collects them from
+`src` and refuses anything else. `l10n/sources/<locale>.json` records, per
+entry (`nls:<key>`, `l10n:<English text>`), the first 12 hex characters of
+the SHA-256 of the English text it was translated from. `pnpm test` fails
+when an entry is missing or extra, when placeholders, `code` spans or
+command links differ from English, or when a hash no longer matches. So
+changing English text means translating it again in all four languages and
+updating its hashes in the same change.
 
 The unit tests cover the address file, attach-vs-spawn, the `run` / `env`
 command lines and finding the binary, merging the variables into launch
-configurations, the SSE parser, redaction and the exchange rendering.
+configurations, the SSE parser, redaction, the exchange rendering and the
+translations.
 `test:integration` (`src/test/`) builds the binary with `go build`, then
 runs VS Code (the installed one on macOS, `VSCODE_EXECUTABLE`, or one
 `@vscode/test-electron` downloads into `.vscode-test/`) with a throw-away
