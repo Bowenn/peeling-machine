@@ -1,8 +1,8 @@
 # 捕获流量
 
-<!-- i18n-source: docs/guide/en/02-capturing.md sha256:81000d67d627 -->
+<!-- i18n-source: docs/guide/en/02-capturing.md sha256:014b79fde244 -->
 > [!NOTE]
-> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/02-capturing.md](../en/02-capturing.md)（版本 `81000d67d627`，2026-12-21）。
+> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/02-capturing.md](../en/02-capturing.md)（版本 `014b79fde244`，2026-12-21）。
 
 Peeling Machine 能看到你经由其代理端口 `127.0.0.1:8080` 发送的内容。本章介绍如何让命令行工具、浏览器、应用和手机指向它，除 HTTP 外它还记录哪些类型的流量，如何放过固定证书的应用，以及如何把它串联在另一个代理之后。
 
@@ -52,7 +52,7 @@ curl --cacert ~/.peeling-machine/ca.crt --socks5-hostname 127.0.0.1:8080 https:/
 - **http**：一个 HTTP 请求及其响应，包含 header 和 body。包括普通 HTTP、HTTPS（用 CA 解密）以及隧道内的普通 HTTP。
 - **ws**：一个 WebSocket（`ws://`、`wss://`，经由下面任意一种路径）：握手以及每一帧，分片会被重组、去掩码，开启 `permessage-deflate` 时还会解压。该请求会一直保持进行中，直到 socket 关闭。
 - **tcp**：一个原始 TCP 流。SOCKS5 `CONNECT` 或 HTTP `CONNECT` 隧道按客户端首先发送的内容分流：TLS ClientHello 会作为 HTTPS 解密，普通 HTTP 请求走 HTTP 路径（包括重写规则和断点），其他任何内容，或者半秒内什么都没发送（服务器先说话的协议，如 SMTP 或 MySQL），都会成为一个 tcp 请求：原样转发，每次读取记录为一条消息。
-- **udp**：SOCKS5 `UDP ASSOCIATE` 中继数据报。每个目标地址是一个 udp 请求，其消息是双向的数据报；它在一分钟没有流量后，或客户端断开关联时结束。UDP 只能直连，不经过上游代理。
+- **udp**：SOCKS5 `UDP ASSOCIATE` 中继数据报。每个目标地址是一个 udp 请求，其消息是双向的数据报；它在一分钟没有流量后，或客户端断开关联时结束。UDP 只能直连，不经过上游代理；同时最多打开 `--max-udp-associations` 个关联（[空闲连接与限制](#空闲连接与限制)）。
 
 ```bash
 # A raw TCP stream (here an echo server) and a server-first protocol through SOCKS5
@@ -63,6 +63,21 @@ nc -X 5 -x 127.0.0.1:8080 smtp.example 25
 转发的内容从不截断或修改。只有捕获的副本有上限：body 为 `--body-cap` 字节（默认 1 MiB，更长时标记为 `truncated`），流为 `--message-cap` 条消息和 `--body-cap` 字节；计数始终涵盖全部内容。无论上限如何，server-sent events、长轮询和大文件下载都会随到随达客户端。
 
 在 GUI 中查看流见[流](03-reading.md#流)。
+
+## 空闲连接与限制
+
+没人使用的连接会被关闭，这样某台设备忘掉的连接不会一直开着。代理[对你的网络开放](#手机和其他设备)之后，这一点最为重要。
+
+- `--keepalive-timeout`（默认 5 分钟）：等待下一个请求的 HTTP 连接，无论是保持连接的普通代理连接，还是承载 HTTPS 或普通 HTTP 的隧道。正在进行的请求不论多久都不算空闲：长轮询、server-sent events 和缓慢的下载都不受影响。客户端会自行重新连接。
+- `--stream-idle-timeout`（默认 1 小时）：原始 TCP 流、TLS 透传隧道，或 WebSocket 及其他升级后的连接，在两个方向都没有字节传输这么久之后关闭。任一方向有流量都会让它保持打开，所以仍在流动的流绝不会被切断。该请求以错误 `closed: idle timeout: no bytes either way for 1h0m0s` 结束。
+- `--max-udp-associations`（默认 32）：同时打开的 SOCKS5 `UDP ASSOCIATE` 数量，按所有客户端合计。超出的会收到 SOCKS5 失败回复，直到有一个结束。
+
+`0` 关闭其中任意一项。
+
+```bash
+# Quiet WebSockets that must survive a lunch break; keep-alive connections never closed
+peeling-machine --stream-idle-timeout 3h --keepalive-timeout 0
+```
 
 ## TLS 透传
 

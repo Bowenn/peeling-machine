@@ -48,7 +48,7 @@ Every request, response, stream or datagram that goes through the port becomes a
 - **http**: an HTTP request and its response, with headers and bodies. Plain HTTP, HTTPS (decrypted with the CA) and plain HTTP inside a tunnel.
 - **ws**: a WebSocket (`ws://`, `wss://`, through any route below): the handshake plus every frame, fragments reassembled, unmasked, and inflated when `permessage-deflate` is on. The exchange stays live until the socket closes.
 - **tcp**: a raw TCP stream. A SOCKS5 `CONNECT` or an HTTP `CONNECT` tunnel is routed by what the client sends first: a TLS ClientHello is decrypted as HTTPS, a plain HTTP request goes through the HTTP path (rewrite rules and breakpoints included), and anything else, or nothing within half a second (a protocol where the server speaks first, like SMTP or MySQL), becomes a tcp exchange: forwarded as is, each read recorded as a message.
-- **udp**: SOCKS5 `UDP ASSOCIATE` relays datagrams. Each destination is a udp exchange whose messages are the datagrams both ways; it ends after a minute without traffic or when the client drops the association. UDP only goes direct, not through an upstream proxy.
+- **udp**: SOCKS5 `UDP ASSOCIATE` relays datagrams. Each destination is a udp exchange whose messages are the datagrams both ways; it ends after a minute without traffic or when the client drops the association. UDP only goes direct, not through an upstream proxy, and at most `--max-udp-associations` associations are open at once ([Idle connections and limits](#idle-connections-and-limits)).
 
 ```bash
 # A raw TCP stream (here an echo server) and a server-first protocol through SOCKS5
@@ -59,6 +59,21 @@ nc -X 5 -x 127.0.0.1:8080 smtp.example 25
 What is forwarded is never cut or changed. Only the captured copy is capped: a body at `--body-cap` bytes (1 MiB by default, marked `truncated` when longer), a stream at `--message-cap` messages and `--body-cap` bytes; the counts always cover everything. Server-sent events, long polls and large downloads reach the client as they arrive, whatever the cap.
 
 Reading streams in the GUI is covered in [Streams](03-reading.md#streams).
+
+## Idle connections and limits
+
+Connections nobody uses are closed, so a device that forgot one doesn't keep it open forever. This matters most once the proxy is [open to your network](#phones-and-other-devices).
+
+- `--keepalive-timeout` (5 minutes by default): an HTTP connection waiting for its next request, whether a plain proxy connection kept alive or a tunnel carrying HTTPS or plain HTTP. A request in flight is never idle, however long it takes: long polls, server-sent events and slow downloads are not affected. Clients simply reconnect.
+- `--stream-idle-timeout` (1 hour by default): a raw TCP stream, a TLS passthrough tunnel, or a WebSocket or other upgraded connection, after that long with no bytes in either direction. Traffic either way keeps it open, so a stream that still moves is never cut. The exchange ends with the error `closed: idle timeout: no bytes either way for 1h0m0s`.
+- `--max-udp-associations` (32 by default): SOCKS5 `UDP ASSOCIATE`s open at once, counted over all clients. More are refused with the SOCKS5 failure reply until one ends.
+
+`0` turns any of them off.
+
+```bash
+# Quiet WebSockets that must survive a lunch break; keep-alive connections never closed
+peeling-machine --stream-idle-timeout 3h --keepalive-timeout 0
+```
 
 ## TLS passthrough
 

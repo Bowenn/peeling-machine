@@ -48,10 +48,14 @@ func (s *Server) requestPhase(ex *capture.Exchange, req *http.Request, upgrade b
 }
 
 // send is the last step of the request seam: the request delay, the upload
-// throttle, then upstream (roundTrip) or the rule's local answer.
+// throttle, then upstream (roundTrip) or the rule's local answer. Nothing
+// goes on for a client that went away (errDropClient, exchange finished).
 func (s *Server) send(ex *capture.Exchange, req *http.Request, fx rewrite.RequestEffects) (*http.Response, error) {
 	if fx.Delay > 0 {
 		sleepCtx(req.Context(), fx.Delay)
+	}
+	if gone := clientGoneErr(req.Context()); gone != nil {
+		return nil, s.endGone(ex, gone, "before the request was sent")
 	}
 	if fx.Local != nil {
 		// Nothing reads the request body now. Inside a tunnel, what the
@@ -68,7 +72,7 @@ func (s *Server) send(ex *capture.Exchange, req *http.Request, fx rewrite.Reques
 	}
 	// Never wrap http.NoBody: see prepareRequestBody.
 	if fx.UploadBPS > 0 && req.Body != nil && req.Body != http.NoBody {
-		req.Body = rewrite.Throttle(req.Body, fx.UploadBPS)
+		req.Body = rewrite.ThrottleContext(req.Context(), req.Body, fx.UploadBPS)
 	}
 	return s.roundTrip(ex, req)
 }
@@ -88,9 +92,16 @@ func (s *Server) responsePhase(ex *capture.Exchange, req *http.Request, resp *ht
 	}
 	if fx.Delay > 0 {
 		sleepCtx(req.Context(), fx.Delay)
+		if gone := clientGoneErr(req.Context()); gone != nil {
+			resp.Body.Close()
+			if handoff != nil {
+				handoff()
+			}
+			return nil, nil, s.endGone(ex, gone, "during the response delay")
+		}
 	}
 	if fx.DownloadBPS > 0 && bodyAllowed(req.Method, resp.StatusCode) {
-		resp.Body = rewrite.Throttle(resp.Body, fx.DownloadBPS)
+		resp.Body = rewrite.ThrottleContext(req.Context(), resp.Body, fx.DownloadBPS)
 	}
 	return resp, handoff, nil
 }
@@ -134,8 +145,8 @@ func localResponse(req *http.Request, a *rewrite.LocalAnswer) *http.Response {
 	}
 }
 
-// sleepCtx waits d, or until ctx is done (the client went away; what
-// follows then fails on its own).
+// sleepCtx waits d, or until ctx is done (the client went away; the caller
+// checks clientGoneErr).
 func sleepCtx(ctx context.Context, d time.Duration) {
 	t := time.NewTimer(d)
 	defer t.Stop()

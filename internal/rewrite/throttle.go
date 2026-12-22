@@ -1,6 +1,7 @@
 package rewrite
 
 import (
+	"context"
 	"io"
 	"time"
 )
@@ -17,6 +18,13 @@ import (
 // to the other side as soon as it is read, and TCP backpressure slows the
 // sender down to match.
 func Throttle(rc io.ReadCloser, bps int64) io.ReadCloser {
+	return ThrottleContext(context.Background(), rc, bps)
+}
+
+// ThrottleContext is Throttle whose waits end when ctx does: the Read
+// waiting then returns context.Cause(ctx) without reading (a client that
+// went away needs nothing more).
+func ThrottleContext(ctx context.Context, rc io.ReadCloser, bps int64) io.ReadCloser {
 	if bps <= 0 {
 		return rc
 	}
@@ -24,10 +32,11 @@ func Throttle(rc io.ReadCloser, bps int64) io.ReadCloser {
 	if burst < 64 {
 		burst = 64
 	}
-	return &throttled{rc: rc, rate: float64(bps), burst: burst}
+	return &throttled{ctx: ctx, rc: rc, rate: float64(bps), burst: burst}
 }
 
 type throttled struct {
+	ctx     context.Context
 	rc      io.ReadCloser
 	rate    float64 // bytes per second
 	burst   int64   // bucket size, and the most one Read asks for
@@ -56,12 +65,32 @@ func (t *throttled) Read(p []byte) (int, error) {
 	}
 	want := min(int64(len(p)), t.burst)
 	if short := float64(want) - t.tokens; short > 0 {
-		time.Sleep(time.Duration(short / t.rate * float64(time.Second)))
+		if err := t.wait(time.Duration(short / t.rate * float64(time.Second))); err != nil {
+			return 0, err
+		}
 		t.refill(time.Now())
 	}
 	n, err := t.rc.Read(p[:want])
 	t.tokens -= float64(n)
 	return n, err
+}
+
+// wait sleeps d, or until the context ends (its cause is returned). A
+// context that can never end sleeps without a timer.
+func (t *throttled) wait(d time.Duration) error {
+	done := t.ctx.Done()
+	if done == nil {
+		time.Sleep(d)
+		return nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-done:
+		return context.Cause(t.ctx)
+	}
 }
 
 func (t *throttled) Close() error { return t.rc.Close() }

@@ -14,9 +14,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bowen/peeling-machine/internal/config"
 	"github.com/bowen/peeling-machine/internal/har"
+	"github.com/bowen/peeling-machine/internal/proxy"
 	"github.com/bowen/peeling-machine/internal/proxyenv"
 )
 
@@ -281,4 +283,30 @@ func TestInstanceLocales(t *testing.T) {
 			t.Error("a file as --locales: no error")
 		}
 	})
+}
+
+// The connection flags reach the proxy; their defaults are the proxy's.
+func TestInstanceConnectionFlags(t *testing.T) {
+	def, err := config.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if def.KeepAliveTimeout != proxy.DefaultKeepAliveTimeout || def.StreamIdleTimeout != proxy.DefaultStreamIdleTimeout ||
+		def.MaxUDPAssociations != proxy.DefaultMaxUDPAssociations {
+		t.Fatalf("defaults %v %v %d", def.KeepAliveTimeout, def.StreamIdleTimeout, def.MaxUDPAssociations)
+	}
+	cfg := freeConfig(t)
+	fs := flag.NewFlagSet("t", flag.ContinueOnError)
+	proxyFlags(fs, &cfg)
+	if err := fs.Parse([]string{"--keepalive-timeout", "7s", "--stream-idle-timeout", "0", "--max-udp-associations", "3"}); err != nil {
+		t.Fatal(err)
+	}
+	in, err := startInstance(cfg, headlessOpts{}, quietLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.stop()
+	if in.proxy.KeepAliveTimeout != 7*time.Second || in.proxy.StreamIdleTimeout != 0 || in.proxy.MaxUDPAssociations != 3 {
+		t.Fatalf("proxy got %v %v %d", in.proxy.KeepAliveTimeout, in.proxy.StreamIdleTimeout, in.proxy.MaxUDPAssociations)
+	}
 }

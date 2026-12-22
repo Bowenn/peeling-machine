@@ -271,6 +271,13 @@ failed mid-stream (the client's connection is then reset). They are
 `pending` until connected, `receiving` while open, `done` when closed (a UDP
 flow closes after 60 s without a datagram, or with its association).
 
+A `tcp` (passthrough included) or `ws` exchange that the proxy closed itself
+says why in `error`: `closed: idle timeout: no bytes either way for <d>`
+after `--stream-idle-timeout` (default 1 h) without traffic either way, or
+`cut: the proxy shut down` when shutdown had to cut it. The proxy port
+refuses a SOCKS5 `UDP ASSOCIATE` past `--max-udp-associations` (default 32)
+with reply `0x01`; nothing is recorded for it.
+
 `Message`:
 
 ```jsonc
@@ -568,10 +575,15 @@ held at the response phase.
 `timeout_ms`, or the server default (`--hold-timeout`, 2 minutes; see
 `default_timeout_ms`). At the deadline the hold is released unchanged
 (`outcome: "timeout"`), so a forgotten breakpoint can't hang a client. A
-client that disconnects while held ends the hold too (`client_gone`; noticed on
-plain HTTP and replays, not inside a CONNECT tunnel — HTTPS or plain HTTP —
-or a SOCKS5 connection, which wait for the timeout; a request-phase hold
-that times out there is then still sent upstream).
+client that disconnects while held ends the hold too (`client_gone`, error
+`client went away while held at … breakpoint`), on plain HTTP, inside a
+CONNECT tunnel (HTTPS or plain HTTP), in a SOCKS5 connection and for a replay
+whose API call is cancelled; a request held for a client that left is never
+sent upstream, even when its deadline passes at the same moment. As with Go's
+HTTP server, a client that half-closes its sending side while it waits counts
+as gone. Rewrite delays and bandwidth waits end the same way (`client went
+away before the request was sent` / `… during the response delay`). A hold
+ended because the proxy shut down records `cut: the proxy shut down`.
 
 When the server runs without a breakpoint manager, every breakpoint and
 hold-queue endpoint answers `503`.

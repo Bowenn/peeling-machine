@@ -1,8 +1,8 @@
 # Capturar tráfico
 
-<!-- i18n-source: docs/guide/en/02-capturing.md sha256:81000d67d627 -->
+<!-- i18n-source: docs/guide/en/02-capturing.md sha256:014b79fde244 -->
 > [!NOTE]
-> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/02-capturing.md](../en/02-capturing.md) (versión `81000d67d627`, 2026-12-21).
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/02-capturing.md](../en/02-capturing.md) (versión `014b79fde244`, 2026-12-21).
 
 Peeling Machine ve lo que envías a través de su puerto de proxy, `127.0.0.1:8080`. Este capítulo muestra cómo dirigir hacia él herramientas de línea de comandos, navegadores, apps y teléfonos, qué tipos de tráfico registra además de HTTP, cómo dejar en paz a las apps que fijan sus certificados y cómo encadenarlo detrás de otro proxy.
 
@@ -52,7 +52,7 @@ Cada solicitud, respuesta, flujo o datagrama que pasa por el puerto se convierte
 - **http**: una solicitud HTTP y su respuesta, con encabezados y cuerpos. HTTP sin cifrar, HTTPS (descifrado con la CA) y HTTP sin cifrar dentro de un túnel.
 - **ws**: un WebSocket (`ws://`, `wss://`, por cualquiera de las rutas de abajo): el handshake más cada trama, con los fragmentos reensamblados, sin máscara e inflados cuando `permessage-deflate` está activado. El intercambio sigue en vivo hasta que se cierra el socket.
 - **tcp**: un flujo TCP sin procesar. Un `CONNECT` de SOCKS5 o un túnel `CONNECT` de HTTP se enruta según lo que el cliente envía primero: un ClientHello de TLS se descifra como HTTPS, una solicitud HTTP sin cifrar pasa por la ruta HTTP (reglas de reescritura y breakpoints incluidos), y cualquier otra cosa, o nada en medio segundo (un protocolo en el que el servidor habla primero, como SMTP o MySQL), se convierte en un intercambio tcp: se reenvía tal cual y cada lectura se registra como un mensaje.
-- **udp**: `UDP ASSOCIATE` de SOCKS5 retransmite datagramas. Cada destino es un intercambio udp cuyos mensajes son los datagramas en ambas direcciones; termina tras un minuto sin tráfico o cuando el cliente abandona la asociación. UDP solo va directo, no a través de un proxy upstream.
+- **udp**: `UDP ASSOCIATE` de SOCKS5 retransmite datagramas. Cada destino es un intercambio udp cuyos mensajes son los datagramas en ambas direcciones; termina tras un minuto sin tráfico o cuando el cliente abandona la asociación. UDP solo va directo, no a través de un proxy upstream, y como mucho hay `--max-udp-associations` asociaciones abiertas a la vez ([Conexiones inactivas y límites](#conexiones-inactivas-y-límites)).
 
 ```bash
 # A raw TCP stream (here an echo server) and a server-first protocol through SOCKS5
@@ -63,6 +63,21 @@ nc -X 5 -x 127.0.0.1:8080 smtp.example 25
 Lo que se reenvía nunca se corta ni se cambia. Solo se limita la copia capturada: un cuerpo a `--body-cap` bytes (1 MiB de forma predeterminada, marcado `truncated` cuando es más largo), un flujo a `--message-cap` mensajes y `--body-cap` bytes; los conteos siempre lo cubren todo. Los eventos enviados por el servidor, los long polls y las descargas grandes llegan al cliente a medida que llegan, sea cual sea el límite.
 
 Cómo leer los flujos en la GUI se explica en [Flujos](03-reading.md#flujos).
+
+## Conexiones inactivas y límites
+
+Las conexiones que nadie usa se cierran, para que un dispositivo que olvidó una no la mantenga abierta para siempre. Esto importa sobre todo cuando el proxy está [abierto a tu red](#teléfonos-y-otros-dispositivos).
+
+- `--keepalive-timeout` (5 minutos por defecto): una conexión HTTP que espera su siguiente petición, ya sea una conexión de proxy normal mantenida viva o un túnel que lleva HTTPS o HTTP en claro. Una petición en curso nunca está inactiva, dure lo que dure: los long polls, los server-sent events y las descargas lentas no se ven afectados. Los clientes simplemente se reconectan.
+- `--stream-idle-timeout` (1 hora por defecto): un flujo TCP crudo, un túnel de TLS passthrough, o un WebSocket u otra conexión actualizada, tras ese tiempo sin bytes en ninguna dirección. El tráfico en cualquier sentido la mantiene abierta, así que un flujo que todavía se mueve nunca se corta. El intercambio termina con el error `closed: idle timeout: no bytes either way for 1h0m0s`.
+- `--max-udp-associations` (32 por defecto): los `UDP ASSOCIATE` de SOCKS5 abiertos a la vez, contando todos los clientes. Los que sobran se rechazan con la respuesta de fallo de SOCKS5 hasta que termine alguno.
+
+`0` desactiva cualquiera de ellos.
+
+```bash
+# Quiet WebSockets that must survive a lunch break; keep-alive connections never closed
+peeling-machine --stream-idle-timeout 3h --keepalive-timeout 0
+```
 
 ## TLS passthrough
 

@@ -21,6 +21,16 @@ type Config struct {
 	UpstreamSOCKS5 string
 	ProxiesConfig  string
 	HoldTimeout    time.Duration
+	// KeepAliveTimeout closes an HTTP connection (plain, or a tunnel
+	// serving HTTP) waiting this long for its next request;
+	// StreamIdleTimeout closes a raw TCP, TLS passthrough or upgraded
+	// connection after this long with no bytes either way. 0 turns one
+	// off.
+	KeepAliveTimeout  time.Duration
+	StreamIdleTimeout time.Duration
+	// MaxUDPAssociations caps concurrent SOCKS5 UDP associations; 0: no
+	// limit.
+	MaxUDPAssociations int
 	// TLSPassthrough is a comma-separated list of host globs whose TLS is
 	// tunneled undecrypted; TLSPassthroughFile adds the globs in a file
 	// (one per line), reloaded when it changes.
@@ -82,7 +92,12 @@ func Default() (Config, error) {
 		MessageCap: 10000,
 		// A breakpoint hold nobody decides is released after this long.
 		HoldTimeout: 2 * time.Minute,
-		Store:       "ring",
+		// The proxy's defaults (proxy.DefaultKeepAliveTimeout, …; see
+		// internal/proxy/idle.go and udp.go for why).
+		KeepAliveTimeout:   5 * time.Minute,
+		StreamIdleTimeout:  time.Hour,
+		MaxUDPAssociations: 32,
+		Store:              "ring",
 		// The database holds decrypted traffic: keep a week by default.
 		StoreMaxRows: 100000,
 		StoreMaxAge:  7 * 24 * time.Hour,

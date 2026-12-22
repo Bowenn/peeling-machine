@@ -37,9 +37,7 @@ Full details: [`docs/api.md`](../../api.md#authentication).
 Binding the ports beyond loopback (for a phone, [Phones and other devices](02-capturing.md#phones-and-other-devices)) exposes them to everyone on that network. Only do it on a network you trust, and stop the process or go back to the defaults when you're done:
 
 - The proxy port has no authentication: anyone who can reach it can use it as an open HTTP and SOCKS5 proxy, and their traffic is captured.
-- No idle timeouts: intercepted HTTPS sessions, tunnels and upgraded connections (WebSocket, raw TCP) stay open while silent.
-- No global cap on UDP associations (each holds up to 257 sockets).
-- A client that leaves inside a tunnel isn't noticed: holds, delays and throttles inside it end only at their timeouts.
+- Idle connections are closed and SOCKS5 UDP associations are capped (`--keepalive-timeout`, `--stream-idle-timeout`, `--max-udp-associations`; [Idle connections and limits](02-capturing.md#idle-connections-and-limits)). Nothing caps the number of TCP connections, though: anyone who can reach the port can open as many as your system allows.
 
 The API still needs the token from other devices, and the pairing pages never show it.
 
