@@ -37,3 +37,6 @@ go.work.sum
 # Local AI-assistant state (session worktrees, settings, notes)
 .claude/
 .remember/
+
+# GoReleaser output (goreleaser release --snapshot, .goreleaser.yaml)
+/dist/

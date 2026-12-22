@@ -2,9 +2,9 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md) | 日本語 | [한국어](README.ko.md) | [Español](README.es.md)
 
-<!-- i18n-source: README.md sha256:8adee93d7031 -->
+<!-- i18n-source: README.md sha256:5447324c53f6 -->
 > [!NOTE]
-> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[README.md](README.md)（バージョン `8adee93d7031`、2026-12-21）。
+> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[README.md](README.md)（バージョン `5447324c53f6`、2026-12-21）。
 
 Peeling Machine は、ローカルの HTTP/HTTPS ネットワークトラフィックをキャプチャして調べるための開発者ツールです。独自の認証局（CA）を持つローカルの MITM プロキシとして動作し、ブラウザやモバイルデバイスからのリクエストを傍受・復号・記録するので、API のデバッグやネットワーク解析が簡単になります。
 
@@ -14,7 +14,19 @@ React GUI を組み込んだ自己完結型の Go バイナリ 1 つで、GUI �
 
 ## インストール
 
-Go 1.26.2+（`go.mod` のバージョン）が必要です。GUI のビルドには Node 20.19+ または 22.12+ と [pnpm](https://pnpm.io) も必要です。
+[GitHub Releases](https://github.com/Bowenn/peeling-machine/releases) から自分のシステム用のアーカイブをダウンロードし、`checksums.txt` で検証して、バイナリを `PATH` に置きます:
+
+```bash
+# macOS on Apple silicon; the guide lists the other archives
+shasum -a 256 --ignore-missing -c checksums.txt
+mkdir peeling-machine && tar -xzf peeling-machine_0.1.0_darwin_arm64.tar.gz -C peeling-machine
+install -m 0755 peeling-machine/peeling-machine ~/.local/bin/
+peeling-machine version
+```
+
+バイナリにはまだ署名がないため、macOS と Windows では初回実行の前に確認が出ます。[macOS](docs/guide/ja/01-install.md#macos-で署名なしのバイナリを許可する) と [Windows](docs/guide/ja/01-install.md#windows-の-smartscreen) を参照してください。
+
+代わりにソースからビルドするには、Go 1.26.2+（`go.mod` のバージョン）が必要です。GUI のビルドには Node 20.19+ または 22.12+ と [pnpm](https://pnpm.io) も必要です。
 
 ```bash
 # Build the React GUI once (produces web/dist, which the Go binary embeds).

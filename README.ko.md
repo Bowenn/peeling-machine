@@ -2,9 +2,9 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | 한국어 | [Español](README.es.md)
 
-<!-- i18n-source: README.md sha256:8adee93d7031 -->
+<!-- i18n-source: README.md sha256:5447324c53f6 -->
 > [!NOTE]
-> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [README.md](README.md) (버전 `8adee93d7031`, 2026-12-21).
+> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [README.md](README.md) (버전 `5447324c53f6`, 2026-12-21).
 
 Peeling Machine은 로컬 HTTP/HTTPS 네트워크 트래픽을 캡처하고 살펴보기 위한 개발자 도구입니다. 자체 인증 기관(CA)을 갖춘 로컬 MITM 프록시로 동작하며, 브라우저와 모바일 기기의 요청을 가로채고 복호화하여 기록하므로 API 디버깅과 네트워크 분석이 쉬워집니다.
 
@@ -14,7 +14,19 @@ React GUI가 내장된 하나의 독립 실행형 Go 바이너리이며, GUI는 
 
 ## 설치
 
-Go 1.26.2+(`go.mod`의 버전)가 필요하며, GUI를 빌드하려면 Node 20.19+ 또는 22.12+와 [pnpm](https://pnpm.io)이 필요합니다.
+[GitHub Releases](https://github.com/Bowenn/peeling-machine/releases)에서 자신의 시스템에 맞는 압축 파일을 다운로드하고, `checksums.txt`로 검증한 뒤, 바이너리를 `PATH`에 둡니다:
+
+```bash
+# macOS on Apple silicon; the guide lists the other archives
+shasum -a 256 --ignore-missing -c checksums.txt
+mkdir peeling-machine && tar -xzf peeling-machine_0.1.0_darwin_arm64.tar.gz -C peeling-machine
+install -m 0755 peeling-machine/peeling-machine ~/.local/bin/
+peeling-machine version
+```
+
+바이너리에 아직 서명이 없으므로 macOS와 Windows는 처음 실행하기 전에 확인을 요청합니다: [macOS](docs/guide/ko/01-install.md#macos에서-서명되지-않은-바이너리-허용)와 [Windows](docs/guide/ko/01-install.md#windows의-smartscreen)를 참고하세요.
+
+대신 소스에서 빌드하려면 Go 1.26.2+(`go.mod`의 버전)가 필요하며, GUI를 빌드하려면 Node 20.19+ 또는 22.12+와 [pnpm](https://pnpm.io)이 필요합니다.
 
 ```bash
 # Build the React GUI once (produces web/dist, which the Go binary embeds).
