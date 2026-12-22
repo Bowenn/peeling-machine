@@ -198,6 +198,42 @@ func TestDirAddsLanguage(t *testing.T) {
 	}
 }
 
+// Completeness counts translated keys: values equal to English (a fresh
+// template) count as untranslated.
+func TestDirCompletenessCountsTranslated(t *testing.T) {
+	r := newDirRig(t)
+	en := english(t)
+	c := &Catalog{Meta: Meta{Code: "vi", Name: "Tiếng Việt", EnglishName: "Vietnamese"}, GUI: map[string]Value{}, Pages: map[string]Value{}, Source: map[string]string{}}
+	for k, v := range en.GUI {
+		c.GUI[k], c.Source["gui."+k] = v, Hash(v)
+	}
+	for k, v := range en.Pages {
+		c.Pages[k], c.Source["pages."+k] = v, Hash(v)
+	}
+	r.write("vi.json", c)
+	s := r.open(false)
+	if l, _ := findLang(t, s, "vi"); l.Completeness != 0 {
+		t.Errorf("an all-English file: completeness %v, want 0", l.Completeness)
+	}
+	c.GUI["toolbar.clear"] = Value{Text: "Xóa"}
+	r.write("vi.json", c)
+	s.Check()
+	if l, _ := findLang(t, s, "vi"); l.Completeness != 1/float64(len(en.GUI)+len(en.Pages)) {
+		t.Errorf("one translated key: completeness %v", l.Completeness)
+	}
+	// An override counts the merged language.
+	before, _ := findLang(t, s, "ja")
+	r.write("ja.json", outside(t, "ja", "日本語", "Japanese", map[string]string{"gui.toolbar.clear": "Clear"}))
+	s.Check()
+	after, _ := findLang(t, s, "ja")
+	if after.Completeness >= before.Completeness {
+		t.Errorf("overriding a key with the English text: %v → %v", before.Completeness, after.Completeness)
+	}
+	if want := Completeness(s.Catalog("ja"), en); after.Completeness != want {
+		t.Errorf("ja completeness %v, Completeness of the merged catalog %v", after.Completeness, want)
+	}
+}
+
 func TestDirOverlaysBuiltin(t *testing.T) {
 	r := newDirRig(t)
 	r.write("ja.json", outside(t, "ja", "日本語 (mine)", "Japanese", map[string]string{"gui.toolbar.clear": "全部消す"}))

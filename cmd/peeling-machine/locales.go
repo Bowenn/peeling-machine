@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -206,8 +207,21 @@ func localesCheck(args []string, stdout, stderr io.Writer) int {
 	if builtin != nil {
 		fmt.Fprintf(stdout, "overrides the built-in %s key by key: keys this file leaves out keep the built-in text\n", builtin.Meta.Name)
 	}
-	n := len(kept.GUI) + len(kept.Pages)
-	fmt.Fprintf(stdout, "kept %d of %d keys (%d%%)\n", n, total, n*100/max(total, 1))
+	// The completeness the server reports: for a built-in code, of the
+	// built-in language with this file laid over it.
+	merged := kept
+	if builtin != nil {
+		merged = builtin
+		for k, v := range kept.GUI {
+			merged.GUI[k] = v
+		}
+		for k, v := range kept.Pages {
+			merged.Pages[k] = v
+		}
+	}
+	done := i18n.Completeness(merged, en)
+	fmt.Fprintf(stdout, "translated %d%% (%d of %d keys; a value equal to English counts as untranslated), %d keys kept\n",
+		i18n.Percent(done), int(math.Round(done*float64(total))), total, len(kept.GUI)+len(kept.Pages))
 
 	var missing, stale, dropped []string
 	same := 0
@@ -307,7 +321,7 @@ func localesList(args []string, stdout, stderr io.Writer) int {
 		case l.UserProvided:
 			from = "user-provided"
 		}
-		fmt.Fprintf(tw, "%s\t%d%%\t%s\t%s\t%s\n", l.Code, int(l.Completeness*100), from, l.EnglishName, l.Name)
+		fmt.Fprintf(tw, "%s\t%d%%\t%s\t%s\t%s\n", l.Code, i18n.Percent(l.Completeness), from, l.EnglishName, l.Name)
 	}
 	_ = tw.Flush()
 	return 0

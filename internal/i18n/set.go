@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -27,7 +28,7 @@ type Language struct {
 	EnglishName  string  `json:"english_name"`
 	Builtin      bool    `json:"builtin"`
 	UserProvided bool    `json:"user_provided"`
-	Completeness float64 `json:"completeness"` // share of English keys present after validation
+	Completeness float64 `json:"completeness"` // share of English keys translated (Completeness)
 }
 
 // entry is one language of a Set.
@@ -208,13 +209,12 @@ func Builtin() *Set {
 // Languages lists the available languages, English first.
 func (s *Set) Languages() []Language {
 	st := s.state.Load()
-	total := len(st.en.GUI) + len(st.en.Pages)
 	out := make([]Language, 0, len(st.order))
 	for _, code := range st.order {
 		e := st.langs[code]
 		l := Language{Code: code, Name: e.cat.Meta.Name, EnglishName: e.cat.Meta.EnglishName, Builtin: e.builtin, UserProvided: e.userProvided, Completeness: 1}
-		if code != "en" && total > 0 {
-			l.Completeness = float64(len(e.cat.GUI)+len(e.cat.Pages)) / float64(total)
+		if code != "en" {
+			l.Completeness = Completeness(e.cat, st.en)
 		}
 		out = append(out, l)
 	}
@@ -254,6 +254,58 @@ func (s *Set) Catalog(code string) *Catalog {
 		out.Pages[k] = v.clone()
 	}
 	return out
+}
+
+// Completeness is the share of English keys (gui and pages together) that
+// c translates: a key counts when c has it and its value differs from
+// English's, so a fresh `locales template` file is 0 and strings that
+// legitimately stay the same ("JSON") count as untranslated. English
+// itself is 1.
+func Completeness(c, en *Catalog) float64 {
+	if c == en {
+		return 1
+	}
+	total := len(en.GUI) + len(en.Pages)
+	if total == 0 {
+		return 1
+	}
+	n := 0
+	count := func(vals, english map[string]Value) {
+		for k, ev := range english {
+			if v, ok := vals[k]; ok && !sameValue(v, ev) {
+				n++
+			}
+		}
+	}
+	count(c.GUI, en.GUI)
+	count(c.Pages, en.Pages)
+	return float64(n) / float64(total)
+}
+
+// Percent is a completeness as a whole percentage, rounded down (so only
+// a complete language shows 100).
+func Percent(completeness float64) int {
+	return int(math.Floor(completeness*100 + 1e-9))
+}
+
+// sameValue reports whether two values are the same text: equal strings,
+// or equal plural forms.
+func sameValue(a, b Value) bool {
+	if (a.Plural == nil) != (b.Plural == nil) {
+		return false
+	}
+	if a.Plural == nil {
+		return a.Text == b.Text
+	}
+	if len(a.Plural) != len(b.Plural) {
+		return false
+	}
+	for k, s := range a.Plural {
+		if t, ok := b.Plural[k]; !ok || s != t {
+			return false
+		}
+	}
+	return true
 }
 
 // Tag is the language tag of an available code, or English's.

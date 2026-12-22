@@ -33,7 +33,7 @@ export function LanguageMenu() {
       ? l.userProvided
         ? t('lang.overridden')
         : ''
-      : `${t('lang.user-provided')} · ${t('lang.completeness', { pct: Math.floor(l.completeness * 100) })}`;
+      : `${t('lang.user-provided')} · ${t('lang.completeness', { pct: Math.floor(l.completeness * 100 + 1e-9) })}`;
     return (
       <button
         key={l.code}

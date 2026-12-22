@@ -1027,9 +1027,9 @@ language file.
     { "code": "en", "name": "English", "english_name": "English",
       "builtin": true, "user_provided": false, "completeness": 1 },
     { "code": "ja", "name": "日本語", "english_name": "Japanese",
-      "builtin": true, "user_provided": true, "completeness": 1 },   // a built-in language with overrides from the folder
+      "builtin": true, "user_provided": true, "completeness": 0.972 },  // a built-in language with overrides from the folder
     { "code": "vi", "name": "Tiếng Việt", "english_name": "Vietnamese",
-      "builtin": false, "user_provided": true, "completeness": 0.63 } // a language added by the folder
+      "builtin": false, "user_provided": true, "completeness": 0.52 }   // a language added by the folder
   ]
 }
 ```
@@ -1041,8 +1041,14 @@ language file.
   overrides of a built-in one. The GUI fetches `GET /api/locales/{code}` for
   every language with `user_provided`.
 - `completeness`: the share of English keys (`gui` and `pages` together)
-  the language has after validation, `0`–`1`; English is `1`. A built-in
-  language with overrides counts its built-in and its outside keys.
+  the language translates, `0`–`1`: a key counts only when, after
+  validation, its value differs from the English one. Missing keys, dropped
+  keys and values identical to English (a fresh `locales template` file, or
+  strings that legitimately stay the same, such as "JSON") count as
+  untranslated, so built-in languages are slightly below `1`; English is
+  `1`. A built-in language with overrides is counted over the merged
+  language. `peeling-machine locales list` and `check` show the same
+  number, rounded down to a whole percent.
 - `name` is the language's name in itself (the menu label), `english_name`
   its English name.
 

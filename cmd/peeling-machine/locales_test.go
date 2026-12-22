@@ -241,3 +241,46 @@ func TestLocalesUsage(t *testing.T) {
 		}
 	}
 }
+
+// check and list report the same completeness: translated keys only.
+func TestLocalesCheckMatchesList(t *testing.T) {
+	percent := func(t *testing.T, out, code string) string {
+		t.Helper()
+		for _, line := range strings.Split(out, "\n") {
+			if f := strings.Fields(line); len(f) > 1 && f[0] == code {
+				return f[1]
+			}
+		}
+		t.Fatalf("no %s line in\n%s", code, out)
+		return ""
+	}
+	dir := t.TempDir()
+	fresh := writeTemplate(t, dir, "vi.json", "vi", nil)
+	out, _, _ := runLocalesT(t, "check", fresh)
+	if !strings.Contains(out, "translated 0% (0 of ") {
+		t.Errorf("a fresh template:\n%s", out)
+	}
+	list, _, _ := runLocalesT(t, "list", "--locales", dir)
+	if got := percent(t, list, "vi"); got != "0%" {
+		t.Errorf("list: vi %s", got)
+	}
+
+	writeTemplate(t, dir, "vi.json", "vi", func(c *i18n.Catalog) {
+		c.GUI["toolbar.clear"] = i18n.Value{Text: "Xóa"}
+	})
+	ja := writeTemplate(t, dir, "ja.json", "ja", func(c *i18n.Catalog) {
+		c.GUI = map[string]i18n.Value{"toolbar.clear": {Text: "Clear"}} // back to English
+		c.Pages = map[string]i18n.Value{}
+	})
+	list, _, _ = runLocalesT(t, "list", "--locales", dir)
+	for _, c := range []struct{ code, path string }{{"vi", filepath.Join(dir, "vi.json")}, {"ja", ja}} {
+		out, _, _ := runLocalesT(t, "check", c.path)
+		want := "translated " + percent(t, list, c.code) + " ("
+		if !strings.Contains(out, want) {
+			t.Errorf("%s: check lacks %q:\n%s", c.code, want, out)
+		}
+	}
+	if got := percent(t, list, "ja"); got == "100%" {
+		t.Errorf("ja with a key set back to English: %s", got)
+	}
+}
