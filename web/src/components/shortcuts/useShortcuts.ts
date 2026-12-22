@@ -4,6 +4,7 @@
 // keyboard binding and the editor / manage / cheat sheet windows.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, listBreakpoints, replayExchange, updateBreakpoint } from '../../api';
+import { t } from '../../i18n';
 import { useSearchHistory } from '../../filterState';
 import type { BreakpointRule, Exchange } from '../../types';
 import { RulesError, getRewrites, putRewrites, setProfile, throttleProfiles } from '../rules/rulesApi';
@@ -157,7 +158,7 @@ export function useShortcuts(deps: Deps): Shortcuts {
           try {
             d.onReplayed(await replayExchange(exId));
           } catch (e) {
-            if (e instanceof ApiError && e.status === 409) throw new Error(`409 · request body was truncated, can't replay #${exId}.`);
+            if (e instanceof ApiError && e.status === 409) throw new Error(t('shortcuts.error.replay-truncated', { id: exId }));
             throw e;
           }
         },
@@ -179,7 +180,7 @@ export function useShortcuts(deps: Deps): Shortcuts {
     } catch (e) {
       clearTimers(id);
       const conflict = (e instanceof RulesError || e instanceof ApiError) && e.status === 409;
-      const message = conflict && s.action.type === 'toggle-throttle' ? 'Rules changed elsewhere (409).' : e instanceof Error ? e.message : String(e);
+      const message = conflict && s.action.type === 'toggle-throttle' ? t('shortcuts.error.rules-conflict') : e instanceof Error ? e.message : String(e);
       patchRun(id, { running: false, error: { message, retry: conflict } });
       later(id, 6000, () => patchRun(id, { error: undefined }));
       refreshTargets();

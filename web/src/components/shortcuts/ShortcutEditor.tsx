@@ -4,6 +4,7 @@
 // judged on key-up: free, used by another button (Reassign moves it), or
 // refused. Esc cancels, ⌘/Ctrl+Enter saves.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { rich, useT, type Key } from '../../i18n';
 import { Icon } from '../../views/icons';
 import { PROFILES } from '../rules/rulesApi';
 import { GLYPH, Popover } from './ShortcutRail';
@@ -11,18 +12,27 @@ import { checkCombo, comboFromEvent, comboParts, formatCombo, isMac, type Combo,
 import { ACTIONS, defaultLabel, describeBreakpoint, newId, type ActionType, type Shortcut, type ShortcutAction } from './shortcuts';
 import type { Shortcuts } from './useShortcuts';
 
-const TILE: Record<ActionType, string> = {
-  'replay-selected': 'Replay selected',
-  'apply-filter': 'Saved filter',
-  'toggle-throttle': 'Throttle',
-  'toggle-breakpoint': 'Breakpoint',
-  clear: 'Clear',
+const TILE: Record<ActionType, Key> = {
+  'replay-selected': 'shortcuts.editor.tile.replay-selected',
+  'apply-filter': 'shortcuts.editor.tile.apply-filter',
+  'toggle-throttle': 'shortcuts.editor.tile.toggle-throttle',
+  'toggle-breakpoint': 'shortcuts.editor.tile.toggle-breakpoint',
+  clear: 'shortcuts.editor.tile.clear',
 };
 
-const TARGET_LABEL: Partial<Record<ActionType, string>> = {
-  'apply-filter': 'Saved filter',
-  'toggle-throttle': 'Throttle profile',
-  'toggle-breakpoint': 'Breakpoint rule',
+// The action tiles' tooltips (ACTIONS' hints, which stay English there).
+const HINT: Record<ActionType, Key> = {
+  'replay-selected': 'shortcuts.action.replay-selected.hint',
+  'apply-filter': 'shortcuts.action.apply-filter.hint',
+  'toggle-throttle': 'shortcuts.action.toggle-throttle.hint',
+  'toggle-breakpoint': 'shortcuts.action.toggle-breakpoint.hint',
+  clear: 'shortcuts.action.clear.hint',
+};
+
+const TARGET_LABEL: Partial<Record<ActionType, Key>> = {
+  'apply-filter': 'shortcuts.editor.target.apply-filter',
+  'toggle-throttle': 'shortcuts.editor.target.toggle-throttle',
+  'toggle-breakpoint': 'shortcuts.editor.target.toggle-breakpoint',
 };
 
 function targetKey(a: ShortcutAction | null): string {
@@ -48,9 +58,10 @@ function withTarget(type: ActionType, key: string): ShortcutAction | null {
 }
 
 export function ShortcutEditor({ sc }: { sc: Shortcuts }) {
-  const t = sc.editor!;
-  const existing = t.mode === 'edit' ? sc.config.shortcuts.find((s) => s.id === t.id) : undefined;
-  const preset = t.mode === 'new' ? t.preset : undefined;
+  const { t } = useT();
+  const ed = sc.editor!;
+  const existing = ed.mode === 'edit' ? sc.config.shortcuts.find((s) => s.id === ed.id) : undefined;
+  const preset = ed.mode === 'new' ? ed.preset : undefined;
   const mac = isMac();
   const [type, setType] = useState<ActionType | null>(existing?.action.type ?? preset?.action?.type ?? null);
   const [target, setTarget] = useState(targetKey(existing?.action ?? preset?.action ?? null));
@@ -93,20 +104,21 @@ export function ShortcutEditor({ sc }: { sc: Shortcuts }) {
   }, []);
 
   const suggestion = useMemo(() => suggestKey(shownLabel, sc.config.shortcuts, id, mac), [shownLabel, sc.config.shortcuts, id, mac]);
-  const title = existing ? (broken ? 'Fix shortcut' : 'Edit shortcut') : 'New shortcut';
+  const title = existing ? (broken ? t('shortcuts.editor.title.fix') : t('shortcuts.editor.title.edit')) : t('shortcuts.editor.title.new');
+  const dupLabel = problem?.kind === 'duplicate' ? (sc.config.shortcuts.find((s) => s.id === problem.shortcutId)?.label ?? '') : '';
 
   return (
-    <Popover anchor={t.anchor ?? document.querySelector('.sc-rail')?.getBoundingClientRect()} onClose={sc.closeEditor} className="sc-edp" width={380} align={t.anchor && t.anchor.left > window.innerWidth - 400 ? 'right' : 'left'}>
+    <Popover anchor={ed.anchor ?? document.querySelector('.sc-rail')?.getBoundingClientRect()} onClose={sc.closeEditor} className="sc-edp" width={380} align={ed.anchor && ed.anchor.left > window.innerWidth - 400 ? 'right' : 'left'}>
       <div className="sc-eh">
         {title}
-        <button type="button" className="sd-x" onClick={sc.closeEditor} aria-label="Close">
+        <button type="button" className="sd-x" onClick={sc.closeEditor} aria-label={t('shortcuts.editor.close')}>
           <Icon name="x" size={11} />
         </button>
       </div>
       <div className="sc-eb">
         <div className="sc-ef">
-          <span className="sc-flab">Action</span>
-          <div className="sc-acts" role="radiogroup" aria-label="Action">
+          <span className="sc-flab">{t('shortcuts.editor.action')}</span>
+          <div className="sc-acts" role="radiogroup" aria-label={t('shortcuts.editor.action')}>
             {ACTIONS.map((a) => (
               <button
                 key={a.type}
@@ -114,32 +126,42 @@ export function ShortcutEditor({ sc }: { sc: Shortcuts }) {
                 role="radio"
                 aria-checked={type === a.type}
                 aria-pressed={type === a.type}
-                title={a.hint}
+                title={t(HINT[a.type])}
                 onClick={() => {
                   if (type !== a.type) setTarget('');
                   setType(a.type);
                 }}
               >
                 <Icon name={GLYPH[a.type]} size={13} />
-                {TILE[a.type]}
+                {t(TILE[a.type])}
               </button>
             ))}
           </div>
         </div>
 
         <div className="sc-ef">
-          <span className="sc-flab">{type ? (TARGET_LABEL[type] ?? 'Target') : 'Target'}</span>
+          <span className="sc-flab">{type && TARGET_LABEL[type] ? t(TARGET_LABEL[type]!) : t('shortcuts.editor.target')}</span>
           {!type ? (
             <select className="sc-sel" disabled>
-              <option>Choose an action first</option>
+              <option>{t('shortcuts.editor.choose-action')}</option>
             </select>
           ) : !TARGET_LABEL[type] ? (
-            <div className="sc-note">{type === 'clear' ? 'Deletes every captured exchange. No target needed.' : 'Replays whatever is selected. No target needed.'}</div>
+            <div className="sc-note">{type === 'clear' ? t('shortcuts.editor.note.clear') : t('shortcuts.editor.note.replay')}</div>
           ) : (
             <>
-              <select className={broken ? 'sc-sel wrn' : 'sc-sel'} value={target} onChange={(e) => setTarget(e.target.value)} disabled={!options.length && !broken} aria-label={TARGET_LABEL[type]}>
-                {broken && <option value={target}>{brokenText(type, target)}</option>}
-                {!target && <option value="">{options.length ? 'Choose…' : type === 'apply-filter' ? 'No saved filters yet' : type === 'toggle-breakpoint' ? 'No breakpoint rules yet' : 'Loading…'}</option>}
+              <select className={broken ? 'sc-sel wrn' : 'sc-sel'} value={target} onChange={(e) => setTarget(e.target.value)} disabled={!options.length && !broken} aria-label={t(TARGET_LABEL[type]!)}>
+                {broken && <option value={target}>{brokenText(type, target, t)}</option>}
+                {!target && (
+                  <option value="">
+                    {options.length
+                      ? t('shortcuts.editor.choose')
+                      : type === 'apply-filter'
+                        ? t('shortcuts.editor.no-filters')
+                        : type === 'toggle-breakpoint'
+                          ? t('shortcuts.editor.no-breakpoints')
+                          : t('shortcuts.editor.loading')}
+                  </option>
+                )}
                 {options.map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}
@@ -149,17 +171,13 @@ export function ShortcutEditor({ sc }: { sc: Shortcuts }) {
               {!options.length && type === 'apply-filter' && (
                 <div className="sc-fmsg d">
                   <Icon name="info" size={12} />
-                  <span>
-                    Save one from <b>★ Saved</b> → “Save current filter…”, then come back.
-                  </span>
+                  <span>{rich(t('shortcuts.editor.help.filters'), { saved: <b>{t('shortcuts.editor.help.saved-menu')}</b> })}</span>
                 </div>
               )}
               {!options.length && type === 'toggle-breakpoint' && (
                 <div className="sc-fmsg d">
                   <Icon name="info" size={12} />
-                  <span>
-                    Add one in the <b>Breakpoints</b> drawer (“+ Add breakpoint” or “From selected”).
-                  </span>
+                  <span>{rich(t('shortcuts.editor.help.breakpoints'), { drawer: <b>{t('shortcuts.editor.help.breakpoints-drawer')}</b> })}</span>
                 </div>
               )}
             </>
@@ -168,12 +186,12 @@ export function ShortcutEditor({ sc }: { sc: Shortcuts }) {
 
         <div className="sc-ef">
           <label className="sc-flab" htmlFor={`sc-label-${id}`}>
-            Label
+            {t('shortcuts.editor.label')}
           </label>
           <input
             id={`sc-label-${id}`}
             className="sc-inp"
-            placeholder="Filled in from the target"
+            placeholder={t('shortcuts.editor.label-placeholder')}
             value={shownLabel}
             maxLength={40}
             onChange={(e) => {
@@ -185,16 +203,16 @@ export function ShortcutEditor({ sc }: { sc: Shortcuts }) {
 
         <div className="sc-ef">
           <span className="sc-flab">
-            Shortcut <span className="sc-opt">· optional</span>
+            {t('shortcuts.editor.key')} <span className="sc-opt">· {t('shortcuts.editor.optional')}</span>
           </span>
           <div className={`sc-kcap ${listening ? 'lis' : ''} ${refused ? 'bad' : problem?.kind === 'duplicate' ? 'wrn' : ''}`}>
             <Icon name="keyboard" size={13} />
             <input
               className="sc-kin"
               readOnly
-              aria-label="Shortcut keys"
+              aria-label={t('shortcuts.editor.keys')}
               value=""
-              placeholder={listening ? (pending ? '' : 'Listening… press the combination') : key ? '' : 'Press keys…'}
+              placeholder={listening ? (pending ? '' : t('shortcuts.editor.listening')) : key ? '' : t('shortcuts.editor.press-keys')}
               onFocus={() => setListening(true)}
               onBlur={() => {
                 setListening(false);
@@ -226,19 +244,19 @@ export function ShortcutEditor({ sc }: { sc: Shortcuts }) {
             />
             <span className="sc-kk">{(pending ?? key) && <KeyCaps combo={(pending ?? key)!} mac={mac} />}</span>
             {key && (
-              <button type="button" className="sc-kx" aria-label="Clear shortcut" onClick={() => setKey(undefined)}>
+              <button type="button" className="sc-kx" aria-label={t('shortcuts.editor.clear-key')} onClick={() => setKey(undefined)}>
                 <Icon name="x" size={10} />
               </button>
             )}
           </div>
           {listening && !key && (
             <div className="sc-fmsg d">
-              Esc cancels capture · Backspace clears
+              {t('shortcuts.editor.capture-help')}
               {suggestion && (
                 <>
                   {' · '}
                   <button type="button" className="df-link" onMouseDown={(e) => e.preventDefault()} onClick={() => setKey(suggestion)}>
-                    Suggest {formatCombo(suggestion, mac)}
+                    {t('shortcuts.editor.suggest', { combo: formatCombo(suggestion, mac) })}
                   </button>
                 </>
               )}
@@ -246,21 +264,21 @@ export function ShortcutEditor({ sc }: { sc: Shortcuts }) {
           )}
           {key && !problem && (
             <div className="sc-fmsg g">
-              <Icon name="check" size={12} /> Free.
+              <Icon name="check" size={12} /> {t('shortcuts.editor.free')}
             </div>
           )}
           {problem?.kind === 'duplicate' && (
             <div className="sc-fmsg o">
               <Icon name="tri" size={12} />
               <span>
-                <b>Already used by {problem.message.replace(/^already used by /, '')}.</b> Saving reassigns it to this button (the other keeps no key).
+                <b>{t('shortcuts.editor.dup', { label: dupLabel })}</b> {t('shortcuts.editor.dup-reassign')}
               </span>
             </div>
           )}
           {refused && problem && (
             <div className="sc-fmsg r">
               <Icon name="alert" size={12} />
-              <span>{problemText(problem)}</span>
+              <span>{problemText(problem, t)}</span>
             </div>
           )}
         </div>
@@ -275,30 +293,33 @@ export function ShortcutEditor({ sc }: { sc: Shortcuts }) {
               sc.closeEditor();
             }}
           >
-            <Icon name="bin" size={12} /> Delete
+            <Icon name="bin" size={12} /> {t('shortcuts.editor.delete')}
           </button>
         )}
         <span className="sc-sp" />
         <button type="button" className="tb-ibtn" onClick={sc.closeEditor}>
-          Cancel
+          {t('shortcuts.editor.cancel')}
         </button>
-        <button type="button" className="tb-ibtn sc-pri" disabled={!canSave} onClick={save} title={`Save (${mac ? '⌘' : 'Ctrl'}+Enter)`}>
-          Save
+        <button type="button" className="tb-ibtn sc-pri" disabled={!canSave} onClick={save} title={t('shortcuts.editor.save-title', { mod: mac ? '⌘' : 'Ctrl' })}>
+          {t('shortcuts.editor.save')}
         </button>
       </div>
     </Popover>
   );
 }
 
-// The refusal as one sentence, its first clause in bold.
-function problemText(p: ComboProblem) {
-  if (p.kind === 'malformed') return <b>Not a valid combination.</b>;
+// The refusal as one sentence, its first sentence in bold. The messages
+// come from checkCombo (through the catalog); a full stop is added only
+// when the text doesn't end in one.
+function problemText(p: ComboProblem, t: (key: Key) => string) {
+  if (p.kind === 'malformed') return <b>{t('shortcuts.editor.malformed')}</b>;
   const m = p.message.charAt(0).toUpperCase() + p.message.slice(1);
-  const i = m.indexOf('. ');
-  if (i < 0) return <b>{m}.</b>;
+  const end = /[.。．!?！？]\s+/.exec(m);
+  if (!end) return <b>{/[.。．!?！？]$/.test(m) ? m : `${m}.`}</b>;
+  const i = end.index + 1;
   return (
     <>
-      <b>{m.slice(0, i + 1)}</b> {m.slice(i + 2)}
+      <b>{m.slice(0, i)}</b> {m.slice(i).trimStart()}
     </>
   );
 }
@@ -315,10 +336,10 @@ export function KeyCaps({ combo, mac }: { combo: Combo; mac: boolean }) {
   );
 }
 
-function brokenText(type: ActionType, key: string): string {
-  if (type === 'apply-filter') return `“${key}” was deleted`;
-  if (type === 'toggle-breakpoint') return `breakpoint #${key} was deleted`;
-  return `“${key}” no longer exists`;
+function brokenText(type: ActionType, key: string, t: (key: Key, params?: Record<string, string>) => string): string {
+  if (type === 'apply-filter') return t('shortcuts.editor.broken.filter', { name: key });
+  if (type === 'toggle-breakpoint') return t('shortcuts.editor.broken.breakpoint', { id: key });
+  return t('shortcuts.editor.broken.other', { name: key });
 }
 
 function targetOptions(type: ActionType | null, ctx: Shortcuts['ctx']): { value: string; label: string }[] {

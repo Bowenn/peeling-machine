@@ -5,6 +5,7 @@ import { formatOffset, messagePreview, visibleMessages, windowRange, type DirFil
 import { decodedTitle } from '../../frames';
 import { kindOf, type DecodedStream, type Exchange, type StreamMessage } from '../../types';
 import { BodyViewer } from '../viewers/BodyViewer';
+import { t as tr, useT } from '../../i18n';
 import { FrameView } from './FrameView';
 import './stream.css';
 
@@ -26,6 +27,7 @@ interface Props {
 // long as it is scrolled to the end. Callers key it by exchange id, so
 // another exchange starts with a fresh scroll position and selection.
 export function StreamView({ exchange, live, loading, loadError, decoded }: Props) {
+  const { t } = useT();
   const kind = kindOf(exchange);
   const msgs = useMemo(() => exchange.messages ?? [], [exchange.messages]);
   const [dir, setDir] = useState<DirFilter>('all');
@@ -78,7 +80,11 @@ export function StreamView({ exchange, live, loading, loadError, decoded }: Prop
   if (exchange.bodies_omitted) {
     return (
       <div className={loadError ? 'error-box st-pad' : 'dim st-pad'}>
-        {loadError ? `Messages not available: ${loadError}` : loading ? 'Loading messages…' : 'Messages not loaded.'}
+        {loadError
+          ? t('stream.messages.unavailable', { error: loadError })
+          : loading
+            ? t('stream.messages.loading')
+            : t('stream.messages.not-loaded')}
       </div>
     );
   }
@@ -86,54 +92,52 @@ export function StreamView({ exchange, live, loading, loadError, decoded }: Prop
   return (
     <div className="st">
       <div className="st-bar">
-        <span className="st-count c" title="From the client to the server">
+        <span className="st-count c" title={t('stream.count.client-title')}>
           ↑ {s?.client_messages ?? 0} · {formatBytes(s?.client_bytes ?? 0)}
         </span>
-        <span className="st-count s" title="From the server to the client">
+        <span className="st-count s" title={t('stream.count.server-title')}>
           ↓ {s?.server_messages ?? 0} · {formatBytes(s?.server_bytes ?? 0)}
         </span>
         {!s?.passthrough && (
-          <span className="vseg tight st-dir" role="group" aria-label="Sender">
+          <span className="vseg tight st-dir" role="group" aria-label={t('stream.dir.label')}>
             {(['all', 'client', 'server'] as DirFilter[]).map((d) => (
               <button key={d} type="button" className={dir === d ? 'on' : ''} aria-pressed={dir === d} onClick={() => setDir(d)}>
-                {d === 'all' ? 'All' : d === 'client' ? '↑ Client' : '↓ Server'}
+                {d === 'all' ? t('stream.dir.all') : d === 'client' ? t('stream.dir.client') : t('stream.dir.server')}
               </button>
             ))}
           </span>
         )}
         {decoded && (
-          <span className="vseg tight" role="group" aria-label="Show">
+          <span className="vseg tight" role="group" aria-label={t('stream.view.label')}>
             <button type="button" className={showFrames ? 'on' : ''} aria-pressed={showFrames} onClick={() => setView('frames')}>
-              Frames
+              {t('stream.view.frames')}
             </button>
             <button type="button" className={showFrames ? '' : 'on'} aria-pressed={!showFrames} onClick={() => setView('messages')}>
-              Chunks
+              {t('stream.view.chunks')}
             </button>
           </span>
         )}
         {decoded && (
-          <span className="st-proto" title="The protocol decoder (--protocols) that matched this stream">
-            decoded as {decodedTitle(decoded)}
+          <span className="st-proto" title={t('stream.decoded.title')}>
+            {t('stream.decoded.as', { protocol: decodedTitle(decoded) })}
           </span>
         )}
         {kind === 'ws' && (
           <label className="st-check">
-            <input type="checkbox" checked={hidePings} onChange={(e) => setHidePings(e.target.checked)} /> Hide ping / pong
+            <input type="checkbox" checked={hidePings} onChange={(e) => setHidePings(e.target.checked)} /> {t('stream.hide-pings')}
           </label>
         )}
-        {live && <span className="live-text st-live">● open</span>}
+        {live && <span className="live-text st-live">● {t('stream.open')}</span>}
       </div>
 
       {s?.passthrough ? (
         <div className="viewer-notice st-notice">
-          TLS passthrough: this host is on the passthrough list, so its traffic was tunneled without decryption. Only
-          the byte counts are recorded{s.sni ? ` (SNI ${s.sni})` : ''}.
+          {s.sni ? t('stream.notice.passthrough-sni', { sni: s.sni }) : t('stream.notice.passthrough')}
         </div>
       ) : (
         exchange.messages_truncated && (
           <div className="viewer-notice warn st-notice">
-            Only the first messages and bytes were captured (--message-cap, --body-cap); the counts above cover
-            everything forwarded.
+            {t('stream.notice.truncated')}
           </div>
         )
       )}
@@ -149,10 +153,10 @@ export function StreamView({ exchange, live, loading, loadError, decoded }: Prop
           onScroll={onScroll}
           tabIndex={0}
           onKeyDown={onKeyDown}
-          aria-label="Messages"
+          aria-label={t('stream.messages.label')}
         >
           {rows.length === 0 ? (
-            <div className="dim st-pad">{msgs.length ? 'No message matches.' : live ? 'No messages yet.' : 'No messages.'}</div>
+            <div className="dim st-pad">{msgs.length ? t('stream.messages.no-match') : live ? t('stream.messages.none-yet') : t('stream.messages.none')}</div>
           ) : (
             <div style={{ height: rows.length * ROW_H, position: 'relative' }}>
               {rows.slice(first, end).map((i, k) => {
@@ -166,7 +170,7 @@ export function StreamView({ exchange, live, loading, loadError, decoded }: Prop
                     style={{ top: (first + k) * ROW_H }}
                     onClick={() => setSelected(i)}
                   >
-                    <span className="st-arrow" title={m.from === 'client' ? 'client → server' : 'server → client'}>
+                    <span className="st-arrow" title={m.from === 'client' ? t('stream.arrow.client') : t('stream.arrow.server')}>
                       {m.from === 'client' ? '↑' : '↓'}
                     </span>
                     <span className="st-n">#{i + 1}</span>
@@ -194,13 +198,13 @@ export function StreamView({ exchange, live, loading, loadError, decoded }: Prop
         <div className="st-detail">
           <div className="st-detail-head">
             <span className={sel.from === 'client' ? 'st-c' : 'st-s'}>
-              #{selected! + 1} {sel.from === 'client' ? '↑ client → server' : '↓ server → client'}
+              {t(sel.from === 'client' ? 'stream.message.head-client' : 'stream.message.head-server', { n: selected! + 1 })}
             </span>
             {sel.type && <span>{sel.type}</span>}
             <span>{formatOffset(sel.t_us)}</span>
             <span>{formatBytes(sel.size)}</span>
-            {sel.compressed && <span title="Sent permessage-deflate compressed; shown inflated">inflated</span>}
-            <button type="button" className="link-btn st-close" onClick={() => setSelected(null)} aria-label="Close message">
+            {sel.compressed && <span title={t('stream.message.inflated-title')}>{t('stream.message.inflated')}</span>}
+            <button type="button" className="link-btn st-close" onClick={() => setSelected(null)} aria-label={t('stream.message.close')}>
               ×
             </button>
           </div>
@@ -221,7 +225,7 @@ export function StreamView({ exchange, live, loading, loadError, decoded }: Prop
 
 function flagTitle(m: StreamMessage): string {
   const parts: string[] = [];
-  if (m.compressed) parts.push('sent permessage-deflate compressed (shown inflated)');
-  if (m.truncated) parts.push('only part of it was captured');
-  return parts.join('; ');
+  if (m.compressed) parts.push(tr('stream.flag.compressed'));
+  if (m.truncated) parts.push(tr('stream.flag.truncated'));
+  return parts.join(tr('stream.flag.join'));
 }

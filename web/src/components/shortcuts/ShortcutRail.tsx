@@ -2,6 +2,7 @@
 // of ★ Saved. As it narrows, key caps hide first, then buttons move into
 // "⋯ +N" from the right, then "+" moves into that menu.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { rich, useT, type Key } from '../../i18n';
 import { Icon, type IconName } from '../../views/icons';
 import { formatCombo, isMac } from './keys';
 import { MAX_SHORTCUTS, actionInfo, shortcutState, type Shortcut, type ShortcutState } from './shortcuts';
@@ -17,12 +18,12 @@ export const GLYPH: Record<Shortcut['action']['type'], IconName> = {
 };
 
 const ON_CLASS: Record<string, string> = { 'apply-filter': 'on-f', 'toggle-throttle': 'on-t', 'toggle-breakpoint': 'on-b' };
-const KIND: Record<string, string> = {
-  'replay-selected': 'replay',
-  'apply-filter': 'saved filter',
-  'toggle-throttle': 'throttle profile',
-  'toggle-breakpoint': 'breakpoint',
-  clear: 'clear',
+const KIND: Record<Shortcut['action']['type'], Key> = {
+  'replay-selected': 'shortcuts.kind.replay-selected',
+  'apply-filter': 'shortcuts.kind.apply-filter',
+  'toggle-throttle': 'shortcuts.kind.toggle-throttle',
+  'toggle-breakpoint': 'shortcuts.kind.toggle-breakpoint',
+  clear: 'shortcuts.kind.clear',
 };
 
 const GAP = 6;
@@ -30,6 +31,7 @@ const MORE_W = 52;
 const ADD_W = 26;
 
 export function ShortcutRail({ sc, total }: { sc: Shortcuts; total: number }) {
+  const { t, lang } = useT();
   const mac = isMac();
   const list = sc.config.shortcuts;
   const rail = useRef<HTMLDivElement>(null);
@@ -67,7 +69,7 @@ export function ShortcutRail({ sc, total }: { sc: Shortcuts; total: number }) {
     const ro = new ResizeObserver(compute);
     ro.observe(r);
     return () => ro.disconnect();
-  }, [list, sc.ctx, sc.run]);
+  }, [list, sc.ctx, sc.run, lang]);
 
   const visible = list.slice(0, fit.count);
   const hidden = list.slice(fit.count);
@@ -88,7 +90,7 @@ export function ShortcutRail({ sc, total }: { sc: Shortcuts; total: number }) {
   const armedFor = list.find((s) => sc.run[s.id]?.armed);
 
   return (
-    <div className="sc-rail" ref={rail} role="toolbar" aria-label="Shortcut buttons">
+    <div className="sc-rail" ref={rail} role="toolbar" aria-label={t('shortcuts.rail.label')}>
       {visible.map((s) => (
         <ShortcutButton
           key={s.id}
@@ -115,7 +117,7 @@ export function ShortcutRail({ sc, total }: { sc: Shortcuts; total: number }) {
           className="sc-b sc-more"
           aria-haspopup="menu"
           aria-expanded={moreOpen}
-          title={`${hidden.length} more shortcut${hidden.length === 1 ? '' : 's'}`}
+          title={t('shortcuts.rail.more', { n: hidden.length })}
           onClick={() => setMoreOpen((o) => !o)}
         >
           <Icon name="more" size={12} />+{hidden.length}
@@ -126,8 +128,8 @@ export function ShortcutRail({ sc, total }: { sc: Shortcuts; total: number }) {
         <button
           type="button"
           className="sc-b sc-add"
-          aria-label="Add shortcut button"
-          title={sc.readOnly ? 'Saved by a newer version of the GUI: read-only' : 'Add shortcut button'}
+          aria-label={t('shortcuts.rail.add')}
+          title={sc.readOnly ? t('shortcuts.rail.read-only') : t('shortcuts.rail.add')}
           disabled={sc.readOnly}
           onClick={(e) => sc.openEditor({ mode: 'new', anchor: e.currentTarget.getBoundingClientRect() })}
         >
@@ -135,7 +137,7 @@ export function ShortcutRail({ sc, total }: { sc: Shortcuts; total: number }) {
         </button>
       )}
       {list.length >= MAX_SHORTCUTS && hidden.length === 0 && (
-        <button type="button" className="sc-b sc-add" disabled title={`${MAX_SHORTCUTS} is the limit`} aria-label={`${MAX_SHORTCUTS} is the limit`}>
+        <button type="button" className="sc-b sc-add" disabled title={t('shortcuts.rail.limit', { n: MAX_SHORTCUTS })} aria-label={t('shortcuts.rail.limit', { n: MAX_SHORTCUTS })}>
           <Icon name="plus" size={12} />
         </button>
       )}
@@ -159,7 +161,7 @@ export function ShortcutRail({ sc, total }: { sc: Shortcuts; total: number }) {
 
       {moreOpen && (
         <Popover anchor={rail.current?.querySelector('.sc-more')?.getBoundingClientRect()} onClose={() => setMoreOpen(false)} align="right">
-          <div className="sc-mh">More shortcuts</div>
+          <div className="sc-mh">{t('shortcuts.rail.more-title')}</div>
           {hidden.map((s) => {
             const st = shortcutState(s, sc.ctx);
             return (
@@ -177,7 +179,7 @@ export function ShortcutRail({ sc, total }: { sc: Shortcuts; total: number }) {
                   <Icon name={GLYPH[s.action.type]} size={12} />
                 </span>
                 {s.label}
-                {st.on && <span className="sc-mon">on</span>}
+                {st.on && <span className="sc-mon">{t('shortcuts.state.on')}</span>}
                 <span className="sc-sp" />
                 {s.key && <span className="kc">{formatCombo(s.key, mac)}</span>}
               </button>
@@ -185,13 +187,13 @@ export function ShortcutRail({ sc, total }: { sc: Shortcuts; total: number }) {
           })}
           {hidden.length > 0 && <div className="sc-msep" />}
           <MenuItem icon="plus" disabled={list.length >= MAX_SHORTCUTS || sc.readOnly} onClick={() => (setMoreOpen(false), sc.openEditor({ mode: 'new' }))}>
-            New shortcut…
+            {t('shortcuts.menu.new')}
           </MenuItem>
           <MenuItem icon="pencil" onClick={() => (setMoreOpen(false), sc.setManageOpen(true))}>
-            Manage shortcuts…
+            {t('shortcuts.menu.manage')}
           </MenuItem>
           <MenuItem icon="keyboard" kc="?" onClick={() => (setMoreOpen(false), sc.setCheatOpen(true))}>
-            Keyboard shortcuts
+            {t('shortcuts.menu.cheat')}
           </MenuItem>
         </Popover>
       )}
@@ -199,7 +201,7 @@ export function ShortcutRail({ sc, total }: { sc: Shortcuts; total: number }) {
       {menuFor && (
         <Popover anchor={menuFor.rect} onClose={() => setMenuFor(null)}>
           <MenuItem icon="pencil" onClick={() => (setMenuFor(null), sc.openEditor({ mode: 'edit', id: menuFor.id, anchor: menuFor.rect }))}>
-            Edit…
+            {t('shortcuts.menu.edit')}
           </MenuItem>
           <MenuItem
             icon="up"
@@ -209,7 +211,7 @@ export function ShortcutRail({ sc, total }: { sc: Shortcuts; total: number }) {
               setMenuFor(null);
             }}
           >
-            Move left
+            {t('shortcuts.menu.move-left')}
           </MenuItem>
           <MenuItem
             icon="down"
@@ -219,14 +221,14 @@ export function ShortcutRail({ sc, total }: { sc: Shortcuts; total: number }) {
               setMenuFor(null);
             }}
           >
-            Move right
+            {t('shortcuts.menu.move-right')}
           </MenuItem>
           <MenuItem icon="grip" onClick={() => (setMenuFor(null), sc.setManageOpen(true))}>
-            Manage shortcuts…
+            {t('shortcuts.menu.manage')}
           </MenuItem>
           <div className="sc-msep" />
           <MenuItem icon="bin" danger onClick={() => (setMenuFor(null), sc.remove(menuFor.id))}>
-            Remove
+            {t('shortcuts.menu.remove')}
           </MenuItem>
         </Popover>
       )}
@@ -250,9 +252,9 @@ export function ShortcutRail({ sc, total }: { sc: Shortcuts; total: number }) {
       )}
       {sc.removed && (
         <div className="sc-toast" role="status">
-          Removed “{sc.removed.label}”.
+          {t('shortcuts.rail.removed', { label: sc.removed.label })}
           <button type="button" className="tb-ibtn" onClick={sc.undoRemove}>
-            Undo
+            {t('shortcuts.rail.undo')}
           </button>
         </div>
       )}
@@ -279,6 +281,7 @@ function ShortcutButton({
   onMenu: (rect: DOMRect) => void;
   onHover: (el: HTMLElement | null) => void;
 }) {
+  const { t } = useT();
   const toggle = actionInfo(s.action.type).toggle;
   let cls = 'sc-b';
   if (st.on) cls += ` ${ON_CLASS[s.action.type]}`;
@@ -320,29 +323,35 @@ function ShortcutButton({
       onBlur={() => onHover(null)}
     >
       {glyph}
-      {run.armed ? 'Clear?' : s.label}
+      {run.armed ? t('shortcuts.button.armed') : s.label}
       {caps && s.key && <span className="kc">{formatCombo(s.key, mac)}</span>}
     </button>
   );
 }
 
 function Tooltip({ s, st, rect, mac }: { s: Shortcut; st: ShortcutState; rect: DOMRect; mac: boolean }) {
+  const { t } = useT();
   const toggle = actionInfo(s.action.type).toggle;
+  const turn = st.target
+    ? t(st.on ? 'shortcuts.tip.turn-off-target' : 'shortcuts.tip.turn-on-target', { target: st.target })
+    : t(st.on ? 'shortcuts.tip.turn-off' : 'shortcuts.tip.turn-on');
   const line2 = st.broken
-    ? 'Click to pick another target'
+    ? t('shortcuts.tip.pick-target')
     : st.disabled
       ? capital(st.disabled)
       : s.action.type === 'clear'
-        ? 'Deletes every captured exchange'
+        ? t('shortcuts.tip.clear')
         : toggle
-          ? `Click to turn ${st.on ? 'off' : 'on'}${st.target ? ` · ${st.target}` : ''}`
-          : `Re-sends ${st.target ?? 'the selection'}`;
+          ? turn
+          : st.target
+            ? t('shortcuts.tip.resend', { target: st.target })
+            : t('shortcuts.tip.resend-selection');
   return (
     <div className="sc-tt" style={{ left: rect.left, top: rect.bottom + 6 }} role="tooltip">
       <div>
         <b>{st.broken ? capital(st.broken) : s.label}</b>
-        {!st.broken && <> · {KIND[s.action.type]}</>}
-        {toggle && !st.broken && !st.disabled && <> · {st.on ? 'on' : 'off'}</>}
+        {!st.broken && <> · {t(KIND[s.action.type])}</>}
+        {toggle && !st.broken && !st.disabled && <> · {st.on ? t('shortcuts.state.on') : t('shortcuts.state.off')}</>}
         {s.key && (
           <>
             {' '}
@@ -358,6 +367,7 @@ function Tooltip({ s, st, rect, mac }: { s: Shortcut; st: ShortcutState; rect: D
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 function ErrorPopover({ anchor, message, retry, onRetry }: { anchor?: DOMRect; message: string; retry?: boolean; onRetry: () => void }) {
+  const { t } = useT();
   if (!anchor) return null;
   return (
     <div className="sc-err" style={{ left: anchor.left, top: anchor.bottom + 6 }} role="alert">
@@ -365,7 +375,7 @@ function ErrorPopover({ anchor, message, retry, onRetry }: { anchor?: DOMRect; m
       <span className="sc-grow">{message}</span>
       {retry && (
         <button type="button" className="df-link" onClick={onRetry}>
-          Retry
+          {t('shortcuts.error.retry')}
         </button>
       )}
     </div>
@@ -373,13 +383,14 @@ function ErrorPopover({ anchor, message, retry, onRetry }: { anchor?: DOMRect; m
 }
 
 function ArmedHint({ anchor, s, mac, total }: { anchor?: DOMRect; s: Shortcut; mac: boolean; total: number }) {
+  const { t } = useT();
   if (!anchor) return null;
   return (
     <div className="sc-tt" style={{ left: anchor.left, top: anchor.bottom + 6 }} role="status">
       <div>
-        Press {s.key && <span className="kc">{formatCombo(s.key, mac)}</span>} again to clear {total} exchange{total === 1 ? '' : 's'}
+        {rich(t('shortcuts.armed.press', { n: total }), { key: s.key ? <span className="kc">{formatCombo(s.key, mac)}</span> : null })}
       </div>
-      <div className="sc-d2">Esc or wait 3 s to cancel</div>
+      <div className="sc-d2">{t('shortcuts.armed.cancel')}</div>
     </div>
   );
 }
