@@ -19,7 +19,7 @@ cd web && pnpm install && pnpm run build && cd ..
 go build ./...
 ```
 
-The GUI is embedded into the binary, so a build is one file with nothing else to install. Without the GUI build, the binary still works, but the browser shows a page that says to build the GUI; rebuild the Go binary after every GUI build to pick up the new bundle.
+The GUI is embedded into the binary, so a build is one file with nothing else to install. Without the GUI build, the binary still works, but the browser shows a page saying the GUI isn't built; rebuild the Go binary after every GUI build to pick up the new bundle.
 
 To have `peeling-machine` on your `PATH` (the VS Code extension, MCP clients and the commands in this guide expect it there):
 
