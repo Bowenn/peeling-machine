@@ -61,7 +61,9 @@ export function App() {
   const [diffMenuOpen, setDiffMenuOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [view, setView] = useViewState();
-  const wide = useMedia('(min-width: 1200px)');
+  // The view switcher shows its labels from 1440 px; below, icons with the
+  // names in their titles leave the toolbar room for longer languages (B6).
+  const wide = useMedia('(min-width: 1440px)');
 
   // Open the breakpoints drawer when something gets held while none was
   // (if Tools is showing, SideDrawer pulses the count instead).
@@ -208,8 +210,8 @@ export function App() {
         switcher={<ViewSwitcher view={view} onChange={setView} iconsOnly={!wide} />}
         onClear={onClearClick}
       >
-        <button className="btn" onClick={() => setRulesOpen(true)} title={t('app.rules-title')}>
-          ⇄ {t('app.rules')}
+        <button className="btn rules-btn" onClick={() => setRulesOpen(true)} title={t('app.rules-title')}>
+          ⇄ <span className="tb-txt">{t('app.rules')}</span>
         </button>
         <HarButtons model={filter.model} />
       </Toolbar>

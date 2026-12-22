@@ -138,6 +138,11 @@
   white-space: pre-wrap;
   resize: vertical;
 }
+/* values break anywhere; the placeholder (a sentence) breaks between words */
+.tb-ta::placeholder {
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
 .tb-ta::placeholder,
 .tb-tin::placeholder {
   color: var(--text-dim);
@@ -329,6 +334,9 @@
 }
 .tb-empty {
   padding: 0;
+  /* a sentence, not a value: break between words (long languages) */
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
 .tb-obody.tb-json {
   white-space: normal;
@@ -884,7 +892,9 @@
 .tools-btn[aria-pressed='true'] .ic {
   color: var(--accent);
 }
-@media (max-width: 1199px) {
+/* icon buttons drop their labels below 1440 px (the title keeps the name),
+   so the toolbar fits in long languages (B6) */
+@media (max-width: 1439px) {
   .toolbar .tb-lbl {
     display: none;
   }

@@ -36,7 +36,7 @@ export function Toolbar({
   const { t, lang } = useT();
   return (
     <header className="toolbar">
-      <div className="brand">
+      <div className="brand" title="Peeling Machine">
         <span className="brand-dot" />
         <span>Peeling Machine</span>
       </div>

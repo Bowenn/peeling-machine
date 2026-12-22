@@ -3,7 +3,7 @@ import type { IncomingMessage } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
 // The Go API requires a token on /api/* (see docs/api.md). In production the
@@ -53,12 +53,27 @@ function readToken(): string | undefined {
   }
 }
 
+// The GUI reads only meta and gui from the translation catalogs; pages (the
+// Go pages' text) and source (hashes for the checks) stay out of the bundle.
+const catalogFile = /[\\/]internal[\\/]i18n[\\/]locales[\\/][^\\/]+\.json$/;
+function guiCatalogs(): Plugin {
+  return {
+    name: 'pm-gui-catalogs',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!catalogFile.test(id.split('?')[0])) return null;
+      const c = JSON.parse(code);
+      return { code: JSON.stringify({ meta: c.meta, gui: c.gui }), map: null };
+    },
+  };
+}
+
 // In dev, the Go API runs on 127.0.0.1:9090 and Vite on :5173. Proxy /api
 // through so the browser talks to one origin and SSE/CORS is a non-issue.
 // The default target is 127.0.0.1, not localhost: Go binds IPv4 loopback by
 // default and Node may resolve localhost to ::1 first.
 export default defineConfig({
-  plugins: [react()],
+  plugins: [guiCatalogs(), react()],
   server: {
     port: 5173,
     fs: { allow: [repoRoot] },
@@ -96,8 +111,11 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: 'react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
-            // The five translation catalogs (B6), apart from the app code.
-            { name: 'locales', test: /[\\/]internal[\\/]i18n[\\/]locales[\\/]/ },
+            // The translation catalogs (B6), one chunk per language.
+            ...['en', 'zh-CN', 'ja', 'ko', 'es'].map((code) => ({
+              name: `locale-${code}`,
+              test: new RegExp(`[\\\\/]internal[\\\\/]i18n[\\\\/]locales[\\\\/]${code}\\.json`),
+            })),
           ],
         },
       },

@@ -42,6 +42,9 @@ body {
 }
 :lang(ja) body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, 'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans CJK JP', sans-serif;
+  /* wrap Japanese between phrases, not inside a word (Chromium; others
+     ignore it); elements that break values anywhere set their own */
+  word-break: auto-phrase;
 }
 :lang(ko) body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', sans-serif;
@@ -146,27 +149,100 @@ pre,
   color: var(--red);
 }
 
-/* B6: toolbar labels in long languages truncate (full text in the title)
-   instead of wrapping. */
-.toolbar .btn {
+/* B6: the toolbar never wraps. Its fixed parts (brand, count, status) keep
+   their size; buttons and the view switcher shrink when the row is short
+   (long languages, narrow windows), each label ending in an ellipsis with
+   the full text in the button's title. */
+.toolbar {
+  min-width: 0;
+}
+.toolbar > .brand,
+.toolbar > .count,
+.toolbar > .status {
+  flex-shrink: 0;
   white-space: nowrap;
 }
-.toolbar .tb-txt {
-  display: inline-block;
-  max-width: 16ch;
+.toolbar > .vseg {
+  flex-shrink: 8; /* gives way first, down to its icons */
+  min-width: 98px;
+}
+.toolbar > .vseg.icons {
+  flex-shrink: 0;
+}
+.toolbar .vseg button {
+  min-width: 28px;
+  flex-shrink: 1;
+}
+.toolbar .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 1;
+  min-width: 36px;
+  white-space: nowrap;
+}
+.toolbar .btn:has(> svg, > .ic) {
+  flex-shrink: 4; /* buttons with an icon next, down to the icon */
+}
+.toolbar .btn > svg,
+.toolbar .btn > .ic,
+.toolbar .bp-count {
+  flex-shrink: 0;
+}
+.toolbar .bp-toggle {
+  min-width: 56px;
+}
+.toolbar .btn-danger {
+  flex-shrink: 0; /* Clear is short in every language */
+}
+.toolbar .tb-txt,
+.toolbar .tb-lbl,
+.toolbar .vseg .lbl {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  vertical-align: bottom;
+  white-space: nowrap;
+}
+/* The product name gives way first. */
+@media (max-width: 1439px) {
+  .toolbar > .brand > span:last-child {
+    display: none;
+  }
+}
+/* Below 1200 px the glyph buttons (⏸ Breakpoints, ⇄ Rules) keep only the
+   glyph, like the icon buttons; the title still names them. */
+@media (max-width: 1199px) {
+  .toolbar .bp-toggle .tb-txt,
+  .toolbar .rules-btn .tb-txt {
+    display: none;
+  }
+  .toolbar .bp-toggle,
+  .toolbar .rules-btn {
+    flex-shrink: 0;
+    min-width: 0;
+  }
 }
 
 /* ---------- Language menu ---------- */
 .lang-menu {
   position: relative;
+  flex-shrink: 0;
+  display: flex;
 }
 .lang-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  max-width: 100%;
+}
+.lang-btn .lang-code {
+  display: none;
+  text-transform: uppercase;
+}
+@media (max-width: 1439px) {
+  .lang-btn .tb-lbl {
+    display: none;
+  }
+  .lang-btn .lang-code {
+    display: inline;
+  }
 }
 .lang-pop {
   position: absolute;
@@ -233,6 +309,13 @@ pre,
   font-size: 12px;
 }
 
+.list-header > span {
+  /* long languages: an ellipsis (full name in the title), never two lines */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .list-header {
   background: var(--bg-elev);
   color: var(--text-dim);
@@ -353,6 +436,8 @@ pre,
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  /* too narrow beside the actions (long languages): below them instead */
+  min-width: 16em;
   font-family: 'SF Mono', Menlo, monospace;
   font-size: 13px;
 }
@@ -916,8 +1001,14 @@ pre,
 .detail-actions {
   float: right;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
-  margin-left: 12px;
+  max-width: 100%;
+  margin: 0 0 6px 12px;
+}
+.detail-actions .btn {
+  white-space: nowrap;
 }
 
 .btn:disabled {

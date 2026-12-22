@@ -54,10 +54,10 @@ export function ListView({ exchanges, total, selectedId, onSelect, onClearFilter
   return (
     <div className="list">
       <div className="list-header">
-        <span className="col-method">{t('views.list.method')}</span>
-        <span className="col-status">{t('views.list.status')}</span>
-        <span className="col-host">{t('views.list.host')}</span>
-        <span className="col-path">{t('views.list.path')}</span>
+        <span className="col-method" title={t('views.list.method')}>{t('views.list.method')}</span>
+        <span className="col-status" title={t('views.list.status')}>{t('views.list.status')}</span>
+        <span className="col-host" title={t('views.list.host')}>{t('views.list.host')}</span>
+        <span className="col-path" title={t('views.list.path')}>{t('views.list.path')}</span>
         <span className="col-dur">ms</span>
       </div>
       {exchanges.length === 0 ? (

@@ -30,7 +30,7 @@ export function LanguageMenu() {
         className="btn lang-btn"
         aria-haspopup="menu"
         aria-expanded={open}
-        title={t('lang.button-title')}
+        title={current ? `${t('lang.button-title')}: ${current.name}` : t('lang.button-title')}
         onClick={() => setOpen((o) => !o)}
       >
         <svg width={12} height={12} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} aria-hidden="true">
@@ -38,6 +38,7 @@ export function LanguageMenu() {
           <path d="M1.8 8h12.4M8 1.8c1.8 1.7 2.7 3.8 2.7 6.2S9.8 12.5 8 14.2M8 1.8C6.2 3.5 5.3 5.6 5.3 8s.9 4.5 2.7 6.2" />
         </svg>
         <span className="tb-lbl">{current?.name ?? lang}</span>
+        <span className="lang-code">{lang}</span>
       </button>
       {open && (
         <div className="lang-pop" role="menu" aria-label={t('lang.button-title')}>

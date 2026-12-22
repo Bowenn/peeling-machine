@@ -1088,6 +1088,9 @@ kbd.k {
 }
 .load-older .lo-err,
 .load-older .lo-wrap { white-space: normal; }
+.lo-wrap code {
+  white-space: nowrap; /* CJK text may break anywhere; a flag stays whole */
+}
 .load-older .lo-err { color: var(--red); }
 .load-older .lo-note {
   padding: 1px 6px;

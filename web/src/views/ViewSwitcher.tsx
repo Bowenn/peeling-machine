@@ -10,7 +10,7 @@ const ITEMS: { view: ViewName; label: Key; key: string; icon: IconName }[] = [
 
 /**
  * Segmented control for the 48 px toolbar, right of the LIVE pill.
- * `iconsOnly` below 1200 px window width (the title still gives name + key).
+ * `iconsOnly` below 1440 px window width (the title still gives name + key).
  */
 export function ViewSwitcher({ view, onChange, iconsOnly = false }: { view: ViewName; onChange: (v: ViewName) => void; iconsOnly?: boolean }) {
   const { t } = useT();

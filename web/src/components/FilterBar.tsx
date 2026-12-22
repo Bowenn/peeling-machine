@@ -394,6 +394,7 @@ function StatusInput({ onAdd }: { onAdd: (s: string) => void }) {
       className={`fb-text fb-code ${bad ? 'bad' : ''}`}
       type="text"
       placeholder={t('filter.status.add-placeholder')}
+      size={Math.max(6, [...t('filter.status.add-placeholder')].length + 1)}
       title={t('filter.status.add-title')}
       aria-label={t('filter.status.add-aria')}
       value={v}
