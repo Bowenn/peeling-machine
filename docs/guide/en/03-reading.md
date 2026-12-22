@@ -74,6 +74,13 @@ Each row has the direction (↑ client → server, ↓ server → client), the n
 
 The kind shows in the method column of every view (`WS`, `TCP`, `UDP`), and the filter bar gets **Kind** chips (`kind:ws,tcp` in the query) once there is non-HTTP traffic.
 
+From a script, the search takes the same kinds:
+
+```bash
+# Only TCP and UDP exchanges
+curl -H "Authorization: Bearer $(peeling-machine api token)" 'http://127.0.0.1:9090/api/exchanges?kind=tcp,udp'
+```
+
 A tcp exchange of a [TLS passthrough](02-capturing.md#tls-passthrough) host has no messages, only the SNI and byte counts.
 
 ## Decoded frames
@@ -104,4 +111,4 @@ The file is checked strictly (a bad entry is refused with a path to it) and relo
 
 Open a matching tcp exchange and the detail pane shows **Frames** instead of the raw **Chunks** (a switch goes back), and says which protocol decoded it: one row per frame with its fields, and the selected frame's fields as a table above its bytes. Frames split over many reads decode the same as whole ones. A frame that fails to decode is shown raw with the error; bytes after the last whole frame are marked incomplete (still arriving, cut off, or past the capture cap).
 
-Decoding is read-only and runs when you look, on the captured copy, never on the forwarded bytes, so editing the file re-decodes earlier captures (on the next fetch: open another exchange and come back). The same frames are in the API and in the MCP tool `get_exchange`. Schema, limits and worked examples: [`docs/protocols.md`](../../protocols.md).
+Decoding is read-only and runs when you look, on the captured copy, never on the forwarded bytes, so editing the file re-decodes earlier captures (on the next fetch: open another exchange and come back). The same frames are in the API (`GET /api/exchanges/{id}?decode=1`, field `decoded`) and in the MCP tool `get_exchange`; the decoders themselves are at `GET` / `PUT /api/protocols`. Schema, limits and worked examples: [`docs/protocols.md`](../../protocols.md).

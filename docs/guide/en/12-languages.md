@@ -15,7 +15,7 @@ Claude translates from English, and **English is authoritative**: when a transla
 The GUI uses, in this order:
 
 1. the language you picked in the toolbar's language menu (kept in this browser's `localStorage` as `pm.lang`);
-2. the first of your browser's preferred languages that is available (any `zh` → Simplified Chinese unless a Traditional Chinese file is installed, see below);
+2. the first of your browser's preferred languages that is available (`zh-TW`, `zh-HK` and other Chinese variants get Simplified Chinese, unless a file for that variant, such as `zh-TW.json`, is [installed](#adding-or-correcting-a-language));
 3. English.
 
 The menu lists the built-in languages and any [added by you](#adding-or-correcting-a-language), the latter marked "user-provided". Dates and numbers follow the chosen language. A language you picked that is no longer available (its file was removed) falls back to the browser's choice.

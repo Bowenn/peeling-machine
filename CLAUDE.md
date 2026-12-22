@@ -163,6 +163,13 @@ The proxy is one `http.Server` on `127.0.0.1:8080` behind a sniffing listener (S
 
 `docs/api.md` is the contract between this Go core and its clients (the React GUI, scripts, and the MCP server in `internal/mcp`). Treat it as a schema: changes there should be paired with changes to `internal/api` and `internal/capture.Exchange`.
 
+## Docs layout
+
+- `docs/guide/en/` is the **user guide** and the authoritative place for user-facing detail: `README.md` (index) plus chapters `01-install.md` … `12-languages.md`, task-oriented, written for a developer using the app. It links to the developer docs for contracts instead of repeating them; commands and flags in it are copied from `--help` and the code.
+- `README.md` is a short overview (about 150 lines: what it is, install, quick start, a feature list linking guide chapters, the security essentials, links to the docs, Development, License). Line 3 is the language bar linking `README.<lang>.md`. It says nothing the guide doesn't.
+- The developer docs stay English and hold the contracts: `docs/api.md`, `docs/ci.md`, `docs/mcp.md`, `docs/protocols.md`, `docs/proxies.md`, `docs/rewrites.md`, `vscode/README.md`; `docs/plan.md` is the roadmap, `docs/superpowers/` holds designs and plans.
+- "Keep the README in sync" means: a change to user-facing behaviour updates the guide chapter that covers it, and the README overview when a feature line, the install, the quick start or the security essentials change.
+
 ## Testing conventions
 
 - `internal/ca`: verify root is `IsCA`, reload produces identical cert, leaf chains to root and is cached.
