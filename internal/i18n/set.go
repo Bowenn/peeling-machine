@@ -238,6 +238,24 @@ func (s *Set) GUI(code string) map[string]Value {
 	return out
 }
 
+// Catalog is a copy of the catalog behind an available code (validated;
+// an overridden built-in language merged with its outside file; no
+// source), or nil.
+func (s *Set) Catalog(code string) *Catalog {
+	e, ok := s.state.Load().langs[code]
+	if !ok {
+		return nil
+	}
+	out := &Catalog{Meta: e.cat.Meta, GUI: make(map[string]Value, len(e.cat.GUI)), Pages: make(map[string]Value, len(e.cat.Pages))}
+	for k, v := range e.cat.GUI {
+		out.GUI[k] = v.clone()
+	}
+	for k, v := range e.cat.Pages {
+		out.Pages[k] = v.clone()
+	}
+	return out
+}
+
 // Tag is the language tag of an available code, or English's.
 func (s *Set) Tag(code string) language.Tag {
 	if e, ok := s.state.Load().langs[code]; ok {

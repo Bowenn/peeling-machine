@@ -1,6 +1,7 @@
 package i18n
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -36,6 +37,27 @@ func TestValueJSON(t *testing.T) {
 		var out Value
 		if err := json.Unmarshal(b, &out); err != nil || !reflect.DeepEqual(in, out) {
 			t.Errorf("round trip %s: %+v %v", b, out, err)
+		}
+	}
+}
+
+func TestValueMarshalNoEscape(t *testing.T) {
+	for _, c := range []struct {
+		v    Value
+		want string
+	}{
+		{Value{Text: "<ca-dir> & co"}, `"<ca-dir> & co"`},
+		{Value{Plural: map[string]string{"other": "<b>{n}</b>"}}, `{"other":"<b>{n}</b>"}`},
+	} {
+		// An encoder without HTML escaping (as `locales template` writes)
+		// keeps < > & as they are.
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		err := enc.Encode(map[string]Value{"k": c.v})
+		got := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(buf.String()), `{"k":`), "}")
+		if err != nil || got != c.want {
+			t.Errorf("%+v: %s, %v; want %s", c.v, got, err, c.want)
 		}
 	}
 }
