@@ -63,7 +63,7 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 15 | ✅ **C3** Headless/CI mode (C3a), then VS Code extension (C3b) | The extension mostly wraps the GUI and MCP, so it comes late |
 | 16 | ✅ **B5** Phone pairing page | Needs the LAN opt-in from item 0 |
 | 17 | ✅ **B6** Multilingual: English, Simplified Chinese, Japanese, Korean, Spanish; outside languages via `--locales`; user guide | Developers in Asia and Latin America; decided 2026-12-21 |
-| 18 | **A8** Connection robustness: idle timeouts, UDP association cap, client-gone inside tunnels | Phone pairing (B5) makes LAN use easy, where these gaps matter; scheduled 2026-12-21 |
+| 18 | ✅ **A8** Connection robustness: idle timeouts, UDP association cap, client-gone inside tunnels | Phone pairing (B5) makes LAN use easy, where these gaps matter; scheduled 2026-12-21 |
 | 19 | **C4** Releases: versioned binaries with the GUI built in | Building from source (Go + Node + pnpm) is the only install path; unblocks a Marketplace extension and a published image; scheduled 2026-12-21 |
 | — | **A7** Packet-level capture | Separate program; unscheduled |
 
@@ -449,7 +449,9 @@ related work; bigger ones become items.
 
 - **Robustness of long-lived connections** (from A2/A3, A5 and the
   2026-12-19 review). Decided 2026-12-19: kept as follow-ups, not scheduled.
-  Scheduled 2026-12-21 as **A8** (see Track A).
+  Scheduled 2026-12-21 as **A8**; shipped in PR #40. Left from it: the UDP
+  association cap is global (one LAN device can take every slot; a per-client
+  share is possible), and the number of TCP connections has no limit.
   - Client gone inside tunnels: holds, delays and throttle waits don't notice
     a client that leaves inside a CONNECT tunnel (HTTPS or plain HTTP) or a
     SOCKS5 connection; only timeouts end them, and a request-phase hold that
@@ -593,3 +595,4 @@ a local, untracked walkthrough in Chinese, excluded from git).
 | C3b — VS Code extension | PR #27 (`6251c65`) | `vscode/` (TypeScript, own pnpm project, no runtime dependencies): start or attach to an instance (address file, another window's, or the default ports; the instance must prove it holds the CA key before the token is sent), Stop with SIGTERM, status bar, a live Exchanges view filtered on the server with replay, Open GUI in Browser, copy `env` output, open the CA; routing of `launch` debug configurations and terminals through the proxy (off by default, from `peeling-machine env --shell json`); machine-only settings, no webview; 98 unit tests and an integration suite in VS Code; local `.vsix`, not published. |
 | B5 — Phone pairing page | PR #28 (`7fa7234`) | `/pair` (server-rendered, same access as the GUI): the LAN opt-in flags while ports are on loopback, else a QR code to the phone-facing `/setup`, an address picker, the CA fingerprint, iOS / Android / desktop / Firefox steps and LAN warnings (unauthenticated proxy port, the open robustness gaps); public `/setup` (CA download, fingerprint, steps, proxy address; no token, no cookie, nothing a LAN device can't already learn); `/api/ca` typed `application/x-x509-ca-cert`; Pair phone link in the toolbar; token form posts only to fixed targets with `form-action 'self'`; `skip2/go-qrcode`. |
 | B6 — Multilingual | PRs #31 (`e99a3e8`), #32 (`778f7cd`), #33 (`4b2c1e9`), #35 (`1c1e906`), #36 (`14df452`) | English, Simplified Chinese, Japanese, Korean, Spanish (Claude translates, English authoritative, declared on every translation). #31: user guide `docs/guide/en/` (12 chapters), README trimmed to an overview. #32: `internal/i18n` (embedded JSON catalogs with `source` hashes, matching, plurals), GUI `t()` + language menu, multilingual `/pair` / `/setup` / token page. #33: VS Code extension via `package.nls` + `l10n` with a hash check. #35: README and guide in four languages, `TestTranslatedDocs`, `i18n-status`. #36: outside languages in `--locales` (hot-reloaded, merged key by key), `GET /api/locales[/{code}]`, `peeling-machine locales template|check|list`, `docs/i18n.md`. Design and plans in `docs/superpowers/`. |
+| A8 — Connection robustness | PR #40 (`ffd0f0b`) | Holds, rewrite delays and throttles notice a client leaving inside CONNECT tunnels and SOCKS5 (a 1-byte background read, handed back to the next read), so a gone client's held request never goes upstream; `--keepalive-timeout` (5 min, between requests, also on the plain path) and `--stream-idle-timeout` (1 h, raw TCP / passthrough / WebSocket / 101 with no bytes either way), one timer + atomic timestamp per connection, `0` disables; `--max-udp-associations` (32, global, SOCKS5 reply `0x01` past it). |
