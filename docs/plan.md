@@ -63,6 +63,7 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 15 | ✅ **C3** Headless/CI mode (C3a), then VS Code extension (C3b) | The extension mostly wraps the GUI and MCP, so it comes late |
 | 16 | ✅ **B5** Phone pairing page | Needs the LAN opt-in from item 0 |
 | 17 | ✅ **B6** Multilingual: English, Simplified Chinese, Japanese, Korean, Spanish; outside languages via `--locales`; user guide | Developers in Asia and Latin America; decided 2026-12-21 |
+| 18 | **A8** Connection robustness: idle timeouts, UDP association cap, client-gone inside tunnels | Phone pairing (B5) makes LAN use easy, where these gaps matter; scheduled 2026-12-21 |
 | — | **A7** Packet-level capture | Separate program; unscheduled |
 
 ---
@@ -225,6 +226,32 @@ and fields, so custom binary protocols show up as readable messages.
 
 **Files:** `internal/decode/` *(new)*, `docs/protocols.md` *(new)*, GUI message
 view.
+
+### A8 — Connection robustness
+
+Long-lived connections are the gap left by A2/A3 and A5 (see Follow-ups):
+fine on loopback, a resource and correctness problem once the proxy is opened
+to the LAN (B5).
+
+**Scope**
+- **Client gone inside tunnels:** holds, delays and throttle waits notice a
+  client that leaves inside a CONNECT tunnel (HTTPS or plain HTTP) or a SOCKS5
+  connection, as they already do on the plain path, and end with
+  `client_gone`; a request-phase hold that times out because the client left
+  never sends the request upstream.
+- **Idle timeouts:** intercepted HTTPS sessions (between requests), raw TCP
+  tunnels, TLS passthrough and upgraded connections (WebSocket) close after a
+  configurable idle time with no bytes either way; the exchange records why.
+  Defaults generous enough not to break long-polls / quiet WebSockets; a flag
+  per class or one flag, decided in the session; `0` turns a timeout off.
+- **UDP association cap:** a global limit on concurrent `UDP ASSOCIATE`
+  associations (and so on sockets: each holds at most 257), refusing new ones
+  with the SOCKS5 error reply; a flag with a sensible default.
+- Every new wait still has a deadline; nothing here may block the proxy path,
+  delay forwarded bytes or cut a body that is still flowing.
+
+**Files:** `internal/proxy` (tunnel, socks5, udp, websocket, hold, rewrite),
+`cmd/peeling-machine` (flags), `docs/` + guide (all five languages), `CLAUDE.md`.
 
 ### A7 — Packet-level capture (unscheduled)
 
@@ -401,6 +428,7 @@ related work; bigger ones become items.
 
 - **Robustness of long-lived connections** (from A2/A3, A5 and the
   2026-12-19 review). Decided 2026-12-19: kept as follow-ups, not scheduled.
+  Scheduled 2026-12-21 as **A8** (see Track A).
   - Client gone inside tunnels: holds, delays and throttle waits don't notice
     a client that leaves inside a CONNECT tunnel (HTTPS or plain HTTP) or a
     SOCKS5 connection; only timeouts end them, and a request-phase hold that
