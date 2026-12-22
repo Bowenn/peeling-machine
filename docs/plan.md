@@ -65,6 +65,7 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 17 | ✅ **B6** Multilingual: English, Simplified Chinese, Japanese, Korean, Spanish; outside languages via `--locales`; user guide | Developers in Asia and Latin America; decided 2026-12-21 |
 | 18 | ✅ **A8** Connection robustness: idle timeouts, UDP association cap, client-gone inside tunnels | Phone pairing (B5) makes LAN use easy, where these gaps matter; scheduled 2026-12-21 |
 | 19 | ✅ **C4** Releases: versioned binaries with the GUI built in | Building from source (Go + Node + pnpm) is the only install path; unblocks a Marketplace extension and a published image; scheduled 2026-12-21 |
+| 20 | **C4b** Windows fixes before the first release | Found testing the v0.1.0 draft on Windows 11 (bb-asus); the user chose to fix first, then release (2026-12-21) |
 | — | **A7** Packet-level capture | Separate program; unscheduled |
 
 ---
@@ -443,6 +444,28 @@ platform. Today the only install path is building from source.
 - Decide later: Homebrew tap, Scoop, publishing the Docker image to GHCR,
   fixing the module path (`github.com/bowen/…` vs the repo's
   `github.com/Bowenn/…`) so `go install` works, code signing.
+
+### C4b — Windows fixes before the first release
+
+Testing the v0.1.0 draft on a Windows 11 x86-64 machine (and its WSL 2
+Ubuntu, which passed everything) found:
+
+**Scope**
+- **CA bundle on Windows:** `proxyenv.WriteBundle` finds no system roots on
+  Windows (they live in the certificate store, not a file), so `ca-bundle.pem`
+  holds only our CA and the variables that replace a trust store
+  (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, …) make `record` / `env` children
+  trust nothing else. Read the Windows root store (pure Go via
+  `golang.org/x/sys/windows`) into the bundle; keep the warning only when
+  that really fails.
+- **Leftover ephemeral dirs:** a hard stop (Stop-Process / TerminateProcess)
+  leaves `%TEMP%\peeling-machine-ca-*` with the API token. Clean up stale ones
+  at startup (only dirs whose owning process is gone), and document Ctrl+C /
+  closing the console as the clean stop on Windows.
+- **Docs:** Windows' built-in `curl.exe` (Schannel) refuses the proxy's leaf
+  certificates for lack of revocation info: examples and troubleshooting say
+  `--ssl-no-revoke` (all five languages).
+- Then re-test on Windows and release.
 
 ## Follow-ups from shipped items
 
