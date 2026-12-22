@@ -1,8 +1,8 @@
 # 安全与故障排除
 
-<!-- i18n-source: docs/guide/en/11-security.md sha256:3236ac1926b2 -->
+<!-- i18n-source: docs/guide/en/11-security.md sha256:eaacb9f53050 -->
 > [!NOTE]
-> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/11-security.md](../en/11-security.md)（版本 `3236ac1926b2`，2026-12-21）。
+> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/11-security.md](../en/11-security.md)（版本 `eaacb9f53050`，2026-12-21）。
 
 Peeling Machine 会解密流量，因此它创建的东西（根 CA、API token、捕获数据库）都是敏感的。本章说明每一项允许做什么、API 如何被锁定、把它开放到你的网络会暴露什么，以及如何解决人们最常遇到的问题。
 
@@ -41,9 +41,7 @@ token *不*涵盖的范围：以你的身份在同一台机器上运行的程序
 把端口绑定到 loopback 之外（为了手机，见[手机和其他设备](02-capturing.md#手机和其他设备)）会把它们暴露给该网络上的所有人。只在你信任的网络上这样做，用完后停止进程或恢复默认设置：
 
 - 代理端口没有认证：任何能访问它的人都可以把它当作开放的 HTTP 和 SOCKS5 代理使用，而且他们的流量会被捕获。
-- 没有空闲超时：被拦截的 HTTPS 会话、隧道和升级后的连接（WebSocket、原始 TCP）在静默时也会保持打开。
-- UDP 关联没有全局上限（每个关联最多占用 257 个套接字）。
-- 客户端在隧道内离开不会被察觉：其中的暂停、延迟和限速只会在各自超时后结束。
+- 空闲连接会被关闭，SOCKS5 UDP 关联数有上限（`--keepalive-timeout`、`--stream-idle-timeout`、`--max-udp-associations`；见[空闲连接与限制](02-capturing.md#空闲连接与限制)）。但 TCP 连接的数量没有上限：任何能访问该端口的人都可以打开系统所允许的任意多个连接。
 
 来自其他设备的 API 访问仍然需要 token，配对页面也从不显示它。
 

@@ -1,8 +1,8 @@
 # Seguridad y solución de problemas
 
-<!-- i18n-source: docs/guide/en/11-security.md sha256:3236ac1926b2 -->
+<!-- i18n-source: docs/guide/en/11-security.md sha256:eaacb9f53050 -->
 > [!NOTE]
-> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/11-security.md](../en/11-security.md) (versión `3236ac1926b2`, 2026-12-21).
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/11-security.md](../en/11-security.md) (versión `eaacb9f53050`, 2026-12-21).
 
 Peeling Machine descifra tráfico, así que lo que crea (la CA raíz, el token de la API, una base de datos de capturas) es sensible. Este capítulo explica qué permite cada cosa, cómo se protege la API, qué expone abrirla a tu red y cómo resolver los problemas más frecuentes.
 
@@ -41,9 +41,7 @@ Detalles completos: [`docs/api.md`](../../api.md#authentication).
 Enlazar los puertos más allá de loopback (para un teléfono, [Teléfonos y otros dispositivos](02-capturing.md#teléfonos-y-otros-dispositivos)) los expone a todos en esa red. Hazlo solo en una red de confianza, y detén el proceso o vuelve a los valores predeterminados cuando termines:
 
 - El puerto del proxy no tiene autenticación: cualquiera que pueda llegar a él puede usarlo como proxy HTTP y SOCKS5 abierto, y su tráfico se captura.
-- Sin tiempos de inactividad: las sesiones HTTPS interceptadas, los túneles y las conexiones actualizadas (WebSocket, TCP sin procesar) permanecen abiertos mientras están en silencio.
-- Sin límite global de asociaciones UDP (cada una mantiene hasta 257 sockets).
-- Un cliente que se va dentro de un túnel no se detecta: las retenciones, los retrasos y las limitaciones dentro de él terminan solo al agotarse sus tiempos de espera.
+- Las conexiones inactivas se cierran y las asociaciones UDP de SOCKS5 tienen un límite (`--keepalive-timeout`, `--stream-idle-timeout`, `--max-udp-associations`; consulta [Conexiones inactivas y límites](02-capturing.md#conexiones-inactivas-y-límites)). Sin embargo, nada limita el número de conexiones TCP: cualquiera que llegue al puerto puede abrir tantas como permita tu sistema.
 
 La API sigue necesitando el token desde otros dispositivos, y las páginas de vinculación nunca lo muestran.
 

@@ -1,8 +1,8 @@
 # 설치와 첫 실행
 
-<!-- i18n-source: docs/guide/en/01-install.md sha256:b9fb16e44cb1 -->
+<!-- i18n-source: docs/guide/en/01-install.md sha256:ba300797d9b9 -->
 > [!NOTE]
-> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/01-install.md](../en/01-install.md) (버전 `b9fb16e44cb1`, 2026-12-21).
+> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/01-install.md](../en/01-install.md) (버전 `ba300797d9b9`, 2026-12-21).
 
 이 장에서는 Peeling Machine을 빌드하고 실행하여 컴퓨터가 신뢰하도록 만듭니다. Peeling Machine이 여는 두 포트, HTTPS를 복호화하는 데 쓰는 루트 인증서(CA), 각 시스템과 브라우저에서 그 CA를 신뢰하는 방법, 그리고 다시 제거하는 방법을 다룹니다. 마지막으로 모든 명령줄 플래그를 정리합니다.
 
@@ -184,6 +184,9 @@ Firefox는 모든 시스템에서 자체 인증서 저장소를 사용합니다.
 | `--upstream-socks5` | *(없음)* | SOCKS5 프록시를 거침(예: `host:1080` 또는 `socks5://user:pass@host:1080`) |
 | `--proxies-config` | *(없음)* | 호스트별 업스트림 분배를 위한 JSON 규칙 파일([`docs/proxies.md`](../../proxies.md)). 위의 두 플래그보다 우선합니다 |
 | `--hold-timeout` | `2m` | 중단점 보류가 변경 없이 해제되기까지 기다리는 시간(규칙마다 따로 지정 가능) |
+| `--keepalive-timeout` | `5m` | HTTP 연결(일반 연결, 또는 가로챈 / 일반 HTTP 터널)을 새 요청 없이 이만큼 지나면 닫습니다(`0`: 닫지 않음). [유휴 연결과 제한](02-capturing.md#유휴-연결과-제한) 참고 |
+| `--stream-idle-timeout` | `1h` | 원시 TCP, TLS 패스스루, WebSocket / 업그레이드된 연결을 양방향 모두 바이트 없이 이만큼 지나면 닫습니다(`0`: 닫지 않음) |
+| `--max-udp-associations` | `32` | 동시에 열 수 있는 SOCKS5 UDP 연결(association) 수. 넘는 것은 거부됩니다(`0`: 제한 없음) |
 | `--rewrites` | *(없음)* | JSON 재작성 규칙 파일([`docs/rewrites.md`](../../rewrites.md)): 핫 리로드되며, GUI와 API에서의 편집이 저장되고, 첫 저장 시 생성됩니다. 없으면 규칙은 메모리에만 있습니다 |
 | `--protocols` | *(없음)* | 원시 TCP 스트림용 JSON 프로토콜 디코더 파일([`docs/protocols.md`](../../protocols.md)): 핫 리로드되며, `PUT /api/protocols`가 저장하고, 첫 저장 시 생성됩니다. 없으면 디코더는 메모리에만 있습니다 |
 | `--har` | *(없음)* | 종료 시(`SIGTERM` / `SIGINT`) 캡처한 HTTP와 WebSocket 요청을 이 HAR 파일에 기록. `0600`. [CI와 헤드리스 사용](08-headless.md) 참고 |
