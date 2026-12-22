@@ -235,12 +235,17 @@ func startInstance(cfg config.Config, o headlessOpts, logger *slog.Logger) (in *
 		in.api.Protocols = protocols
 	}
 
-	bundle, base, err := proxyenv.WriteBundle(in.cfg.CADir, in.ca.CertPEM, os.Environ())
+	bd, err := proxyenv.WriteBundle(in.cfg.CADir, in.ca.CertPEM, os.Environ())
 	if err != nil {
 		return in, fmt.Errorf("ca bundle: %w", err)
 	}
-	if base == "" {
-		logger.Warn("no system root certificates found: " + bundle + " holds only the proxy's CA, so SSL_CERT_FILE and the like trust nothing else")
+	bundle := bd.Path
+	if bd.Base == "" {
+		msg := "no system root certificates found: " + bundle + " holds only the proxy's CA, so SSL_CERT_FILE and the like trust nothing else"
+		if bd.StoreErr != nil {
+			msg += " (certificate store: " + bd.StoreErr.Error() + ")"
+		}
+		logger.Warn(msg)
 	}
 	in.addrs = proxyenv.NewAddrs(in.cfg.ProxyAddr, in.cfg.APIAddr, in.cfg.CADir, in.ca.CertPath(), bundle, api.TokenPath(in.cfg.CADir))
 
