@@ -2,6 +2,7 @@ package proxyenv
 
 import (
 	"bytes"
+	"encoding/asn1"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -299,5 +300,45 @@ func TestWriteBundleStoreFails(t *testing.T) {
 				t.Fatalf("bundle %q", b)
 			}
 		})
+	}
+}
+
+// A store certificate's usage property narrows what Windows trusts it for:
+// only roots allowed for server authentication go in the bundle.
+func TestServerAuthAllowed(t *testing.T) {
+	enc := func(oids ...asn1.ObjectIdentifier) []byte {
+		if oids == nil {
+			oids = []asn1.ObjectIdentifier{}
+		}
+		b, err := asn1.Marshal(oids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	codeSigning := asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 3, 3}
+	for _, tc := range []struct {
+		name    string
+		prop    []byte
+		present bool
+		want    bool
+	}{
+		{"no property", nil, false, true},
+		{"server auth", enc(codeSigning, oidServerAuth), true, true},
+		{"code signing only", enc(codeSigning), true, false},
+		{"no purpose", enc(), true, false},
+		{"garbage", []byte{0xff, 0x00}, true, false},
+	} {
+		if got := serverAuthAllowed(tc.prop, tc.present); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+}
+
+func TestWithoutDisallowed(t *testing.T) {
+	a, b, c := []byte{0x30, 1}, []byte{0x30, 2}, []byte{0x30, 3}
+	got := withoutDisallowed([][]byte{a, b, c}, [][]byte{b})
+	if len(got) != 2 || !bytes.Equal(got[0], a) || !bytes.Equal(got[1], c) {
+		t.Fatalf("%x", got)
 	}
 }
