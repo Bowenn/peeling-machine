@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bowen/peeling-machine/internal/breakpoint"
@@ -60,6 +61,13 @@ type Server struct {
 	// bytes either way, recording ErrIdleTimeout; 0: never. New sets
 	// DefaultStreamIdleTimeout.
 	StreamIdleTimeout time.Duration
+	// MaxUDPAssociations caps concurrent SOCKS5 UDP associations (each
+	// holds up to maxUDPFlows+1 sockets); more are refused. 0: no limit.
+	// New sets DefaultMaxUDPAssociations.
+	MaxUDPAssociations int
+
+	udpAssocs     atomic.Int32 // associations open now
+	udpRefusedLog atomic.Int64 // unix ns of the last refusal logged
 
 	// headerTimeout overrides readHeaderTimeout (tests); set before Serve.
 	headerTimeout time.Duration
@@ -80,14 +88,15 @@ func New(addr string, c *ca.CA, store capture.Store, up transport.RoundTripper, 
 		log = slog.Default()
 	}
 	return &Server{
-		Addr:              addr,
-		CA:                c,
-		Store:             store,
-		Upstream:          up,
-		BodyCap:           bodyCap,
-		Logger:            log,
-		KeepAliveTimeout:  DefaultKeepAliveTimeout,
-		StreamIdleTimeout: DefaultStreamIdleTimeout,
+		Addr:               addr,
+		CA:                 c,
+		Store:              store,
+		Upstream:           up,
+		BodyCap:            bodyCap,
+		Logger:             log,
+		KeepAliveTimeout:   DefaultKeepAliveTimeout,
+		StreamIdleTimeout:  DefaultStreamIdleTimeout,
+		MaxUDPAssociations: DefaultMaxUDPAssociations,
 	}
 }
 

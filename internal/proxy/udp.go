@@ -38,7 +38,44 @@ const DefaultUDPIdleTimeout = 60 * time.Second
 // maxUDPFlows bounds the destinations one association may have open.
 const maxUDPFlows = 256
 
+// DefaultMaxUDPAssociations is Server.MaxUDPAssociations' default: more
+// than a developer's tools open at once, while 32 associations of 257
+// sockets stay within common file descriptor limits (flows idle out after
+// a minute, so real use is far below that).
+const DefaultMaxUDPAssociations = 32
+
+// takeUDPSlot reserves an association slot; false when the cap is reached
+// (the caller refuses the association). release gives it back.
+func (s *Server) takeUDPSlot() bool {
+	if s.MaxUDPAssociations <= 0 {
+		return true
+	}
+	if s.udpAssocs.Add(1) > int32(s.MaxUDPAssociations) {
+		s.udpAssocs.Add(-1)
+		return false
+	}
+	return true
+}
+
+func (s *Server) releaseUDPSlot() {
+	if s.MaxUDPAssociations > 0 {
+		s.udpAssocs.Add(-1)
+	}
+}
+
 func (s *Server) serveUDPAssociate(ctx context.Context, c net.Conn) {
+	if !s.takeUDPSlot() {
+		// Logged at most once a minute: a client retrying must not flood
+		// the log.
+		now := time.Now().UnixNano()
+		if last := s.udpRefusedLog.Load(); now-last > int64(time.Minute) && s.udpRefusedLog.CompareAndSwap(last, now) {
+			s.Logger.Warn("socks5 udp associate refused: too many associations (--max-udp-associations)",
+				"limit", s.MaxUDPAssociations, "client", c.RemoteAddr())
+		}
+		_ = writeSOCKSReply(c, socksRepFailure, nil)
+		return
+	}
+	defer s.releaseUDPSlot()
 	clientIP := addrIP(c.RemoteAddr())
 	bindIP := addrIP(c.LocalAddr())
 	if bindIP == nil {
