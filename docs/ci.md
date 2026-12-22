@@ -40,7 +40,7 @@ Everything `run` takes works here too (`--store=sqlite --store-path …`,
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
-| `--har FILE` | *(none)* | write the HTTP and WebSocket exchanges to this HAR file when the command exits. Created `0600` (a missing directory `0700`), written to a temporary file and renamed, so it is never half a file |
+| `--har FILE` | *(none)* | write the HTTP and WebSocket exchanges to this HAR file when the command exits. Created `0600` (a missing directory `0700`; on Windows the file and the directory inherit the folder's permissions instead), written to a temporary file and renamed, so it is never half a file |
 | `--ephemeral-ca` | off | a new CA and API token in a temporary directory (`0700`), removed on exit, instead of `--ca-dir`. With `--store=sqlite`, give `--store-path` (the default lives in that directory) |
 | `--addr-file FILE` | *(none)* | write the bound addresses as JSON once listening ([format](#the-address-file)); removed on exit |
 | `--no-api` | off | no API (and no GUI) while the command runs |
@@ -75,11 +75,20 @@ command (it is in the terminal's foreground process group with `record`), so
 `record` does not send them a second time; many tools take a second
 interrupt as "quit now". From a script, CI runner or `kill`, every signal is
 forwarded. On Windows the console sends `Ctrl-C` to both, and nothing is
-forwarded.
+forwarded. Closing the console window, logging off or shutting down reaches
+`record` as `SIGTERM`; Windows ends the process about 5 s later, so `record`
+waits at most 1.5 s for the command (which got the same event), kills it if
+it is still running, and stops with a 1 s budget for requests in flight, so
+the HAR is still written.
 
-`record` cannot clean up after `SIGKILL`: an ephemeral CA directory
-(`$TMPDIR/peeling-machine-ca-*`) and the address file stay behind, and no HAR
-is written.
+`record` cannot clean up after `SIGKILL` (or, on Windows, `Stop-Process`,
+`taskkill /F` or Task Manager): the address file stays behind and no HAR is
+written. The ephemeral CA directory (`$TMPDIR/peeling-machine-ca-*`,
+`%TEMP%\peeling-machine-ca-*` on Windows) holds an `owner.lock` file its
+instance keeps locked while it runs; the next `run` or `record` to start
+removes every such directory whose lock is free, and leaves alone one
+without that file (it logs its path: delete it yourself if no instance uses
+it).
 
 ### Capturing what the command does in containers it starts
 
@@ -131,6 +140,22 @@ output. `record` refuses it: stdout belongs to the command.
 Free ports (port `0`) work for both ports and every command; the address
 file, or the startup line on stderr, says which ports were chosen.
 
+### Stopping on Windows
+
+Windows has no `SIGTERM` to send another process. `Ctrl-C` in the
+instance's console is the clean stop, and so is closing that console window
+(Windows then allows about 5 s, so the servers get 1 s instead of 5 s for
+requests in flight). `Stop-Process`, `taskkill /F` and Task Manager end the
+process at once: no HAR, and the address file stays behind (the ephemeral CA
+directory is removed by the next instance, see [Signals](#signals)).
+
+A parent process can start the instance with `--exit-on-stdin-close` and a
+stdin pipe, and stop it by closing the pipe: on end of file the instance
+shuts down as on `SIGTERM`. Data written to stdin is ignored. The flag works
+on every system; with stdin at end of file from the start (`< /dev/null`,
+`NUL`) the instance stops at once. The VS Code extension stops the instances
+it starts on Windows this way.
+
 ### The address file
 
 Written atomically (`0644`) once both ports listen, removed on exit. It
@@ -154,6 +179,13 @@ names paths, never the token itself.
 `api`, `api_url` and `token_file` are left out with `--no-api`. A wildcard
 listen address (`0.0.0.0`) is written as given in `proxy` / `api`; the URLs
 use `127.0.0.1`. The GUI is at `api_url + "/"`.
+
+An instance killed outright (`SIGKILL`; on Windows `Stop-Process`,
+`taskkill /F`, Task Manager) can't remove its address file, so a file may
+describe an instance that is gone. Before trusting one, check that `pid` is
+still running or dial its `proxy`, as `peeling-machine env` does (it fails
+when nothing listens there). The next instance started with the same
+`--addr-file` replaces the file.
 
 ## The variables
 
@@ -195,10 +227,15 @@ they point at `ca-bundle.pem` in the CA directory: the system's root
 certificates followed by the proxy's CA. A program then still verifies the
 hosts it reaches without the proxy (`NO_PROXY`, TLS passthrough). The roots
 come from the environment's own `SSL_CERT_FILE` when it names another file (a
-company bundle), else from the system's bundle (`/etc/ssl/certs/ca-certificates.crt`,
+company bundle), else on Windows from the certificate store (Trusted Root
+Certification Authorities and Third-Party Root Certification Authorities,
+without certificates in the Disallowed store, those limited to other
+purposes than server authentication, and those distrusted from a date),
+else from the system's bundle (`/etc/ssl/certs/ca-certificates.crt`,
 `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/cert.pem`, …). Every `run` and
-`record` rewrites the bundle when it changed. When no system bundle is found
-the instance warns and the bundle holds the proxy's CA only.
+`record` rewrites the bundle when it changed. When no roots are found the
+instance warns (with the certificate store's error on Windows) and the
+bundle holds the proxy's CA only.
 
 ### Loopback and NO_PROXY
 

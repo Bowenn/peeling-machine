@@ -1,7 +1,11 @@
 package proxyenv
 
 import (
+	"bytes"
+	"encoding/asn1"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -198,9 +202,10 @@ func TestWriteBundle(t *testing.T) {
 	os.WriteFile(company, []byte(fakeRoot), 0o644)
 	caPEM := []byte("-----BEGIN CERTIFICATE-----\nOURS\n-----END CERTIFICATE-----\n")
 
-	path, base, err := WriteBundle(dir, caPEM, []string{"SSL_CERT_FILE=" + company})
-	if err != nil || base != company || path != filepath.Join(dir, BundleName) {
-		t.Fatalf("%q %q %v", path, base, err)
+	bd, err := WriteBundle(dir, caPEM, []string{"SSL_CERT_FILE=" + company})
+	path := bd.Path
+	if err != nil || bd.Base != company || path != filepath.Join(dir, BundleName) {
+		t.Fatalf("%+v %v", bd, err)
 	}
 	b, _ := os.ReadFile(path)
 	if string(b) != fakeRoot+"\n"+string(caPEM) {
@@ -212,12 +217,128 @@ func TestWriteBundle(t *testing.T) {
 
 	// An environment set up by env already points SSL_CERT_FILE at the
 	// bundle: it must not be folded into itself.
-	_, base, err = WriteBundle(dir, caPEM, []string{"SSL_CERT_FILE=" + path})
-	if err != nil || base == path {
-		t.Fatalf("base %q %v", base, err)
+	bd, err = WriteBundle(dir, caPEM, []string{"SSL_CERT_FILE=" + path})
+	if err != nil || bd.Base == path {
+		t.Fatalf("base %q %v", bd.Base, err)
 	}
 	b, _ = os.ReadFile(path)
 	if strings.Count(string(b), "OURS") != 1 {
 		t.Fatal("the CA is in the bundle twice")
+	}
+}
+
+func derPEM(der []byte) []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+// The store's certificates come out once each, sorted by DER, without the
+// proxy's own CA (users install it into the Windows ROOT store), which the
+// bundle appends last.
+func TestStorePEMDedupe(t *testing.T) {
+	a, b, ours := []byte{0x30, 1}, []byte{0x30, 2}, []byte{0x30, 9}
+	got := storePEM([][]byte{b, a, b, ours}, derPEM(ours))
+	want := append(derPEM(a), derPEM(b)...)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A bundle written by an older version (the proxy's CA only) is rewritten
+// with the store's roots in front of the CA.
+func TestWriteBundleFromStore(t *testing.T) {
+	dir := t.TempDir()
+	caPEM := derPEM([]byte{0x30, 9})
+	path := filepath.Join(dir, BundleName)
+	os.WriteFile(path, caPEM, 0o644)
+	store := func() ([][]byte, error) { return [][]byte{{0x30, 1}}, nil }
+	bd, err := writeBundle(dir, caPEM, nil, nil, store)
+	if err != nil || bd.Base != StoreBase || bd.StoreErr != nil || bd.Path != path {
+		t.Fatalf("%+v %v", bd, err)
+	}
+	b, _ := os.ReadFile(path)
+	if want := append(derPEM([]byte{0x30, 1}), caPEM...); !bytes.Equal(b, want) {
+		t.Fatalf("bundle %q", b)
+	}
+}
+
+// SSL_CERT_FILE in the environment still wins: the store is not read.
+func TestWriteBundleEnvWinsOverStore(t *testing.T) {
+	dir := t.TempDir()
+	company := filepath.Join(t.TempDir(), "company.pem")
+	os.WriteFile(company, []byte(fakeRoot), 0o644)
+	store := func() ([][]byte, error) { t.Fatal("store read"); return nil, nil }
+	bd, err := writeBundle(dir, []byte("CA\n"), []string{"SSL_CERT_FILE=" + company}, nil, store)
+	if err != nil || bd.Base != company {
+		t.Fatalf("%+v %v", bd, err)
+	}
+}
+
+// A store that fails or is empty leaves the bundle with the CA only, and
+// says why.
+func TestWriteBundleStoreFails(t *testing.T) {
+	caPEM := derPEM([]byte{0x30, 9})
+	for _, tc := range []struct {
+		name    string
+		store   storeReader
+		wantErr string
+	}{
+		{"fails", func() ([][]byte, error) { return nil, errors.New("access denied") }, "access denied"},
+		{"empty", func() ([][]byte, error) { return nil, nil }, ""},
+		{"only our CA", func() ([][]byte, error) { return [][]byte{{0x30, 9}}, nil }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bd, err := writeBundle(dir, caPEM, nil, []string{filepath.Join(dir, "missing.pem")}, tc.store)
+			if err != nil || bd.Base != "" {
+				t.Fatalf("%+v %v", bd, err)
+			}
+			if (bd.StoreErr == nil) != (tc.wantErr == "") || (bd.StoreErr != nil && !strings.Contains(bd.StoreErr.Error(), tc.wantErr)) {
+				t.Fatalf("store error %v", bd.StoreErr)
+			}
+			b, _ := os.ReadFile(bd.Path)
+			if !bytes.Equal(b, caPEM) {
+				t.Fatalf("bundle %q", b)
+			}
+		})
+	}
+}
+
+// A store certificate's usage property narrows what Windows trusts it for:
+// only roots allowed for server authentication go in the bundle.
+func TestServerAuthAllowed(t *testing.T) {
+	enc := func(oids ...asn1.ObjectIdentifier) []byte {
+		if oids == nil {
+			oids = []asn1.ObjectIdentifier{}
+		}
+		b, err := asn1.Marshal(oids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	codeSigning := asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 3, 3}
+	for _, tc := range []struct {
+		name    string
+		prop    []byte
+		present bool
+		want    bool
+	}{
+		{"no property", nil, false, true},
+		{"server auth", enc(codeSigning, oidServerAuth), true, true},
+		{"code signing only", enc(codeSigning), true, false},
+		{"no purpose", enc(), true, false},
+		{"garbage", []byte{0xff, 0x00}, true, false},
+	} {
+		if got := serverAuthAllowed(tc.prop, tc.present); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+}
+
+func TestWithoutDisallowed(t *testing.T) {
+	a, b, c := []byte{0x30, 1}, []byte{0x30, 2}, []byte{0x30, 3}
+	got := withoutDisallowed([][]byte{a, b, c}, [][]byte{b})
+	if len(got) != 2 || !bytes.Equal(got[0], a) || !bytes.Equal(got[1], c) {
+		t.Fatalf("%x", got)
 	}
 }

@@ -1,8 +1,8 @@
 # VS Code
 
-<!-- i18n-source: docs/guide/en/09-vscode.md sha256:21bed7bda650 -->
+<!-- i18n-source: docs/guide/en/09-vscode.md sha256:af50a5b983c3 -->
 > [!NOTE]
-> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/09-vscode.md](../en/09-vscode.md)（版本 `21bed7bda650`，2026-12-21）。
+> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/09-vscode.md](../en/09-vscode.md)（版本 `af50a5b983c3`，2026-12-21）。
 
 适用于 VS Code 的 Peeling Machine 扩展可以启动一个实例或连接到正在运行的实例，在它自己的视图中列出并筛选请求，打开并重放请求，在浏览器中打开 GUI，还可以让调试会话和新终端经由代理并信任 CA。它自己的参考文档（包括每个设置和安全细节）见 [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md)。
 
@@ -26,7 +26,7 @@ code --install-extension peeling-machine.vsix
 3. 使用默认地址 `127.0.0.1:8080` / `127.0.0.1:9090` 的实例（`peelingMachine.attachDefault`，默认开启）；
 4. 否则它会启动一个：在空闲的 loopback 端口上运行 `peeling-machine run`，再加上 `peelingMachine.extraArgs`（例如 `["--store=sqlite"]`）。它的输出会进入 **Peeling Machine** 输出通道。
 
-**停止** 会向扩展启动的实例发送 `SIGTERM`，使其干净地关闭：进行中的请求会完成，并写入 `--har` 文件。在 VS Code 之外启动的实例只会被断开连接，并继续运行。在 Windows 上，“停止”会终止进程，因此退出时不会写入 HAR：如有需要，请先从 GUI 导出一个。
+**停止** 会向扩展启动的实例发送 `SIGTERM`，使其干净地关闭：进行中的请求会完成，并写入 `--har` 文件。在 VS Code 之外启动的实例只会被断开连接，并继续运行。在没有 `SIGTERM` 的 Windows 上，扩展会以 `--exit-on-stdin-close` 启动实例，“停止”会关闭实例的输入，使其同样干净地关闭。由另一个 VS Code 窗口启动的实例在 Windows 上仍会被终止，且不会写入 HAR：请从那个窗口停止它，或者先从 GUI 导出 HAR。
 
 `peelingMachine.autoStart` 会在 VS Code 启动时启动或连接。状态栏显示代理端口和请求数量。
 

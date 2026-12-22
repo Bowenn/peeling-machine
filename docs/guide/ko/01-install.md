@@ -1,8 +1,8 @@
 # 설치와 첫 실행
 
-<!-- i18n-source: docs/guide/en/01-install.md sha256:05f1021e6675 -->
+<!-- i18n-source: docs/guide/en/01-install.md sha256:56b332856a56 -->
 > [!NOTE]
-> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/01-install.md](../en/01-install.md) (버전 `05f1021e6675`, 2026-12-21).
+> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/01-install.md](../en/01-install.md) (버전 `56b332856a56`, 2026-12-21).
 
 이 장에서는 Peeling Machine을 설치하고(릴리스 다운로드 또는 소스에서 빌드) 실행하여 컴퓨터가 신뢰하도록 만듭니다. Peeling Machine이 여는 두 포트, HTTPS를 복호화하는 데 쓰는 루트 인증서(CA), 각 시스템과 브라우저에서 그 CA를 신뢰하는 방법, 그리고 다시 제거하는 방법을 다룹니다. 마지막으로 모든 명령줄 플래그를 정리합니다.
 
@@ -197,6 +197,14 @@ certutil -user -addstore Root %USERPROFILE%\.peeling-machine\ca.crt
 
 또는 `ca.crt`를 더블클릭 → **인증서 설치** → 저장소를 직접 선택 → **신뢰할 수 있는 루트 인증 기관**. Edge와 Chrome은 이 저장소를 사용하며, Firefox는 사용하지 않습니다.
 
+PowerShell에서 확인하려면 Windows 자체의 `curl.exe`를 `--ssl-no-revoke`와 함께 쓰세요.
+
+```powershell
+curl.exe --ssl-no-revoke -x http://127.0.0.1:8080 https://example.com/
+```
+
+`curl.exe`는 Windows의 Schannel로 인증서를 검증하는데, Schannel은 프록시의 인증서에 들어 있지 않은 폐기(revocation) 정보도 요구합니다. 그래서 `--ssl-no-revoke` 없이 실행하면 CA를 신뢰하고 있어도 종료 코드 60으로 실패합니다. `curl`이 아니라 `curl.exe`라고 쓰세요. Windows PowerShell 5에서 `curl`은 `Invoke-WebRequest`의 별칭입니다.
+
 ### Linux
 
 대부분의 명령줄 도구가 사용하는 시스템 저장소:
@@ -267,10 +275,11 @@ Firefox는 모든 시스템에서 자체 인증서 저장소를 사용합니다.
 | `--max-udp-associations` | `32` | 동시에 열 수 있는 SOCKS5 UDP 연결(association) 수. 넘는 것은 거부됩니다(`0`: 제한 없음) |
 | `--rewrites` | *(없음)* | JSON 재작성 규칙 파일([`docs/rewrites.md`](../../rewrites.md)): 핫 리로드되며, GUI와 API에서의 편집이 저장되고, 첫 저장 시 생성됩니다. 없으면 규칙은 메모리에만 있습니다 |
 | `--protocols` | *(없음)* | 원시 TCP 스트림용 JSON 프로토콜 디코더 파일([`docs/protocols.md`](../../protocols.md)): 핫 리로드되며, `PUT /api/protocols`가 저장하고, 첫 저장 시 생성됩니다. 없으면 디코더는 메모리에만 있습니다 |
-| `--har` | *(없음)* | 종료 시(`SIGTERM` / `SIGINT`) 캡처한 HTTP와 WebSocket 요청을 이 HAR 파일에 기록. `0600`. [CI와 헤드리스 사용](08-headless.md) 참고 |
+| `--har` | *(없음)* | 종료 시(`SIGTERM` / `SIGINT`. Windows에서는 `Ctrl+C` 또는 콘솔 닫기) 캡처한 HTTP와 WebSocket 요청을 이 HAR 파일에 기록. `0600`(Windows에서는 폴더의 권한을 상속). [CI와 헤드리스 사용](08-headless.md) 참고 |
 | `--addr-file` | *(없음)* | 수신을 시작하면 바인딩된 주소와 CA 경로를 JSON으로 기록(`-`: stdout에 한 줄). 종료 시 삭제됩니다. 포트 `0`과 함께 쓰면 유용합니다 |
-| `--ephemeral-ca` | 꺼짐 | `--ca-dir` 대신 임시 디렉터리에 새 CA와 API token을 만들고 종료 시 삭제 |
+| `--ephemeral-ca` | 꺼짐 | `--ca-dir` 대신 임시 디렉터리에 새 CA와 API token을 만들고 종료 시 삭제(강제 종료된 경우에는 다음 인스턴스가 시작할 때 삭제) |
 | `--summary` | 꺼짐 | 종료 시 상태별 개수를 stderr에 출력 |
+| `--exit-on-stdin-close` | 꺼짐 | `run` 전용: 표준 입력이 끝에 도달하면 `SIGTERM`을 받았을 때처럼 깔끔하게 종료합니다. 인스턴스를 시작한 프로그램이 Windows에서 파이프를 닫아 인스턴스를 멈출 수 있습니다([Windows에서 중지하기](08-headless.md#windows에서-중지하기)) |
 
 | 명령 | 용도 |
 | --- | --- |

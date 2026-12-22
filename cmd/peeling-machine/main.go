@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -79,9 +80,11 @@ func run(args []string) error {
 		return err
 	}
 	var opts headlessOpts
+	var exitOnStdinClose bool
 	fs := flag.NewFlagSet("peeling-machine", flag.ExitOnError)
 	proxyFlags(fs, &cfg)
 	headlessFlags(fs, &opts)
+	fs.BoolVar(&exitOnStdinClose, "exit-on-stdin-close", false, "stop cleanly, as on SIGTERM, when standard input reaches end of file: a parent process can stop the instance on Windows by closing the pipe")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -105,15 +108,24 @@ func run(args []string) error {
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sigCh)
 
+	var stdinCh <-chan struct{} // nil: never
+	if exitOnStdinClose {
+		stdinCh = stdinClosed(os.Stdin)
+	}
+
+	budget := defaultShutdownBudget
 	errCh, err := in.serve(os.Stdout)
 	if err == nil {
 		select {
 		case err = <-errCh:
-		case <-sigCh:
-			logger.Info("shutting down")
+		case sig := <-sigCh:
+			budget = shutdownBudget(runtime.GOOS, sig)
+			logger.Info("shutting down", "signal", sig.String())
+		case <-stdinCh:
+			logger.Info("shutting down: standard input closed")
 		}
 	}
-	return errors.Join(err, in.stop())
+	return errors.Join(err, in.stopWithin(budget))
 }
 
 // checkEphemeral refuses --ephemeral-ca next to an explicit --ca-dir.
@@ -130,14 +142,14 @@ func checkEphemeral(fs *flag.FlagSet, o headlessOpts) error {
 	return err
 }
 
-// shutdown stops the servers in parallel, each with its own 5 s budget, and
+// shutdown stops the servers in parallel, each with its own budget, and
 // returns once all have stopped, so the store (closed after this) never
 // closes under a server still recording.
-func shutdown(servers ...interface{ Shutdown(context.Context) error }) {
+func shutdown(budget time.Duration, servers ...interface{ Shutdown(context.Context) error }) {
 	var wg sync.WaitGroup
 	for _, srv := range servers {
 		wg.Go(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), budget)
 			defer cancel()
 			_ = srv.Shutdown(ctx)
 		})

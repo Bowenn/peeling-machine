@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { Candidate } from './instance';
 
 /** Flags the extension sets itself on `run`; extra arguments may not repeat them. */
-const ownRunFlags = ['addr-file', 'proxy-addr', 'api-addr'];
+const ownRunFlags = ['addr-file', 'proxy-addr', 'api-addr', 'exit-on-stdin-close'];
 
 /**
  * checkExtraArgs refuses extra `run` arguments the extension relies on
@@ -17,6 +17,9 @@ export function checkExtraArgs(extra: readonly string[]): string | undefined {
   for (const a of extra) {
     if (typeof a !== 'string' || !a.startsWith('-')) continue;
     const name = a.replace(/^--?/, '').split('=')[0];
+    if (name === 'exit-on-stdin-close') {
+      return `peelingMachine.extraArgs: ${a} is set by the extension (it stops the instances it starts on Windows that way)`;
+    }
     if (ownRunFlags.includes(name)) {
       return `peelingMachine.extraArgs: ${a} is set by the extension (use peelingMachine.proxyAddr / apiAddr instead)`;
     }
@@ -29,6 +32,17 @@ export interface RunOptions {
   apiAddr: string;
   addrFile: string;
   extraArgs: readonly string[];
+  /** Ask the instance to stop when its stdin closes (see stopsByStdin). */
+  exitOnStdinClose?: boolean;
+}
+
+/**
+ * stopsByStdin reports whether the extension stops an instance it started
+ * by closing its stdin rather than with SIGTERM: on Windows, where Node's
+ * kill() is TerminateProcess and the instance could write no HAR.
+ */
+export function stopsByStdin(platform: string): boolean {
+  return platform === 'win32';
 }
 
 /** runArgs is the command line of an instance the extension starts. */
@@ -41,6 +55,7 @@ export function runArgs(o: RunOptions): string[] {
     o.apiAddr,
     '--addr-file',
     o.addrFile,
+    ...(o.exitOnStdinClose ? ['--exit-on-stdin-close'] : []),
     ...o.extraArgs,
   ];
 }

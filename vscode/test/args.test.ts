@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BinaryDeps, checkExtraArgs, envArgs, resolveBinary, runArgs } from '../src/args';
+import { BinaryDeps, checkExtraArgs, envArgs, resolveBinary, runArgs, stopsByStdin } from '../src/args';
 import { Candidate } from '../src/instance';
 
 describe('runArgs', () => {
@@ -9,7 +9,27 @@ describe('runArgs', () => {
     ).toEqual(['run', '--proxy-addr', '127.0.0.1:0', '--api-addr', '127.0.0.1:0', '--addr-file', '/s/instance.json', '--store=sqlite', '--har', '/tmp/x.har']);
   });
 
-  it.each(['--addr-file', '-addr-file=x', '--proxy-addr=0.0.0.0:8080', '-api-addr'])('refuses %s in the extra arguments', (a) => {
+  it('asks for --exit-on-stdin-close before the extra arguments when stopping by stdin', () => {
+    expect(runArgs({ proxyAddr: 'a', apiAddr: 'b', addrFile: 'f', extraArgs: ['--summary'], exitOnStdinClose: true })).toEqual([
+      'run',
+      '--proxy-addr',
+      'a',
+      '--api-addr',
+      'b',
+      '--addr-file',
+      'f',
+      '--exit-on-stdin-close',
+      '--summary',
+    ]);
+  });
+
+  it('stops by closing stdin on Windows only (SIGTERM is TerminateProcess there)', () => {
+    expect(stopsByStdin('win32')).toBe(true);
+    expect(stopsByStdin('darwin')).toBe(false);
+    expect(stopsByStdin('linux')).toBe(false);
+  });
+
+  it.each(['--addr-file', '-addr-file=x', '--proxy-addr=0.0.0.0:8080', '-api-addr', '--exit-on-stdin-close', '-exit-on-stdin-close=false'])('refuses %s in the extra arguments', (a) => {
     expect(checkExtraArgs(['--summary', a])).toMatch(/set by the extension/);
   });
 

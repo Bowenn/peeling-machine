@@ -74,9 +74,12 @@ finish, a `--har` file is written, a SQLite store writes its queue. After
 15 s it is killed. An instance started outside VS Code is only detached from
 and keeps running. Closing the window that started an instance stops it.
 
-On **Windows** there is no `SIGTERM`: Stop terminates the process, so no HAR
-is written on exit and a SQLite store loses what was still queued. Export a
-HAR from the GUI first if you need one.
+On **Windows** there is no `SIGTERM`: the extension starts its instances
+with `--exit-on-stdin-close` and a stdin pipe, and Stop closes the pipe, so
+the instance shuts down just as cleanly (killed after 15 s too). An instance
+another window started can't be reached that way: Stop terminates it, so no
+HAR is written and a SQLite store loses what was still queued; stop it from
+the window that started it, or export a HAR from the GUI first.
 
 ## The Exchanges view
 
@@ -241,5 +244,5 @@ runs.
   rewrite-rule profiles (throttle on / off), HAR export of the view's
   filter, clearing the capture, an MCP server registration
   (`peeling-machine mcp`) for VS Code's agents.
-- A clean stop on Windows (the binary would need a way to be told to shut
-  down other than a signal, e.g. closing its stdin).
+- A clean stop on Windows of an instance another window started (only the
+  window that started it holds its stdin).

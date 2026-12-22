@@ -10,7 +10,7 @@ import * as path from 'node:path';
 import * as tls from 'node:tls';
 import { Addrs, dialAddr, parseAddrs, splitHostPort } from './addrs';
 import { ApiClient } from './api';
-import { checkExtraArgs, envArgs, resolveBinary, runArgs, Shell } from './args';
+import { checkExtraArgs, envArgs, resolveBinary, runArgs, Shell, stopsByStdin } from './args';
 import { parseEnvJson, Vars } from './envmerge';
 import { Candidate, describe, findInstance } from './instance';
 import { LineBuffer, redact } from './redact';
@@ -164,9 +164,13 @@ export class Supervisor {
     const file = this.ownAddrFile;
     // The file is shared by every window; a leftover one (or a peer's) is
     // not removed here but told apart by its pid below.
-    const args = runArgs({ proxyAddr: s.proxyAddr, apiAddr: s.apiAddr, addrFile: file, extraArgs: s.extraArgs });
+    // On Windows the instance is stopped by closing its stdin (kill() would
+    // be TerminateProcess: no HAR, no clean store close).
+    const byStdin = stopsByStdin(process.platform);
+    const args = runArgs({ proxyAddr: s.proxyAddr, apiAddr: s.apiAddr, addrFile: file, extraArgs: s.extraArgs, exitOnStdinClose: byStdin });
     this.log(`starting ${bin} ${args.join(' ')}`);
-    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(bin, args, { stdio: [byStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true });
+    child.stdin?.on('error', () => {}); // EPIPE once the child is gone
     this.child = child;
     const tail: string[] = [];
     for (const stream of [child.stdout, child.stderr]) {
@@ -252,8 +256,10 @@ export class Supervisor {
   /**
    * stop ends the instance when the extension started it (this window, or
    * another one through the shared address file): SIGTERM, so it writes
-   * its HAR and closes its store, then SIGKILL after stopTimeoutMs. An
-   * instance started outside VS Code is only detached from.
+   * its HAR and closes its store, then SIGKILL after stopTimeoutMs. On
+   * Windows this window's own instance is stopped by closing its stdin
+   * instead; another window's can only be terminated there. An instance
+   * started outside VS Code is only detached from.
    */
   async stop(): Promise<'stopped' | 'detached' | 'none'> {
     const st = this.state;
@@ -407,8 +413,13 @@ function sleep(ms: number): Promise<void> {
 async function terminate(child: ChildProcess, log: (l: string) => void): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   const exited = new Promise<void>((r) => child.once('exit', () => r()));
-  // On Windows this is TerminateProcess: no clean shutdown (docs in README).
-  child.kill('SIGTERM');
+  if (child.stdin) {
+    // Started with --exit-on-stdin-close (Windows): closing the pipe is
+    // the clean stop; kill('SIGTERM') would be TerminateProcess there.
+    child.stdin.end();
+  } else {
+    child.kill('SIGTERM');
+  }
   const t = setTimeout(() => {
     log(`peeling-machine did not stop within ${stopTimeoutMs / 1000} s; killing it`);
     child.kill('SIGKILL');

@@ -36,7 +36,7 @@ func (s *slowServer) Shutdown(ctx context.Context) error {
 func TestShutdownInParallel(t *testing.T) {
 	a, b := &slowServer{delay: 300 * time.Millisecond}, &slowServer{delay: 300 * time.Millisecond}
 	start := time.Now()
-	shutdown(a, b)
+	shutdown(defaultShutdownBudget, a, b)
 	if d := time.Since(start); d > 550*time.Millisecond {
 		t.Fatalf("took %v: sequential", d)
 	}

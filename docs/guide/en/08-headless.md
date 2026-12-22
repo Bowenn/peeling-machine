@@ -26,7 +26,7 @@ Everything `run` takes works with `record` too (`--store=sqlite --store-path …
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
-| `--har` | *(none)* | write the HTTP and WebSocket exchanges to this HAR file when the command exits (`0600`, never half a file) |
+| `--har` | *(none)* | write the HTTP and WebSocket exchanges to this HAR file when the command exits (`0600`, on Windows the folder's permissions; never half a file) |
 | `--ephemeral-ca` | off | a new CA and API token in a temporary directory, removed on exit. With `--store=sqlite`, give `--store-path` too |
 | `--addr-file` | *(none)* | write the bound addresses as JSON once listening; removed on exit |
 | `--no-api` | off | no API (and no GUI) while the command runs |
@@ -43,7 +43,7 @@ Everything `run` takes works with `record` too (`--store=sqlite --store-path …
 | `126` | the command was found but could not be run |
 | `127` | the command was not found |
 
-`Ctrl-C` typed in a terminal already reaches the command, so `record` doesn't send it a second time. Containers the command starts (`docker run`, Testcontainers) don't inherit the variables: see [`docs/ci.md`](../../ci.md#capturing-what-the-command-does-in-containers-it-starts).
+`Ctrl-C` typed in a terminal already reaches the command, so `record` doesn't send it a second time; on Windows it reaches the command too. Closing the console window on Windows still writes the HAR: Windows allows about 5 seconds, so `record` gives the command a moment, then ends it ([Stopping on Windows](#stopping-on-windows)). Containers the command starts (`docker run`, Testcontainers) don't inherit the variables: see [`docs/ci.md`](../../ci.md#capturing-what-the-command-does-in-containers-it-starts).
 
 ## A long-running instance
 
@@ -59,8 +59,24 @@ eval "$(peeling-machine env --addr-file pm.json)"   # route this shell through i
 kill -TERM %1                                       # finishes in-flight requests, writes traffic.har
 ```
 
-- Port `0` picks a free port. The **address file** (`--addr-file`) says which ports were chosen, with the URLs, the CA paths and the process id; never the token. `--addr-file -` prints it as one JSON line on stdout instead. Its format: [`docs/ci.md`](../../ci.md#the-address-file).
+- Port `0` picks a free port. The **address file** (`--addr-file`) says which ports were chosen, with the URLs, the CA paths and the process id; never the token. `--addr-file -` prints it as one JSON line on stdout instead. Its format: [`docs/ci.md`](../../ci.md#the-address-file). An instance that was killed outright can't remove the file, so it may describe an instance that is gone: check that its `pid` still runs, or let `peeling-machine env --addr-file` dial the proxy for you, before trusting it. The next start with the same `--addr-file` replaces it.
 - On `SIGTERM` / `SIGINT`, requests in flight finish (up to 5 s), idle tunnels close, open streams are cut and recorded as cut (`cut: the proxy shut down`), then the HAR is written, the summary printed and the store closed. The address file and an ephemeral CA directory are removed last.
+
+### Stopping on Windows
+
+Windows has no `SIGTERM` to send. The clean stop is `Ctrl+C` in the instance's console, or closing that console window (Windows allows about 5 seconds then, so requests in flight get 1 second instead of 5). `Stop-Process`, `taskkill /F` and Task Manager end the process at once: no HAR is written and the address file stays. An ephemeral CA directory left that way (`%TEMP%\peeling-machine-ca-*`, holding a CA key and the API token) is removed the next time any instance starts.
+
+A program that starts an instance can stop it cleanly by closing its standard input, when it starts the instance with `--exit-on-stdin-close` and a pipe as stdin. In Node:
+
+```js
+const { spawn } = require('node:child_process');
+const pm = spawn('peeling-machine', ['run', '--har', 'traffic.har', '--exit-on-stdin-close'],
+  { stdio: ['pipe', 'inherit', 'inherit'] });
+// ... later: a clean stop, traffic.har is written
+pm.stdin.end();
+```
+
+Whatever is written to the pipe is ignored; the instance stops at its end, so stdin that is already at its end (`NUL`, `/dev/null`) stops it at once. The flag works on every system. The VS Code extension stops its instances on Windows this way.
 
 ## The variables
 
@@ -76,7 +92,7 @@ eval "$(peeling-machine env --unset)"                         # remove them agai
 ```
 
 - **Proxy:** `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, in upper and lower case, all `http://`; `NODE_USE_ENV_PROXY=1` (Node 22.21+ / 24+).
-- **CA:** `NODE_EXTRA_CA_CERTS` and `DENO_CERT` point at `ca.crt` (added to the runtime's own roots). `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `AWS_CA_BUNDLE` and `CARGO_HTTP_CAINFO` replace a trust store, so they point at `ca-bundle.pem`: the system's roots plus the proxy's CA, and hosts reached without the proxy still verify.
+- **CA:** `NODE_EXTRA_CA_CERTS` and `DENO_CERT` point at `ca.crt` (added to the runtime's own roots). `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `AWS_CA_BUNDLE` and `CARGO_HTTP_CAINFO` replace a trust store, so they point at `ca-bundle.pem`: the system's roots plus the proxy's CA, and hosts reached without the proxy still verify. On Windows the roots come from the certificate store (Trusted Root and Third-Party Root Certification Authorities).
 - **`NO_PROXY`:** your own entries, then `localhost,127.0.0.1,::1`, unless `--proxy-loopback`.
 - **Peeling Machine:** `PEELING_MACHINE_CA_DIR`, `PEELING_MACHINE_API_URL`; `PEELING_MACHINE_API_TOKEN` only with `--with-token`.
 
