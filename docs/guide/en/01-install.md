@@ -1,8 +1,86 @@
 # Install and first run
 
-This chapter gets Peeling Machine built, running and trusted by your machine: the two ports it opens, the root certificate (CA) it uses to decrypt HTTPS, how to trust that CA on each system and browser, and how to remove it again. It ends with every command-line flag.
+This chapter gets Peeling Machine installed (a release download, or a build from source), running and trusted by your machine: the two ports it opens, the root certificate (CA) it uses to decrypt HTTPS, how to trust that CA on each system and browser, and how to remove it again. It ends with every command-line flag.
+
+## Download a release
+
+Each release on [GitHub Releases](https://github.com/Bowenn/peeling-machine/releases) has one archive per platform. The binary inside is the whole application, GUI included: there is nothing else to install.
+
+| System | Archive |
+| --- | --- |
+| macOS, Apple silicon | `peeling-machine_<version>_darwin_arm64.tar.gz` |
+| macOS, Intel | `peeling-machine_<version>_darwin_amd64.tar.gz` |
+| Linux, x86-64 | `peeling-machine_<version>_linux_amd64.tar.gz` |
+| Linux, ARM64 | `peeling-machine_<version>_linux_arm64.tar.gz` |
+| Windows, x64 | `peeling-machine_<version>_windows_amd64.zip` |
+| Windows, ARM64 | `peeling-machine_<version>_windows_arm64.zip` |
+
+Each archive holds the `peeling-machine` binary (`peeling-machine.exe` on Windows), a short `README.txt`, `LICENSE` and `THIRD_PARTY_NOTICES.txt` (the licences of the Go and JavaScript code built into the binary). Download your archive and `checksums.txt` from the same release.
+
+### Verify the download
+
+`checksums.txt` lists the SHA-256 checksum of every archive. In the folder you downloaded to:
+
+```bash
+# macOS
+shasum -a 256 --ignore-missing -c checksums.txt
+
+# Linux
+sha256sum --ignore-missing -c checksums.txt
+```
+
+Your archive should be reported `OK`. On Windows, in PowerShell, print the checksum and compare it with the archive's line in `checksums.txt`:
+
+```powershell
+Get-FileHash .\peeling-machine_0.1.0_windows_amd64.zip -Algorithm SHA256
+```
+
+A match shows the download is complete and is the file the release published. The checksums come from the same page, so they don't prove who built it: the binaries aren't signed yet.
+
+### Put it on your PATH
+
+The archive has no folder inside, so extract it into one. On macOS and Linux (use your archive's name):
+
+```bash
+mkdir peeling-machine && tar -xzf peeling-machine_0.1.0_darwin_arm64.tar.gz -C peeling-machine
+mkdir -p ~/.local/bin && install -m 0755 peeling-machine/peeling-machine ~/.local/bin/
+peeling-machine version
+```
+
+If `~/.local/bin` isn't on your `PATH` yet, add `export PATH="$HOME/.local/bin:$PATH"` to your shell's profile (`~/.zshrc`, `~/.bashrc`), or install into `/usr/local/bin` with `sudo` instead.
+
+On Windows, extract the zip (right-click → **Extract All**), then in PowerShell, in the extracted folder:
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Programs\peeling-machine"
+New-Item -ItemType Directory -Force $dir | Out-Null
+Copy-Item .\peeling-machine.exe $dir
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$dir", "User")
+```
+
+Open a new terminal, so it reads the new `Path`, and run `peeling-machine version`. It prints the version, the commit and the build date.
+
+### Allow the unsigned binary on macOS
+
+The release binaries aren't signed or notarized by Apple yet. macOS marks files downloaded with a browser as quarantined, and refuses to run a quarantined binary it can't verify ("Apple could not verify “peeling-machine” is free of malware"). Remove the mark once:
+
+```bash
+xattr -d com.apple.quarantine ~/.local/bin/peeling-machine
+```
+
+(`No such xattr` means there was no mark: an archive downloaded with `curl`, for example, isn't quarantined.) Or run it once, close the dialog, open System Settings → **Privacy & Security**, and click **Open Anyway** next to the message about `peeling-machine`; macOS asks once more on the next run. On macOS 14 and earlier, Control-click the binary in Finder → **Open** → **Open** does the same.
+
+### SmartScreen on Windows
+
+Windows may stop an unsigned program downloaded from the internet with "Windows protected your PC". Click **More info**, then **Run anyway**. To avoid the prompt, unblock the zip before you extract it: right-click it → **Properties** → tick **Unblock** → **OK**, or in PowerShell:
+
+```powershell
+Unblock-File .\peeling-machine_0.1.0_windows_amd64.zip
+```
 
 ## Requirements
+
+To build from source instead of downloading a release:
 
 - Go 1.26.2 or newer (the version in `go.mod`).
 - For the GUI, built once: Node 20.19+ or 22.12+ with [pnpm](https://pnpm.io).
@@ -180,6 +258,9 @@ To start over with a new CA, stop Peeling Machine, delete `ca.crt` and `ca.key` 
 | `--upstream-socks5` | *(none)* | chain through a SOCKS5 proxy (e.g. `host:1080` or `socks5://user:pass@host:1080`) |
 | `--proxies-config` | *(none)* | JSON rules file for per-host upstream dispatch ([`docs/proxies.md`](../../proxies.md)); overrides the two flags above |
 | `--hold-timeout` | `2m` | how long a breakpoint hold waits before it is released unchanged (rules can set their own) |
+| `--keepalive-timeout` | `5m` | close an HTTP connection (plain, or an intercepted / plain-HTTP tunnel) after this long without a new request (`0`: never); see [Idle connections and limits](02-capturing.md#idle-connections-and-limits) |
+| `--stream-idle-timeout` | `1h` | close a raw TCP, TLS passthrough or WebSocket / upgraded connection after this long with no bytes either way (`0`: never) |
+| `--max-udp-associations` | `32` | concurrent SOCKS5 UDP associations; more are refused (`0`: no limit) |
 | `--rewrites` | *(none)* | JSON rewrite rules file ([`docs/rewrites.md`](../../rewrites.md)): hot-reloaded, GUI and API edits are saved to it, created on first save. Without it, rules live in memory only |
 | `--protocols` | *(none)* | JSON protocol decoders file for raw TCP streams ([`docs/protocols.md`](../../protocols.md)): hot-reloaded, `PUT /api/protocols` saves to it, created on first save. Without it, decoders live in memory only |
 | `--har` | *(none)* | write the captured HTTP and WebSocket exchanges to this HAR file on exit (`SIGTERM` / `SIGINT`); `0600`. See [CI and headless use](08-headless.md) |
@@ -195,6 +276,7 @@ To start over with a new CA, stop Peeling Machine, delete `ca.crt` and `ca.key` 
 | `peeling-machine ca export` | print the root CA path, with a `WARN:` banner on stderr |
 | `peeling-machine api token` | print the API token, creating it if needed (for curl, scripts, the MCP server) |
 | `peeling-machine api url` | print the GUI link with the token, for a browser on another device |
+| `peeling-machine version` | print the version, the commit and the build date (also `--version`) |
 | `peeling-machine mcp` | MCP server on stdio for AI agents against a running instance; read-only unless `--mcp-allow-write` ([AI agents](10-mcp.md)) |
 
 `ca` and `api` take `--ca-dir`; `api url` also takes `--api-addr`.

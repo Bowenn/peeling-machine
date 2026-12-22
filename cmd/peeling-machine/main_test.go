@@ -62,3 +62,13 @@ func TestNonLoopbackWarningKeepsTokenOutOfLogs(t *testing.T) {
 		t.Fatalf("no API: %s", out)
 	}
 }
+
+func TestNegativeConnectionFlagsRefused(t *testing.T) {
+	for _, f := range []string{"--keepalive-timeout=-1s", "--stream-idle-timeout=-1s", "--max-udp-associations=-1"} {
+		name := strings.SplitN(strings.TrimPrefix(f, "--"), "=", 2)[0]
+		err := run([]string{f, "--ca-dir", t.TempDir()})
+		if err == nil || !strings.Contains(err.Error(), "--"+name) {
+			t.Errorf("%s: err = %v", f, err)
+		}
+	}
+}

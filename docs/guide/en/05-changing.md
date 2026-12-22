@@ -62,6 +62,7 @@ Things to know:
 
 - **One connection is serial.** HTTP/1.1 sends one request at a time per connection, so you can reorder requests on different connections (separate `curl` runs, a browser's parallel connections), not two requests queued on the same keep-alive connection.
 - **Every hold times out** (`--hold-timeout`, default 2 minutes, or the rule's own timeout) and is then released unchanged, so a forgotten breakpoint can't hang your app.
+- **A client that leaves ends its hold.** If the client closes its connection while held, plain or inside an HTTPS, `CONNECT` or SOCKS5 tunnel, the hold ends as `client_gone`, a held request is never sent upstream, and the exchange records `client went away`. A client that shuts its sending side while it waits counts as gone too.
 - Breakpoints also catch replays; the replay finishes once its hold ends. WebSocket upgrades are never held at the response phase.
 - Rules live in memory and are gone after a restart.
 
@@ -94,6 +95,7 @@ Click **⇄ Rules** in the toolbar, or start with `--rewrites ~/.peeling-machine
 - The panel's **throttle profiles** (Slow 3G, Fast 3G, DSL, +1 s latency) are one click each; the on/off checkbox of a row also saves at once. Other edits in the table are a draft until **Save**.
 - Every enabled matching rule applies, in order.
 - Rewrites run before breakpoints at each pause point, so a breakpoint shows the rewritten exchange and your edit there has the last word.
+- A `delay` or `bandwidth` wait ends as soon as the client goes away, and nothing is sent upstream for a client that left.
 - Exchanges changed by a rule show **⇄ rule: actions** in the detail pane.
 - If someone else (another tab, a script, an agent, an edit of the file) changed the rules since you opened the panel, saving is refused and the panel offers to reload.
 

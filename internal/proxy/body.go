@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Bodies are streamed between client and origin; only a capped copy is kept
@@ -112,6 +113,10 @@ type tunnelBody struct {
 	n        int64       // bytes read from rc, under mu
 	eof      atomic.Bool // rc returned io.EOF
 	detached atomic.Bool // finish was called: reads fail
+	// onEOF, when set, runs when rc first returns io.EOF, before eof is
+	// set (so finish seeing eof implies it ran): the tunnel watches for
+	// its client leaving again (watchConn.arm).
+	onEOF func()
 
 	done, inSync bool // finish's result; only the tunnel's goroutine
 }
@@ -133,7 +138,10 @@ func (b *tunnelBody) Read(p []byte) (int, error) {
 	}
 	n, err := b.rc.Read(p)
 	b.n += int64(n)
-	if err == io.EOF {
+	if err == io.EOF && !b.eof.Load() {
+		if b.onEOF != nil {
+			b.onEOF()
+		}
 		b.eof.Store(true)
 	}
 	return n, err
@@ -263,14 +271,29 @@ func copyHeader(dst, src http.Header) {
 	}
 }
 
-// splice pipes bytes both ways until either side ends, then closes both.
-// clientR carries any bytes the client already sent past the handshake.
-func splice(client io.ReadWriteCloser, clientR io.Reader, upstream io.ReadWriteCloser) {
+// splice pipes bytes both ways until either side ends, or both are silent
+// for idle (0: no limit), then closes both. clientR carries any bytes the
+// client already sent past the handshake.
+func splice(client io.ReadWriteCloser, clientR io.Reader, upstream io.ReadWriteCloser, idle time.Duration) {
+	var once sync.Once
+	closeBoth := func() {
+		once.Do(func() {
+			client.Close()
+			upstream.Close()
+		})
+	}
+	w := newIdleWatch(idle, closeBoth)
+	defer w.stop()
 	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(upstream, clientR); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(client, upstream); done <- struct{}{} }()
+	go func() {
+		_, _ = io.Copy(idleWriter{upstream, w}, idleReader{clientR, w})
+		done <- struct{}{}
+	}()
+	go func() {
+		_, _ = io.Copy(idleWriter{client, w}, idleReader{upstream, w})
+		done <- struct{}{}
+	}()
 	<-done
-	client.Close()
-	upstream.Close()
+	closeBoth()
 	<-done
 }

@@ -2,6 +2,7 @@ package rewrite
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -566,5 +567,25 @@ func TestManagerVersionDiffersPerProcess(t *testing.T) {
 	}
 	if _, _, err := m.Put(nil, a); !errors.Is(err, ErrConflict) {
 		t.Fatalf("another manager's version: %v, want ErrConflict", err)
+	}
+}
+
+// A throttle wait ends when its context does, with the context's cause.
+func TestThrottleContextCancelled(t *testing.T) {
+	cause := errors.New("client went away")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	r := ThrottleContext(ctx, &slowSource{bytes.NewReader(bytes.Repeat([]byte("x"), 1000))}, 1)
+	buf := make([]byte, 64)
+	if n, err := r.Read(buf); n != 64 || err != nil { // the first burst is free
+		t.Fatalf("first read %d %v", n, err)
+	}
+	go func() { time.Sleep(50 * time.Millisecond); cancel(cause) }()
+	start := time.Now()
+	n, err := r.Read(buf)
+	if n != 0 || !errors.Is(err, cause) {
+		t.Fatalf("read %d %v, want the cause", n, err)
+	}
+	if el := time.Since(start); el > 500*time.Millisecond {
+		t.Fatalf("cancelled wait took %v", el)
 	}
 }

@@ -2,9 +2,9 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | Español
 
-<!-- i18n-source: README.md sha256:8adee93d7031 -->
+<!-- i18n-source: README.md sha256:5447324c53f6 -->
 > [!NOTE]
-> Traducido del inglés por Claude. La versión en inglés es la de referencia: [README.md](README.md) (versión `8adee93d7031`, 2026-12-21).
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [README.md](README.md) (versión `5447324c53f6`, 2026-12-21).
 
 Peeling Machine es una herramienta para desarrolladores que captura e inspecciona el tráfico de red HTTP/HTTPS local. Funciona como un proxy MITM local con su propia autoridad de certificación (CA), que intercepta, descifra y registra las solicitudes de navegadores y dispositivos móviles para depurar APIs y analizar la red con facilidad.
 
@@ -14,7 +14,19 @@ Es un único binario de Go autocontenido con una GUI de React integrada, que se 
 
 ## Instalación
 
-Requiere Go 1.26.2+ (la versión de `go.mod`) y, para compilar la GUI, Node 20.19+ o 22.12+ con [pnpm](https://pnpm.io).
+Descarga el archivo para tu sistema desde [GitHub Releases](https://github.com/Bowenn/peeling-machine/releases), compruébalo con `checksums.txt` y pon el binario en tu `PATH`:
+
+```bash
+# macOS on Apple silicon; the guide lists the other archives
+shasum -a 256 --ignore-missing -c checksums.txt
+mkdir peeling-machine && tar -xzf peeling-machine_0.1.0_darwin_arm64.tar.gz -C peeling-machine
+install -m 0755 peeling-machine/peeling-machine ~/.local/bin/
+peeling-machine version
+```
+
+Los binarios todavía no están firmados, así que macOS y Windows preguntan antes de la primera ejecución: consulta [macOS](docs/guide/es/01-install.md#permitir-el-binario-sin-firmar-en-macos) y [Windows](docs/guide/es/01-install.md#smartscreen-en-windows).
+
+Para compilar desde el código fuente en su lugar, necesitas Go 1.26.2+ (la versión de `go.mod`) y, para compilar la GUI, Node 20.19+ o 22.12+ con [pnpm](https://pnpm.io).
 
 ```bash
 # Build the React GUI once (produces web/dist, which the Go binary embeds).

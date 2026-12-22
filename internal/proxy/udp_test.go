@@ -215,3 +215,56 @@ func TestSOCKS5UDPRefusedFlowStaysFailed(t *testing.T) {
 		t.Fatalf("%d udp exchanges for one refused destination, want 1", p.Total)
 	}
 }
+
+// associateReply asks the rig for a UDP association and returns the reply
+// code and the control connection.
+func associateReply(t *testing.T, rig *socksRig) (byte, net.Conn) {
+	t.Helper()
+	c, err := net.Dial("tcp", rig.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	c.Write([]byte{5, 1, 0, 5, socksCmdUDPAssociate, 0, socksAtypIPv4, 0, 0, 0, 0, 0, 0})
+	reply := make([]byte, 2+10)
+	if _, err := io.ReadFull(c, reply); err != nil {
+		t.Fatal(err)
+	}
+	return reply[2+1], c
+}
+
+func TestSOCKS5UDPAssociationCap(t *testing.T) {
+	rig := newSOCKSRig(t, nil, func(s *Server) { s.MaxUDPAssociations = 2 })
+	first, _ := udpAssociate(t, rig)
+	udpAssociate(t, rig)
+	rep, c := associateReply(t, rig)
+	if rep != socksRepFailure {
+		t.Fatalf("third association: reply %#x, want %#x", rep, socksRepFailure)
+	}
+	if _, err := c.Read(make([]byte, 1)); err == nil {
+		t.Fatal("refused association's connection still open")
+	}
+	// Ending one frees its slot.
+	first.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		rep, c := associateReply(t, rig)
+		if rep == socksRepSuccess {
+			c.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("slot never freed")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	unlimited := newSOCKSRig(t, nil, func(s *Server) { s.MaxUDPAssociations = 0 })
+	for range 5 {
+		udpAssociate(t, unlimited)
+	}
+	if DefaultMaxUDPAssociations != 32 || New("", nil, nil, nil, 0, nil).MaxUDPAssociations != DefaultMaxUDPAssociations {
+		t.Fatal("default cap")
+	}
+}

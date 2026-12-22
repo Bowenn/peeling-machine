@@ -43,6 +43,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && isVersionArg(os.Args[1]) {
+		os.Exit(runVersion(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "record" {
 		os.Exit(runRecord(os.Args[2:], osRecordIO()))
 	}

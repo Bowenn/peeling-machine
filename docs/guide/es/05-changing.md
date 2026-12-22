@@ -1,8 +1,8 @@
 # Cambiar el tráfico
 
-<!-- i18n-source: docs/guide/en/05-changing.md sha256:13e6788f1b2b -->
+<!-- i18n-source: docs/guide/en/05-changing.md sha256:28a094b350fd -->
 > [!NOTE]
-> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/05-changing.md](../en/05-changing.md) (versión `13e6788f1b2b`, 2026-12-21).
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/05-changing.md](../en/05-changing.md) (versión `28a094b350fd`, 2026-12-21).
 
 Peeling Machine puede hacer más que observar: enviar de nuevo una solicitud capturada (tal cual o editada), pausar el tráfico en un breakpoint y liberarlo en el orden que elijas, y cambiar el tráfico que coincide a su paso con reglas de reescritura, incluido hacerlo más lento.
 
@@ -66,6 +66,7 @@ Para tener en cuenta:
 
 - **Una conexión es serial.** HTTP/1.1 envía una solicitud a la vez por conexión, así que puedes reordenar solicitudes en conexiones distintas (ejecuciones separadas de `curl`, las conexiones paralelas de un navegador), no dos solicitudes en cola en la misma conexión keep-alive.
 - **Toda retención tiene un tiempo límite** (`--hold-timeout`, 2 minutos de forma predeterminada, o el tiempo límite propio de la regla) y luego se libera sin cambios, así que un breakpoint olvidado no puede colgar tu app.
+- **Un cliente que se va termina su retención.** Si el cliente cierra su conexión mientras está retenida, en claro o dentro de un túnel HTTPS, `CONNECT` o SOCKS5, la retención termina como `client_gone`, una petición retenida nunca se envía upstream y el intercambio registra `client went away`. Un cliente que cierra su lado de envío mientras espera también cuenta como ido.
 - Los breakpoints también atrapan las reproducciones; la reproducción termina cuando acaba su retención. Las actualizaciones a WebSocket nunca se retienen en la fase de respuesta.
 - Las reglas viven en memoria y desaparecen tras un reinicio.
 
@@ -98,6 +99,7 @@ Haz clic en **⇄ Reglas** en la barra de herramientas, o inicia con `--rewrites
 - Los **perfiles de limitación** del panel (Slow 3G, Fast 3G, DSL, +1 s latency) se aplican con un clic cada uno; la casilla de activar/desactivar de una fila también guarda de inmediato. Las demás ediciones en la tabla son un borrador hasta que presionas **Guardar**.
 - Se aplican en orden todas las reglas activas que coinciden.
 - Las reescrituras se ejecutan antes que los breakpoints en cada punto de pausa, así que un breakpoint muestra el intercambio reescrito y tu edición ahí tiene la última palabra.
+- Una espera de `delay` o `bandwidth` termina en cuanto el cliente se va, y no se envía nada upstream para un cliente que ya no está.
 - Los intercambios cambiados por una regla muestran **⇄ regla: acciones** en el panel de detalle.
 - Si alguien más (otra pestaña, un script, un agente, una edición del archivo) cambió las reglas desde que abriste el panel, se rechaza el guardado y el panel ofrece recargar.
 

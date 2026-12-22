@@ -1,8 +1,8 @@
 # トラフィックのキャプチャ
 
-<!-- i18n-source: docs/guide/en/02-capturing.md sha256:81000d67d627 -->
+<!-- i18n-source: docs/guide/en/02-capturing.md sha256:014b79fde244 -->
 > [!NOTE]
-> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/02-capturing.md](../en/02-capturing.md)（バージョン `81000d67d627`、2026-12-21）。
+> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/02-capturing.md](../en/02-capturing.md)（バージョン `014b79fde244`、2026-12-21）。
 
 Peeling Machine に見えるのは、プロキシポート `127.0.0.1:8080` を通して送ったものです。この章では、コマンドラインツール、ブラウザ、アプリ、スマホをそこへ向ける方法、HTTP 以外に記録するトラフィックの種類、証明書をピン留めするアプリをそのまま通す方法、別のプロキシの背後に連結する方法を説明します。
 
@@ -52,7 +52,7 @@ curl --cacert ~/.peeling-machine/ca.crt --socks5-hostname 127.0.0.1:8080 https:/
 - **http**: HTTP リクエストとそのレスポンス。ヘッダーとボディを含みます。平文の HTTP、HTTPS（CA で復号）、トンネル内の平文の HTTP。
 - **ws**: WebSocket（`ws://`、`wss://`、以下のどの経路でも）: ハンドシェイクとすべてのフレーム。フラグメントは再構成し、マスクを外し、`permessage-deflate` が有効なら展開します。ソケットが閉じるまで通信は進行中のままです。
 - **tcp**: 生の TCP ストリーム。SOCKS5 の `CONNECT` や HTTP の `CONNECT` トンネルは、クライアントが最初に送るものによって振り分けられます。TLS の ClientHello は HTTPS として復号し、平文の HTTP リクエストは HTTP の経路（書き換えルールとブレークポイントを含む）を通り、それ以外、または 0.5 秒以内に何も来ない場合（SMTP や MySQL のようにサーバーが先に話すプロトコル）は tcp の通信になります。そのまま転送され、読み取りごとにメッセージとして記録されます。
-- **udp**: SOCKS5 の `UDP ASSOCIATE` がデータグラムを中継します。宛先ごとに 1 つの udp の通信になり、そのメッセージは双方向のデータグラムです。トラフィックのないまま 1 分経つか、クライアントがアソシエーションを切ると終了します。UDP は直接接続のみで、上流プロキシは通りません。
+- **udp**: SOCKS5 の `UDP ASSOCIATE` がデータグラムを中継します。宛先ごとに 1 つの udp の通信になり、そのメッセージは双方向のデータグラムです。トラフィックのないまま 1 分経つか、クライアントがアソシエーションを切ると終了します。UDP は直接接続のみで、上流プロキシは通りません。同時に開けるアソシエーションは `--max-udp-associations` 個までです（[アイドル接続と上限](#アイドル接続と上限)）。
 
 ```bash
 # A raw TCP stream (here an echo server) and a server-first protocol through SOCKS5
@@ -63,6 +63,21 @@ nc -X 5 -x 127.0.0.1:8080 smtp.example 25
 転送されるものが切り詰められたり変更されたりすることは決してありません。上限があるのはキャプチャしたコピーだけです。ボディは `--body-cap` バイトまで（既定は 1 MiB、それより長ければ `truncated` と表示）、ストリームは `--message-cap` メッセージと `--body-cap` バイトまでです。件数は常にすべてを数えます。Server-Sent Events、ロングポーリング、大きなダウンロードは、上限に関係なく届いたそばからクライアントに渡ります。
 
 GUI でのストリームの読み方は[ストリーム](03-reading.md#ストリーム)で説明しています。
+
+## アイドル接続と上限
+
+誰も使っていない接続は閉じられるので、デバイスが忘れた接続がいつまでも開いたままになることはありません。これはプロキシを[ネットワークに公開](#スマホとその他のデバイス)したときに特に重要です。
+
+- `--keepalive-timeout`（既定 5 分）：次のリクエストを待っている HTTP 接続。キープアライブ中の通常のプロキシ接続でも、HTTPS や平文 HTTP を運ぶトンネルでも同じです。処理中のリクエストは、どれだけ長くかかってもアイドルにはなりません。ロングポーリング、server-sent events、遅いダウンロードは影響を受けません。クライアントは自分で接続し直します。
+- `--stream-idle-timeout`（既定 1 時間）：生の TCP ストリーム、TLS パススルーのトンネル、WebSocket やその他のアップグレードされた接続が、どちらの方向にもバイトが流れないままこの時間が経つと閉じられます。どちらかの方向に通信があれば開いたままなので、まだ流れているストリームが切られることはありません。通信はエラー `closed: idle timeout: no bytes either way for 1h0m0s` で終わります。
+- `--max-udp-associations`（既定 32）：同時に開いている SOCKS5 の `UDP ASSOCIATE` の数で、すべてのクライアントの合計です。それを超えるものは、どれかが終わるまで SOCKS5 の失敗応答で拒否されます。
+
+`0` でそれぞれを無効にできます。
+
+```bash
+# Quiet WebSockets that must survive a lunch break; keep-alive connections never closed
+peeling-machine --stream-idle-timeout 3h --keepalive-timeout 0
+```
 
 ## TLS パススルー
 

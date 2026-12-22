@@ -1,0 +1,65 @@
+# GoReleaser (v2) config for Peeling Machine releases.
+#
+# .github/workflows/release.yml runs `goreleaser release --clean` when a
+# v* tag is pushed; the release is created as a draft for a person to
+# check and publish (CLAUDE.md, "Releases"). Locally:
+#
+#   goreleaser check
+#   goreleaser release --snapshot --clean   # into ./dist, nothing published
+#
+# No Homebrew, Scoop, Docker or signing yet (docs/plan.md, C4).
+version: 2
+
+project_name: peeling-machine
+
+before:
+  hooks:
+    - go mod download
+    # The GUI, built once and embedded into every binary (web/embed.go).
+    # (Plain strings: hooks with cmd / dir are GoReleaser Pro only.)
+    - pnpm --dir web install --frozen-lockfile
+    - pnpm --dir web run build
+    # The licences of what this release bundles, from its own dependencies.
+    - go run ./scripts/notices -o THIRD_PARTY_NOTICES.txt
+
+builds:
+  - id: peeling-machine
+    main: ./cmd/peeling-machine
+    binary: peeling-machine
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    # cmd/peeling-machine/version.go reads these.
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.commit={{ .FullCommit }} -X main.date={{ .CommitDate }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: peeling-machine
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - THIRD_PARTY_NOTICES.txt
+      - src: scripts/release/README.txt
+        dst: README.txt
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot"
+
+changelog:
+  use: github-native
+
+release:
+  draft: true
+  prerelease: auto
