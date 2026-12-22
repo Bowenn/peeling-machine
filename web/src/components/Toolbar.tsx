@@ -13,7 +13,7 @@ interface Props {
   toolsOpen: boolean; // B4: the drawer shows the Tools tab
   onToggleTools: () => void;
   onClear: () => void;
-  children?: ReactNode; // extra buttons (e.g. Rules), before Download CA
+  children?: ReactNode; // extra buttons (e.g. Rules), before Pair phone / Download CA
   switcher?: ReactNode; // the view switcher, right of the SSE status pill
 }
 
@@ -73,6 +73,15 @@ export function Toolbar({
 
       {children}
 
+      <a
+        className="btn"
+        href="/pair"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="Pair a phone: QR code, CA install and proxy steps (opens a new tab)"
+      >
+        Pair phone
+      </a>
       <button className="btn" onClick={() => setCaModalOpen(true)}>
         Download CA
       </button>

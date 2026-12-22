@@ -92,3 +92,41 @@
   margin-bottom: 6px;
 }
 .st-close { margin-left: auto; font-size: 14px; }
+
+/* Decoded frames (protocol decoders, A6). */
+.st-proto {
+  color: var(--purple);
+  font-family: 'SF Mono', Menlo, monospace;
+}
+.st-row.incomplete { color: var(--text-dim); }
+.st-row.incomplete .st-prev { color: var(--text-dim); font-style: italic; }
+.st-raw-label {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin: 8px 0 4px;
+}
+.st-fields {
+  border-collapse: collapse;
+  font: 11px 'SF Mono', Menlo, monospace;
+  width: 100%;
+  margin-top: 2px;
+}
+.st-fields th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+  padding: 3px 8px 3px 0;
+}
+.st-fields td {
+  border-bottom: 1px solid var(--border);
+  padding: 3px 8px 3px 0;
+  vertical-align: top;
+}
+.st-fields th, .st-fields td { padding-right: 16px; }
+.st-f-name, .st-f-type, .st-f-num { width: 1%; white-space: nowrap; }
+.st-f-name { color: var(--text); }
+.st-f-type { color: var(--purple); }
+.st-f-num { color: var(--text-dim); text-align: right; }
+.st-f-val { word-break: break-all; }
+.st-f-val pre { margin: 0; white-space: pre-wrap; }

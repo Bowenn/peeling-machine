@@ -1,0 +1,16 @@
+# What stays out of the .vsix: sources, tests, tooling. vsce applies "!"
+# patterns after all others, so this is a plain deny list.
+src/**
+test/**
+out/test/**
+**/*.map
+**/*.ts
+node_modules/**
+.vscode-test/**
+tsconfig*.json
+vitest.config.ts
+pnpm-lock.yaml
+pnpm-workspace.yaml
+.gitignore
+.vscodeignore
+*.vsix

@@ -250,7 +250,10 @@ func (c *CA) sign(host string) (*tls.Certificate, error) {
 }
 
 // CertPath returns the on-disk path of the root CA PEM.
-func (c *CA) CertPath() string { return filepath.Join(c.dir, rootCertName) }
+func (c *CA) CertPath() string { return CertFile(c.dir) }
+
+// CertFile is where the root certificate of the CA in dir is kept.
+func CertFile(dir string) string { return filepath.Join(dir, rootCertName) }
 
 func randomSerial() (*big.Int, error) {
 	limit := new(big.Int).Lsh(big.NewInt(1), 128)

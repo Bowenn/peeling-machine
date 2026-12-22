@@ -116,6 +116,37 @@ export interface DecodedBody {
 export interface DecodedExchange extends Exchange {
   req_decoded?: DecodedBody;
   resp_decoded?: DecodedBody;
+  decoded?: DecodedStream; // tcp only, when a protocol decoder matched (docs/protocols.md)
+}
+
+// One field of a decoded frame. value: a number for uint8/16/32, a decimal
+// string for uint64, base64 for bytes, text for string, the value for json.
+export interface DecodedField {
+  name: string;
+  type: 'uint8' | 'uint16' | 'uint32' | 'uint64' | 'bytes' | 'string' | 'json' | string;
+  offset: number; // in the frame
+  size: number;
+  value: unknown;
+}
+
+// A frame a protocol decoder cut out of one direction's bytes.
+export interface DecodedFrame {
+  from: 'client' | 'server';
+  message: number; // index in messages of the message holding its last byte
+  t_us: number;
+  offset: number; // in its direction's byte stream
+  size: number;
+  data?: string; // the frame's bytes, base64
+  fields?: DecodedField[];
+  error?: string; // not (fully) decoded: data is raw
+  incomplete?: boolean; // the bytes end before the frame does
+}
+
+export interface DecodedStream {
+  client?: string; // the protocol that decoded each direction
+  server?: string;
+  frames: DecodedFrame[];
+  frames_truncated?: boolean;
 }
 
 export function isDone(ex: Exchange): boolean {

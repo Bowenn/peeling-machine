@@ -53,7 +53,12 @@ const socksHandshakeTimeout = 30 * time.Second
 
 func (s *Server) serveSOCKS(c net.Conn) {
 	defer c.Close()
-	ctx := transport.WithClientAddr(context.Background(), c.RemoteAddr().String())
+	t := s.conns.track(c)
+	if t == nil {
+		return // shutting down
+	}
+	defer t.release()
+	ctx := withTracked(transport.WithClientAddr(context.Background(), c.RemoteAddr().String()), t)
 	_ = c.SetDeadline(time.Now().Add(socksHandshakeTimeout))
 	cmd, dest, err := socksHandshake(c)
 	if err != nil {

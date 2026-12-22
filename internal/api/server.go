@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 	"github.com/bowen/peeling-machine/internal/breakpoint"
 	"github.com/bowen/peeling-machine/internal/ca"
 	"github.com/bowen/peeling-machine/internal/capture"
+	"github.com/bowen/peeling-machine/internal/decode"
 	"github.com/bowen/peeling-machine/internal/rewrite"
 	"github.com/bowen/peeling-machine/web"
 )
@@ -37,12 +39,24 @@ type Server struct {
 	Replayer Replayer
 	// Rewrites backs /api/rewrites; nil makes it 503.
 	Rewrites *rewrite.Manager
+	// Protocols backs /api/protocols and decodes tcp exchanges on
+	// GET /api/exchanges/{id}?decode=1; nil makes /api/protocols 503 and
+	// decodes nothing.
+	Protocols *decode.Manager
 	// BodyCap caps each body of an imported HAR entry, like the proxy's
 	// --body-cap caps captures; 0 keeps imported bodies whole.
 	BodyCap int64
 	// MessageCap caps the messages of an imported WebSocket, like the
 	// proxy's --message-cap; 0 means capture.DefaultMaxMessages.
 	MessageCap int
+	// ProxyAddr is the proxy's listen address, for the pairing pages
+	// (/pair, /setup): the address a phone enters and whether the proxy is
+	// on the LAN at all.
+	ProxyAddr string
+
+	// lanAddrs lists this machine's interface addresses for /pair; nil
+	// means interfaceAddrs. Tests set it before serving.
+	lanAddrs func() ([]LANAddr, error)
 
 	// mu guards http and stopping: ListenAndServe and Shutdown run on
 	// different goroutines, and a signal may arrive before serving starts.
@@ -80,11 +94,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/held/{id}/abort", s.abortHeld)
 	mux.HandleFunc("GET /api/rewrites", s.getRewrites)
 	mux.HandleFunc("PUT /api/rewrites", s.putRewrites)
+	mux.HandleFunc("GET /api/protocols", s.getProtocols)
+	mux.HandleFunc("PUT /api/protocols", s.putProtocols)
 	mux.HandleFunc("GET /api/stream", s.streamExchanges)
 	mux.HandleFunc("GET /api/ca", s.downloadCA)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	})
+	// Phone pairing (pair.go): server-rendered, so they work without the SPA.
+	mux.HandleFunc("GET /pair", s.pairPage)
+	mux.HandleFunc("GET /setup", s.setupPage)
 	// Everything not under /api/ is the embedded React SPA.
 	mux.Handle("/", spaHandler(web.DistFS()))
 	return s.guard(withCORS(mux))
@@ -93,16 +112,25 @@ func (s *Server) Handler() http.Handler {
 // ListenAndServe serves the API on Addr until Shutdown; after Shutdown
 // (even one that came first) it returns http.ErrServerClosed.
 func (s *Server) ListenAndServe() error {
+	return s.server().ListenAndServe()
+}
+
+// Serve is ListenAndServe on a listener the caller opened (a free port:
+// Addr should then name ln's address, for the Host allowlist).
+func (s *Server) Serve(ln net.Listener) error {
+	return s.server().Serve(ln)
+}
+
+func (s *Server) server() *http.Server {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.http == nil {
 		s.http = &http.Server{Addr: s.Addr, Handler: s.Handler()}
 		if s.stopped() {
-			s.http.Close() // ListenAndServe then returns ErrServerClosed
+			s.http.Close() // serving then returns ErrServerClosed
 		}
 	}
-	srv := s.http
-	s.mu.Unlock()
-	return srv.ListenAndServe()
+	return s.http
 }
 
 // Shutdown stops the server gracefully. Open /api/stream responses never
@@ -249,14 +277,18 @@ func (s *Server) getExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if wantDecode(r) {
-		writeJSON(w, http.StatusOK, withDecoded(ex))
+		writeJSON(w, http.StatusOK, s.withDecoded(ex))
 		return
 	}
 	writeJSON(w, http.StatusOK, ex)
 }
 
+// downloadCA serves the root CA as PEM. application/x-x509-ca-cert is the
+// type iOS Safari offers to install as a profile (and Firefox to import);
+// Android installs the downloaded .crt from its settings. PEM is accepted by
+// both, and by curl --cacert.
 func (s *Server) downloadCA(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/x-pem-file")
+	w.Header().Set("Content-Type", "application/x-x509-ca-cert")
 	w.Header().Set("Content-Disposition", `attachment; filename="peeling-machine-ca.crt"`)
 	_, _ = w.Write(s.CA.CertPEM)
 }

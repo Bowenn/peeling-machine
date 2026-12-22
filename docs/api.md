@@ -11,6 +11,10 @@ file together with `internal/api` and `internal/capture.Exchange`.
   `--api-addr 0.0.0.0:9090` for a phone) is an explicit opt-in that prints a
   `WARN:` at startup.
 - Content type: `application/json; charset=utf-8` unless noted.
+- Errors: the replay, breakpoint, hold-queue, rewrite and import endpoints
+  answer `{"error": "…"}` JSON. The others (`/api/exchanges*`,
+  `/api/export.har`, and the `401` / `403` from the token and Host checks)
+  answer with a plain-text message.
 
 ## Authentication
 
@@ -67,18 +71,26 @@ cat ~/.peeling-machine/api-token   # same thing
   or image tag on another page) is still served but gets no cookie. Clients
   that send neither header (`curl`, older browsers) get the cookie.
 - A **non-loopback** peer (a phone after the LAN opt-in) without a valid
-  cookie gets a `401` "Token required" HTML page instead of the GUI. Opening
+  cookie gets a `401` "Token required" HTML page instead of the GUI (and
+  instead of `/pair`). Its form sends the pasted token back to `/pair` when
+  that was asked for, and to `/` otherwise. Opening
   `/?token=<token>` once (from any peer) exchanges the token for the session
   cookie and answers `303 See Other` to the
-  same path without the `token` parameter. A wrong token gets the `401` page
+  same path without the `token` parameter (cleaned; a path that starts with
+  `//` goes to `/`, so the link can't redirect off the site). A wrong token gets the `401` page
   again. `peeling-machine api url` prints this link, and startup prints one
   per LAN address when the API is bound beyond loopback.
-- `/assets/*` (hashed build output) is never gated.
+- `/assets/*` (hashed build output) is never gated, and neither is
+  `GET /setup`, the phone's side of
+  [pairing](#phone-pairing-get-pair-get-setup) (it sets no cookie). Every
+  other non-`/api` path follows the rules above, `/pair` included.
 - In the Vite dev server (`:5173`) the page isn't served by Go, so there is no
   cookie; the Vite proxy reads the token file and adds the `Authorization`
   header to `/api` requests instead, applying the same same-origin rule and
   only for peers on loopback (so `vite --host` doesn't hand the token to the
-  LAN). Other requests are forwarded without it and get `401`.
+  LAN). Other requests are forwarded without it and get `401`. `/pair` and
+  `/setup` are forwarded to Go as well, `/pair` only for loopback peers (Go
+  sees Vite's loopback address, so it would otherwise serve anyone).
 
 Because loopback peers are trusted with the cookie, the proxy never forwards
 into it:
@@ -124,7 +136,9 @@ Lookalikes such as `http://localhost.evil.com` or
 `http://localhost@evil.com` are not allowed. Credentials are never allowed
 cross-origin (`Access-Control-Allow-Credentials` is not sent), so a
 cross-origin page must send the bearer token itself. The bundled GUI is
-same-origin and doesn't use CORS at all.
+same-origin and doesn't use CORS at all. The `401` and `403` answers of the
+token and Host checks carry no CORS headers, so a cross-origin page sees them
+as an opaque network error.
 
 ## Data model
 
@@ -133,7 +147,7 @@ same-origin and doesn't use CORS at all.
 ```jsonc
 {
   "id": 42,                         // monotonically increasing, unique per process
-  "kind": "http",                   // "http" | "ws" | "tcp" | "udp" — see Stream exchanges; absent (old captures) = "http"
+  "kind": "http",                   // "http" | "ws" | "tcp" | "udp" — see Stream exchanges; "" (old captures) = "http"
   "started_at": "2026-04-22T18:03:12Z",
   "duration_ms": 184,                // see below
   "scheme": "https",                // "http" | "https"; "tcp" / "udp" for those kinds
@@ -158,7 +172,9 @@ same-origin and doesn't use CORS at all.
   "messages": [ /* Message */ ],    // ws / tcp / udp only: frames, chunks or datagrams, oldest first
   "messages_truncated": false,      // the message caps cut the list or some data
   "stream": { /* StreamInfo */ },   // ws / tcp / udp only: traffic counts
-  "rev": 7                          // change counter: of two snapshots, the higher rev is newer
+  "rev": 7,                         // change counter: of two snapshots, the higher rev is newer
+  "bodies_omitted": true,           // only in lists asked for with bodies=0: bodies and messages left out
+  "req_size": 512, "resp_size": 2048 // with bodies_omitted: the captured body sizes in bytes (omitted when 0)
 }
 ```
 
@@ -286,6 +302,8 @@ flow closes after 60 s without a datagram, or with its association).
   marked with an `error`, and with context takeover the later ones are shown
   as sent).
 - `messages` are left out with `bodies=0`, like bodies; `stream` stays.
+- A `tcp` stream that a protocol decoder matches can be read as frames and
+  fields with [`?decode=1`](#decoded-frames) (A6).
 - On the live stream a stream exchange gets `exchange_updated` frames as its
   messages arrive, throttled like body updates (one every 250 ms per
   exchange, with a trailing one).
@@ -341,8 +359,8 @@ Since B2b the GUI's whole query fits: status lists, `state`, `has_body`, and
 | `state` | lifecycle state, comma-separated, any matches: `pending`, `receiving`, `held`, `done`, or `live` (anything not `done`). Exchanges saved by `--store=sqlite` are always `done`; in-flight ones are in memory |
 | `has_body` | `1` / `true`: only exchanges with a non-empty captured response body |
 | `errored_only` | `1` / `true`: only exchanges whose upstream round trip failed (non-empty `error`) |
-| `since`, `until` | RFC 3339 start time bounds; `since` inclusive, `until` exclusive |
-| `last_seconds` | only exchanges started in the last N seconds (combines with `since` / `until`) |
+| `since`, `until` | RFC 3339 start time bounds (`T` / `Z` in either case); `since` inclusive, `until` exclusive |
+| `last_seconds` | only exchanges started in the last N seconds (combines with `since` / `until`); at most 3153600000 (100 years) |
 | `query` | a filter in the GUI's typed query syntax, ANDed with the other parameters: `kind:ws,tcp host:*.api.dev method:POST status:4xx,5xx path:/users type:json state:live is:error has:body last:5m since:… until:…` and bare words (each must be a substring of the host, the path or the status). Repeated `path:` / `type:` terms and bare words all must match. Parsed by `internal/capture/query.go`, the same grammar as `web/src/filterQuery.ts`; `internal/capture/testdata/query_cases.json` holds the cases both run. A term that doesn't parse is a `400` (the GUI ignores it instead) |
 
 A malformed value (a bad glob, a non-integer, a time that isn't RFC 3339,
@@ -373,7 +391,8 @@ filter parameters and answer without `total`; a client that sees no
 ### `GET /api/exchanges/{id}`
 
 Full detail for one exchange. `404` if it was never captured, was evicted
-from the ring, removed by SQLite retention, or cleared.
+from the ring, removed by SQLite retention, or cleared; `400` if `{id}` is not
+a number.
 
 #### `?decode=1` — bodies with `Content-Encoding` undone
 
@@ -400,6 +419,52 @@ Without the flag the response is unchanged.
   `"error": "unexpected EOF"`.
 - Decoding is a query flag rather than an always-present field so list and
   SSE payloads stay the size of the capture.
+
+#### Decoded frames
+
+With `?decode=1`, a `tcp` exchange that one of the protocol decoders
+([`protocols.md`](protocols.md)) matches also gets `decoded`: its captured
+messages joined per direction and cut into frames, each with its fields.
+Omitted when no decoder matches (and for every other kind, and for a TLS
+passthrough). `messages` is still there, unchanged.
+
+```jsonc
+{
+  /* ...Exchange fields, messages as captured... */
+  "decoded": {
+    "client": "kv-req",        // the protocol that decoded client → server bytes; omitted when none matched
+    "server": "kv-resp",       // the same for server → client
+    "frames": [                // both directions, in the order they were completed
+      {
+        "from": "client",      // "client" | "server"
+        "message": 5,          // index in messages of the message holding the frame's last byte
+        "t_us": 62703,         // that message's t_us
+        "offset": 0,           // where the frame starts in its direction's bytes
+        "size": 28,            // frame length (a delimiter is not counted)
+        "data": "ABoBAAAAAQZ1c2VyOjd7Im5hbWUiOiJBZGEifQ==", // the frame's bytes, base64
+        "fields": [
+          { "name": "op", "type": "uint8", "offset": 2, "size": 1, "value": 1 },
+          { "name": "key", "type": "string", "offset": 8, "size": 6, "value": "user:7" },
+          { "name": "value", "type": "json", "offset": 14, "size": 14, "value": { "name": "Ada" } }
+        ],
+        "error": "",           // set when the frame is not fully decoded; data is the raw bytes, fields those read before the error
+        "incomplete": false    // the bytes end before the frame does (stream open, ended inside it, or capture cut)
+      }
+    ],
+    "frames_truncated": false  // more than 10 000 frames: the rest are left out
+  }
+}
+```
+
+- Field `value`: a number for `uint8` / `uint16` / `uint32`, a decimal string
+  for `uint64`, base64 for `bytes`, text for `string`, the JSON value for
+  `json`.
+- A field that fails marks only its frame. A framing error (a bad length, no
+  delimiter within `max_frame`) makes the rest of that direction one raw frame
+  with `error`, since later frame boundaries are unknown.
+- Decoding runs here, on each request, over the stored capture: the proxy
+  never runs a decoder, a changed protocols file applies to earlier captures,
+  and only what was captured (`--body-cap`, `--message-cap`) can be decoded.
 
 ### `DELETE /api/exchanges`
 
@@ -450,7 +515,8 @@ records it as a new exchange.
 
 - Unknown fields are rejected. The JSON body may be at most 64 MiB.
 - A `Host` header sets the Host line (the URL still decides where the request
-  is sent). `Content-Length` and `Transfer-Encoding` headers are ignored; the
+  is sent), except a `Host` equal to the `replay_of` exchange's host when `url`
+  points to another host: that stale one is ignored. `Content-Length` and `Transfer-Encoding` headers are ignored; the
   body decides them. An empty body is sent as no body at all.
 - Responses: `200` with the new `Exchange` (upstream failures included, as
   above), `400` for invalid JSON / URL / method / header name or value, `503`
@@ -499,7 +565,12 @@ held at the response phase.
 `default_timeout_ms`). At the deadline the hold is released unchanged
 (`outcome: "timeout"`), so a forgotten breakpoint can't hang a client. A
 client that disconnects while held ends the hold too (`client_gone`; noticed on
-plain HTTP and replays, not inside HTTPS tunnels, which wait for the timeout).
+plain HTTP and replays, not inside a CONNECT tunnel — HTTPS or plain HTTP —
+or a SOCKS5 connection, which wait for the timeout; a request-phase hold
+that times out there is then still sent upstream).
+
+When the server runs without a breakpoint manager, every breakpoint and
+hold-queue endpoint answers `503`.
 
 **Ordering, and its limit.** Releasing holds one after another in a chosen
 order is how you reproduce a race: `POST /api/held/release` lets each go only
@@ -517,7 +588,7 @@ connections.
 ```jsonc
 {
   "id": 2,                // assigned by the server
-  "enabled": true,        // disabled rules match nothing
+  "enabled": true,        // disabled rules match nothing; false when left out of a POST
   "phase": "response",    // required: "request" | "response"
   "host": "*.example.com",// optional glob on the hostname (no port), case-insensitive; "*" stops at "/"
   "path": "/api/*",       // optional glob on the URL path (no query); "*" also matches "/"
@@ -601,7 +672,7 @@ Releases one hold. No body (or `{}`) releases it unchanged
   "method": "PUT",                          // request phase only; CONNECT refused
   "url": "https://example.com/other?y=2",   // request phase only; absolute http(s); also sets Host
   "status": 503,                            // response phase only; 200-599
-  "headers": [["X-Debug","1"]],             // both: replaces ALL headers (a Host pair sets the Host line)
+  "headers": [["X-Debug","1"]],             // both: replaces ALL headers (a Host pair sets the Host line, unless it is the held host and url moved the request to another host)
   "body": "eyJvayI6ZmFsc2V9"                // both: base64; replaces the body ("" = empty)
 }
 ```
@@ -668,7 +739,7 @@ and replaced at once.
 ```jsonc
 {
   "rules": [ /* Rule, as in rewrites.md, normalized: ids assigned, phases defaulted, "enabled" explicit */ ],
-  "version": 4,                       // changes on every change (PUT or file reload)
+  "version": 4,                       // opaque; changes on every change (PUT or file reload) and starts at a random point per process
   "path": "/Users/me/rewrites.json"   // the --rewrites file; omitted when rules live in memory only
 }
 ```
@@ -694,6 +765,42 @@ With `--rewrites`, a successful PUT writes the rules to the file first
 `503` from both when the server runs without a rewrite manager (the binary
 always has one).
 
+### Protocol decoders
+
+Protocol decoders describe how a raw TCP stream splits into frames and
+fields; [`protocols.md`](protocols.md) has the schema. They are used by
+[`?decode=1`](#decoded-frames). The whole list is read and replaced at once,
+like the rewrite rules.
+
+#### `GET /api/protocols`
+
+```jsonc
+{
+  "protocols": [ /* Protocol, as in protocols.md, normalized: "enabled" explicit, endian and max_frame defaulted */ ],
+  "version": 9,                        // opaque; changes on every change (PUT or file reload), random start per process
+  "path": "/Users/me/protocols.json"   // the --protocols file; omitted when decoders live in memory only
+}
+```
+
+#### `PUT /api/protocols`
+
+Replaces every decoder. Body: `{"protocols": [...], "version": 9}`.
+`version` is optional: when sent, the PUT fails with `409` if the decoders
+changed since that version. Send `"protocols": []` to remove every decoder.
+
+- `200` with the same shape as `GET`. The new decoders apply to every
+  following `?decode=1`, earlier captures included.
+- `400 {"error": "..."}` for invalid JSON, an unknown field, a missing
+  `protocols`, or a decoder that fails validation (the message names the
+  protocol and the field). Nothing changes.
+- `409 {"error": "..."}` for a stale `version`. Nothing changes.
+- `500 {"error": "..."}` if the protocols file could not be written. Nothing
+  changes.
+
+With `--protocols`, a successful PUT writes the file first (atomically).
+`503` from both when the server runs without a decoder manager (the binary
+always has one).
+
 ### HAR
 
 [HAR 1.2](http://www.softwareishard.com/blog/har-12-spec/) is the format
@@ -704,10 +811,13 @@ token.
 
 Downloads the matching exchanges as one HAR file
 (`Content-Disposition: attachment; filename="peeling-machine-<time>.har"`,
-`X-Total-Count`: the number of entries). It takes **the same search
+`X-Total-Count`: the number of matching exchanges, counted before the file is
+written, so an eviction or a Clear during a long export can leave fewer
+entries). It takes **the same search
 parameters as [`GET /api/exchanges`](#get-apiexchanges)**: every filter
 field, `before_id` / `after_id`, and `limit`, which here defaults to *all*
-(with a limit, the newest that many). A bad value is `400`.
+(with a limit, the newest that many). `bodies` is ignored: the file always
+has bodies. A bad value is `400`.
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" -o api.har \
@@ -766,8 +876,8 @@ the next pass).
   writes them, and the export above) becomes a `ws` exchange with those
   messages, capped by `--message-cap` / `--body-cap`.
 - Skipped, and listed in `errors` (the first 20): URLs that are not
-  `http(s)` (`data:`, `blob:`, a `ws:` entry without messages), entries without a host, bad dates or
-  undecodable bodies. Not JSON, or no `log.entries` array: `400`, nothing
+  `http(s)` (`data:`, `blob:`, a `ws:` entry without messages), entries without a host, invalid
+  methods, bad dates (also years outside 1678–2262) or undecodable bodies. Not JSON, or no `log.entries` array: `400`, nothing
   imported.
 - Kept: method, URL, headers (HTTP/2 pseudo-headers such as `:authority` and
   invalid header lines are left out), bodies (`postData.params` become a
@@ -826,8 +936,53 @@ trust store. No token required.
 
 Headers:
 
-- `Content-Type: application/x-pem-file`
+- `Content-Type: application/x-x509-ca-cert` (since B5; was
+  `application/x-pem-file`). iOS Safari offers this type for install as a
+  profile; Android installs the downloaded `.crt` from its settings. Both
+  accept PEM, and so does `curl --cacert`.
 - `Content-Disposition: attachment; filename="peeling-machine-ca.crt"`
+
+### Phone pairing: `GET /pair`, `GET /setup`
+
+Two server-rendered HTML pages (Go `html/template`, no scripts), so they work
+when the GUI bundle is missing or broken. Neither shows the token, and neither
+changes a setting: listen addresses and the token stay what the command line
+set. Both answer `200` with:
+
+- `Content-Type: text/html; charset=utf-8`
+- `Cache-Control: no-store`
+- `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
+- `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`
+
+**`GET /pair`** is for the computer running Peeling Machine and follows the
+GUI rule: free from loopback (a navigation sets the session cookie), the
+token or cookie from anywhere else (`/pair?token=…` swaps it like `/`).
+
+- While the proxy or the API listens on loopback only, it names the port(s)
+  still on loopback and shows the opt-in command
+  (`--proxy-addr 0.0.0.0:<port> --api-addr 0.0.0.0:<port>`) and the `WARN:`
+  lines it prints. There is no QR code then.
+- Otherwise it lists the addresses a phone can use. An API bound to one
+  address offers that one; a wildcard API offers the proxy's address when
+  the proxy is bound to one, else each IPv4 address of this machine's
+  interfaces that are up (no loopback or link-local, private ranges first),
+  with the interface name. `?ip=<address>` picks one; an address not on the
+  list falls back to the first. "No LAN address found" when there is none.
+- For the picked address: a QR code (inline SVG) holding
+  `http://<address>:<api-port>/setup`, the same URL as text, the proxy
+  server and port to enter on the phone, the CA's SHA-256 fingerprint (as
+  `openssl x509 -fingerprint -sha256` prints it), iOS / Android / desktop
+  steps, `peeling-machine api url --api-addr <address>:<api-port>` for the
+  GUI on the phone, and what the LAN opt-in exposes.
+
+**`GET /setup`** is public: the phone opens it from the QR code before it has
+any token. It shows the CA download (`/api/ca`) with the CA's SHA-256
+fingerprint, iOS and Android steps, and the proxy to enter: the host the
+request reached the API on when the proxy listens on every interface, else
+the proxy's bound address (a note instead when the proxy is on loopback). It
+reveals nothing a device that can reach the API port doesn't already get
+from `/api/ca` and the open proxy port: no token, no traffic, no list of this
+machine's addresses. The `Host` allowlist applies as everywhere.
 
 ### `GET /api/health`
 

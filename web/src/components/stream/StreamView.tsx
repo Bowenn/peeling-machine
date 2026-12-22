@@ -2,8 +2,10 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type * as React from 'react';
 import { formatBytes } from '../../body';
 import { formatOffset, messagePreview, visibleMessages, windowRange, type DirFilter } from '../../stream';
-import { kindOf, type Exchange, type StreamMessage } from '../../types';
+import { decodedTitle } from '../../frames';
+import { kindOf, type DecodedStream, type Exchange, type StreamMessage } from '../../types';
 import { BodyViewer } from '../viewers/BodyViewer';
+import { FrameView } from './FrameView';
 import './stream.css';
 
 const ROW_H = 24;
@@ -13,6 +15,9 @@ interface Props {
   live: boolean;
   loading?: boolean; // a body-less snapshot while the full exchange is fetched
   loadError?: string;
+  // tcp: the frames a protocol decoder made of the messages (undefined when
+  // none matched); shown instead of the messages until the user switches.
+  decoded?: DecodedStream;
 }
 
 // The messages of a ws / tcp / udp exchange: a windowed list (sender,
@@ -20,12 +25,14 @@ interface Props {
 // body viewer. While the stream is open the list follows new messages as
 // long as it is scrolled to the end. Callers key it by exchange id, so
 // another exchange starts with a fresh scroll position and selection.
-export function StreamView({ exchange, live, loading, loadError }: Props) {
+export function StreamView({ exchange, live, loading, loadError, decoded }: Props) {
   const kind = kindOf(exchange);
   const msgs = useMemo(() => exchange.messages ?? [], [exchange.messages]);
   const [dir, setDir] = useState<DirFilter>('all');
   const [hidePings, setHidePings] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
+  const [view, setView] = useState<'frames' | 'messages'>('frames');
+  const showFrames = !!decoded && view === 'frames';
   const rows = useMemo(() => visibleMessages(msgs, dir, hidePings), [msgs, dir, hidePings]);
 
   const listRef = useRef<HTMLDivElement>(null);
@@ -94,6 +101,21 @@ export function StreamView({ exchange, live, loading, loadError }: Props) {
             ))}
           </span>
         )}
+        {decoded && (
+          <span className="vseg tight" role="group" aria-label="Show">
+            <button type="button" className={showFrames ? 'on' : ''} aria-pressed={showFrames} onClick={() => setView('frames')}>
+              Frames
+            </button>
+            <button type="button" className={showFrames ? '' : 'on'} aria-pressed={!showFrames} onClick={() => setView('messages')}>
+              Chunks
+            </button>
+          </span>
+        )}
+        {decoded && (
+          <span className="st-proto" title="The protocol decoder (--protocols) that matched this stream">
+            decoded as {decodedTitle(decoded)}
+          </span>
+        )}
         {kind === 'ws' && (
           <label className="st-check">
             <input type="checkbox" checked={hidePings} onChange={(e) => setHidePings(e.target.checked)} /> Hide ping / pong
@@ -116,7 +138,11 @@ export function StreamView({ exchange, live, loading, loadError }: Props) {
         )
       )}
 
-      {!s?.passthrough && (
+      {showFrames && decoded && (
+        <FrameView key="frames" decoded={decoded} dir={dir} live={live} startedAt={exchange.started_at} />
+      )}
+
+      {!s?.passthrough && !showFrames && (
         <div
           className={kind === 'ws' ? 'st-list' : 'st-list notype'}
           ref={listRef}
@@ -164,7 +190,7 @@ export function StreamView({ exchange, live, loading, loadError }: Props) {
         </div>
       )}
 
-      {sel && (
+      {sel && !showFrames && (
         <div className="st-detail">
           <div className="st-detail-head">
             <span className={sel.from === 'client' ? 'st-c' : 'st-s'}>

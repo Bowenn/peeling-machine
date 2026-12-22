@@ -58,7 +58,9 @@ logged. A broken file at startup is an error.
 ```
 
 Unknown fields are an error everywhere, including fields that don't belong to
-an action's type (for example `status` on a `delay`).
+an action's type (for example `status` on a `delay`). The check looks at
+values, so a foreign field set to its zero value (`"status": 0`, `"body": ""`)
+is accepted and ignored.
 
 ### Match
 
@@ -73,7 +75,9 @@ Globs also support `?` (one character) and `[...]` classes, as in Go's
 `path.Match`.
 
 Rules are matched **once per exchange, against the request as the client sent
-it**. A `rewrite-url` or `set-header` in one rule does not change what later
+it**, after the proxy has removed hop-by-hop headers: a header match on
+`Connection`, `Keep-Alive`, `Proxy-Authorization`, `TE` or `Upgrade` (on a
+request that is not an upgrade) never matches. A `rewrite-url` or `set-header` in one rule does not change what later
 rules match, and an edit made at a breakpoint does not change which rules
 apply.
 
@@ -101,7 +105,8 @@ can't inject extra header lines.
   port) replace the request's. Its path replaces the request's path only if it
   has one, and the same goes for its query. So `"url": "http://127.0.0.1:3000"`
   sends `https://api.example.com/v1/users?id=7` to
-  `http://127.0.0.1:3000/v1/users?id=7`.
+  `http://127.0.0.1:3000/v1/users?id=7`. A trailing slash is a path:
+  `"url": "http://127.0.0.1:3000/"` sends every request to `/`.
 - `from` + `to`: a Go regular expression run on the full URL, then replaced by
   `to` (`$1`, `${name}` expand). The URL the pattern sees has the scheme's
   default port dropped, so a tunneled request looks like
@@ -172,7 +177,8 @@ on:
   don't apply to the 101 or to the tunneled bytes.
 
 A phase waits at most 5 minutes in total, however many delays add up. On plain HTTP and replays,
-a client that goes away cuts it short; inside HTTPS tunnels it runs out.
+a client that goes away cuts it short; inside a CONNECT tunnel (HTTPS or plain
+HTTP) or a SOCKS5 connection it runs out.
 
 ## Exchange records
 

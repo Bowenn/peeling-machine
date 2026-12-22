@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bowen/peeling-machine/internal/capture"
+	"github.com/bowen/peeling-machine/internal/decode"
 )
 
 // Summary is one exchange in a list: enough to pick one for get_exchange.
@@ -79,6 +80,9 @@ type renderOptions struct {
 	part     string // "both" | "request" | "response" | "none"
 	maxBody  int
 	redactor *Redactor
+	// skipDecoded leaves out the raw messages of the directions these
+	// decoded frames already show.
+	skipDecoded *decode.Result
 }
 
 // renderDetail is the text an agent gets from get_exchange.
@@ -86,7 +90,7 @@ func renderDetail(d *Detail, o renderOptions) string {
 	ex := &d.Exchange
 	kind := capture.KindOf(ex)
 	if kind == capture.KindTCP || kind == capture.KindUDP {
-		return renderStream(ex, o)
+		return renderStream(ex, d.Decoded, o)
 	}
 	var b strings.Builder
 	if kind == capture.KindWS {
@@ -159,7 +163,7 @@ const maxShownMessages = 200
 
 // renderStream is get_exchange for a tcp / udp exchange: no HTTP, just the
 // destination, counts and messages.
-func renderStream(ex *Exchange, o renderOptions) string {
+func renderStream(ex *Exchange, dec *decode.Result, o renderOptions) string {
 	var b strings.Builder
 	what := "TCP stream"
 	if capture.KindOf(ex) == capture.KindUDP {
@@ -178,8 +182,110 @@ func renderStream(ex *Exchange, o renderOptions) string {
 		}
 		fmt.Fprintf(&b, "TLS passthrough (on the passthrough list, not decrypted); SNI: %s\n", sni)
 	}
+	if dec != nil {
+		renderFrames(&b, dec, o)
+		o.skipDecoded = dec
+	}
 	renderMessages(&b, ex, o)
 	return b.String()
+}
+
+// renderFrames lists the frames a protocol decoder made of the stream,
+// with their fields; frames that failed to decode show their raw bytes.
+// Like messages, body "request" / "response" picks a direction and the
+// payloads share max_body_bytes.
+func renderFrames(b *strings.Builder, dec *decode.Result, o renderOptions) {
+	proto := func(name string) string {
+		if name == "" {
+			return "not decoded (no protocol matched)"
+		}
+		return fmt.Sprintf("protocol %q", name)
+	}
+	fmt.Fprintf(b, "\n=== Decoded frames ===\nclient → server: %s | server → client: %s\n", proto(dec.Client), proto(dec.Server))
+	if dec.Truncated {
+		fmt.Fprintf(b, "[only the first %d frames were decoded]\n", decode.MaxFrames)
+	}
+	if o.part == "none" {
+		return
+	}
+	skip := func(f decode.Frame) bool {
+		return o.part == "request" && f.From != capture.FromClient || o.part == "response" && f.From != capture.FromServer
+	}
+	budget, shown := o.maxBody, 0
+	for i, f := range dec.Frames {
+		if skip(f) {
+			continue
+		}
+		if shown == maxShownMessages || budget <= 0 {
+			more := 0
+			for _, r := range dec.Frames[i:] {
+				if !skip(r) {
+					more++
+				}
+			}
+			fmt.Fprintf(b, "[%d more frames not shown; raise max_body_bytes or narrow body to request / response]\n", more)
+			break
+		}
+		shown++
+		arrow := "client → server"
+		if f.From == capture.FromServer {
+			arrow = "server → client"
+		}
+		fmt.Fprintf(b, "\nFrame %d +%.3f ms %s, %d bytes at offset %d (message #%d)\n",
+			i+1, float64(f.TUS)/1000, arrow, f.Size, f.Offset, f.Message+1)
+		for _, fv := range f.Fields {
+			text := fieldText(fv, budget)
+			budget -= len(text)
+			fmt.Fprintf(b, "  %s (%s) = %s\n", fv.Name, fv.Type, text)
+		}
+		if f.Error != "" {
+			fmt.Fprintf(b, "[%s]\n", f.Error)
+			if len(f.Data) > 0 {
+				b.WriteString(renderBody(f.Data, false, nil, "", budget))
+				budget -= len(f.Data)
+			}
+		} else if len(f.Fields) == 0 && len(f.Data) > 0 {
+			// Framing only: the frame is its payload.
+			b.WriteString(renderBody(f.Data, false, nil, "", budget))
+			budget -= len(f.Data)
+		}
+	}
+}
+
+// fieldText renders one decoded field on a line: numbers as they are,
+// strings quoted, json compact, bytes as hex; cut to limit bytes. It works
+// from the value's JSON, as the API sent it.
+func fieldText(fv decode.FieldValue, limit int) string {
+	raw, err := json.Marshal(fv.Value)
+	if err != nil {
+		return "(unreadable)"
+	}
+	s := string(raw)
+	switch fv.Type {
+	case decode.TypeBytes:
+		var b []byte
+		if json.Unmarshal(raw, &b) == nil {
+			s = "0x" + hex.EncodeToString(b)
+			if len(b) == 0 {
+				s = "(empty)"
+			}
+		}
+	case decode.TypeUint64:
+		var v string
+		if json.Unmarshal(raw, &v) == nil {
+			s = v
+		}
+	case decode.TypeJSON:
+		var buf bytes.Buffer
+		if json.Compact(&buf, raw) == nil {
+			s = buf.String()
+		}
+	}
+	limit = max(limit, 16)
+	if len(s) > limit {
+		return fmt.Sprintf("%s… [%d more bytes]", s[:limit], len(s)-limit)
+	}
+	return s
 }
 
 // renderMessages lists a stream's messages: client ones for body
@@ -194,6 +300,29 @@ func renderMessages(b *strings.Builder, ex *Exchange, o renderOptions) {
 	}
 	if st.Passthrough || o.part == "none" {
 		return
+	}
+	if d := o.skipDecoded; d != nil {
+		// The frames above already show these bytes.
+		if d.Client != "" && d.Server != "" {
+			b.WriteString("[raw messages left out: the decoded frames above show their bytes]\n")
+			return
+		}
+		dir := capture.FromClient
+		if d.Server != "" {
+			dir = capture.FromServer
+		}
+		fmt.Fprintf(b, "[raw %s messages left out: the decoded frames above show their bytes]\n", dir)
+		part := o.part
+		switch {
+		case part == "both" || part == "":
+			if dir == capture.FromClient {
+				o.part = "response"
+			} else {
+				o.part = "request"
+			}
+		case part == "request" && dir == capture.FromClient, part == "response" && dir == capture.FromServer:
+			return
+		}
 	}
 	budget := o.maxBody
 	shown := 0

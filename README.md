@@ -4,11 +4,12 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 
 ## Status
 
-**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B2b (history search), B3 (alternate views), B4 (toolbox and shortcut buttons), A5 (inbound SOCKS5 and raw streams), C1 (read-only MCP) and C2 (HAR, copy as cURL, MCP actions) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
+**Phases 1–2 + 3a–3c, Track 0 (hardening), A1 (replay), B1 (body viewers), A2 (breakpoints), A3 (rewrite rules and throttling), A4 (SQLite capture store), B2 (filters), B2b (history search), B3 (alternate views), B4 (toolbox and shortcut buttons), A5 (inbound SOCKS5 and raw streams), A6 (JSON-defined protocol decoders), C1 (read-only MCP), C2 (HAR, copy as cURL, MCP actions), C3a (headless / CI mode) and C3b (VS Code extension) shipped.** The proxy, the REST + SSE API, the React GUI, the CA-download safety interstitial, single-upstream proxy chaining, per-host rule-based proxy chaining, and a locked-down API are all in place:
 
 - HTTP and HTTPS traffic routed through the proxy is captured with full headers and bodies (stored copy capped at 1 MiB per body, flagged `truncated`).
 - Bodies are streamed, not buffered: server-sent events and long-poll responses reach the browser as they arrive, and large downloads/uploads pass through intact whatever the capture cap.
 - The proxy port also speaks **SOCKS5**, so apps that only know SOCKS can use it too. Besides HTTP it records **WebSockets** (every frame, unmasked and inflated), **raw TCP streams** (anything in a SOCKS5 or `CONNECT` tunnel that is neither TLS nor HTTP, including protocols where the server speaks first) and **UDP datagrams** (SOCKS5 `UDP ASSOCIATE`), all as lists of messages with direction, time and bytes. Hosts on a **TLS passthrough** list (apps that pin certificates) are tunneled without decryption. See [SOCKS5, WebSockets and raw streams](#socks5-websockets-and-raw-streams).
+- **Protocol decoders** turn a raw TCP stream of a custom protocol into readable frames and fields: a JSON file (`--protocols`, hot-reloaded) says how to split it (fixed length, length-prefixed, delimiter) and which fields a frame holds (unsigned integers, bytes, strings, JSON). Decoding runs on the captured copy when you look at it, so an edited file re-decodes old captures. See [Protocol decoders](#protocol-decoders).
 - Captures are exposed over a REST + Server-Sent Events API on a second port.
 - Root CA is auto-generated on first run; per-host leaf certs are signed on demand. CA download is gated behind a two-checkbox interstitial and the CLI `ca export` emits a `WARN:` banner on stderr.
 - A React + TypeScript GUI (in `web/`) is embedded into the Go binary via `//go:embed` and served from the API port — `go build` ships a single self-contained binary.
@@ -24,13 +25,16 @@ Peeling Machine is a developer tool for capturing and inspecting local HTTP/HTTP
 - Captures live in memory (the newest 1000) by default, or with `--store=sqlite` in a SQLite database that survives restarts, with retention by row count and age. Either way the API searches them on the server with the same filter fields the GUI and the MCP tools use (the GUI's whole query syntax included), and pages with `before_id`. See [Keeping history (SQLite)](#keeping-history-sqlite).
 - AI agents can read the captures through an MCP server (`peeling-machine mcp`): search with filters, read headers and decoded bodies, get stats, wait for the next matching request. Secret headers are redacted by default. With `--mcp-allow-write` they can also replay and edit requests, manage breakpoints, release held requests in order, and change rewrite rules. See [AI agents (MCP)](#ai-agents-mcp).
 - Captures go out and come in as HAR files (the current filter, from the toolbar or `GET /api/export.har`; imports are marked as such), and any request copies as a `curl` command. See [HAR and cURL](#har-and-curl).
+- **Headless and CI**: `peeling-machine record --har traffic.har -- npm test` runs a command through the proxy on free ports, with the proxy and CA variables set for it (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, …), and leaves a HAR file behind when it exits, passing its exit code through. A long-running instance writes its HAR on `SIGTERM`, `peeling-machine env` prints the variables for a shell, and a `Dockerfile` builds a minimal image for CI service containers. See [Headless and CI](#headless-and-ci).
+- A **VS Code extension** (`vscode/`) starts an instance or attaches to a running one, lists and filters its exchanges, opens and replays them, opens the GUI in the browser, and routes debug sessions and new terminals through the proxy with the CA trusted. See [VS Code](#vs-code).
+- **Phone pairing**: **Pair phone** in the toolbar opens `/pair`, a page with a QR code for the phone, the proxy address to enter, the CA's SHA-256 fingerprint and per-platform install steps. See [Phones and other devices](#phones-and-other-devices-lan-opt-in).
 - A toolbox decodes what you find in traffic, in the page only: base64 / base64url / URL / hex, JWTs (header, payload, claims with dates; never verified or sent anywhere) and timestamps. A **diff** of two exchanges shows what changed in the request line, headers and bodies. Shortcut buttons next to the filter replay the selection, apply a saved filter, toggle a throttle profile or a breakpoint, or clear, by click or by a key you bind. See [Toolbox, diff and shortcut buttons](#toolbox-diff-and-shortcut-buttons).
 
-Still planned, in three tracks: capture & network control (custom protocol decoders), UI/UX (phone pairing), and third-party use (headless / CI mode, VS Code extension). See [`docs/plan.md`](docs/plan.md).
+Still planned: capture & network control (packet-level capture). See [`docs/plan.md`](docs/plan.md).
 
 ## Quick start
 
-Requires Go 1.26.2+ (the version in `go.mod`) and Node 20+ with [pnpm](https://pnpm.io) for a first-time GUI build.
+Requires Go 1.26.2+ (the version in `go.mod`) and Node 20.19+ or 22.12+ with [pnpm](https://pnpm.io) for a first-time GUI build.
 
 ```bash
 # Build the React GUI once (produces web/dist, which the Go binary embeds).
@@ -63,7 +67,7 @@ The repo ships a placeholder `web/dist/index.html` (a page that says to build th
 | `--store-path` | `<ca-dir>/captures.db` | the SQLite database for `--store=sqlite`. It holds decrypted traffic |
 | `--store-max-rows` | `100000` | `--store=sqlite`: keep at most this many exchanges, dropping the oldest (`0`: no limit) |
 | `--store-max-age` | `168h` | `--store=sqlite`: drop exchanges older than this (`0`: keep forever) |
-| `--body-cap` | `1048576` | per-body byte cap for captures; also the byte cap of a stream's messages |
+| `--body-cap` | `1048576` | per-body byte cap for captures; also the byte cap of a stream's messages (must not be negative) |
 | `--message-cap` | `10000` | messages kept per WebSocket / TCP / UDP exchange (the rest are counted) |
 | `--tls-passthrough` | *(none)* | comma-separated host globs whose TLS is tunneled without decryption (apps that pin certificates), e.g. `*.apple.com,pinned.example.com` |
 | `--tls-passthrough-file` | *(none)* | a file of such globs, one per line (`#` comments), reloaded when it changes; adds to `--tls-passthrough` |
@@ -71,6 +75,11 @@ The repo ships a placeholder `web/dist/index.html` (a page that says to build th
 | `--upstream-socks5` | *(none)* | chain through a SOCKS5 proxy (e.g. `host:1080` or `socks5://user:pass@host:1080`) |
 | `--proxies-config` | *(none)* | JSON rules file for per-host upstream dispatch — see [`docs/proxies.md`](docs/proxies.md). Overrides the two flags above. |
 | `--hold-timeout` | `2m` | how long a breakpoint hold waits before it is released unchanged (rules can set their own) |
+| `--protocols` | *(none)* | JSON protocol decoders file for raw TCP streams — see [`docs/protocols.md`](docs/protocols.md). Hot-reloaded; `PUT /api/protocols` saves to it; created on first save. Without it, decoders live in memory only |
+| `--har` | *(none)* | write the captured HTTP and WebSocket exchanges to this HAR file on exit (`SIGTERM` / `SIGINT`); `0600` — see [Headless and CI](#headless-and-ci) |
+| `--addr-file` | *(none)* | once listening, write the bound addresses and CA paths as JSON (`-`: one line on stdout); removed on exit. Useful with port `0` (a free port) |
+| `--ephemeral-ca` | off | a new CA and API token in a temporary directory, removed on exit, instead of `--ca-dir` |
+| `--summary` | off | on exit, print counts by status to stderr |
 | `--rewrites` | *(none)* | JSON rewrite rules file — see [`docs/rewrites.md`](docs/rewrites.md). Hot-reloaded; GUI and API edits are saved to it; created on first save. Without it, rules live in memory only |
 
 ### Subcommands
@@ -78,6 +87,8 @@ The repo ships a placeholder `web/dist/index.html` (a page that says to build th
 | Command | Purpose |
 | --- | --- |
 | `peeling-machine [run] [flags]` | run the proxy and the API (`run` is optional) |
+| `peeling-machine record [flags] -- command [args…]` | run a command through the proxy on free ports and write a HAR when it exits; exits with the command's code (see [Headless and CI](#headless-and-ci)) |
+| `peeling-machine env [--shell sh\|fish\|powershell\|dotenv\|json]` | print the proxy and CA variables for a running instance (`eval "$(peeling-machine env)"`) |
 | `peeling-machine ca export` | print the root CA path, with a `WARN:` banner on stderr |
 | `peeling-machine api token` | print the API token, creating it if needed (for curl, scripts, the MCP server) |
 | `peeling-machine api url` | print the GUI link with the token, for a browser on another device |
@@ -112,13 +123,34 @@ Both ports listen on loopback only, so other devices can't reach them by default
 go run ./cmd/peeling-machine --proxy-addr 0.0.0.0:8080 --api-addr 0.0.0.0:9090
 ```
 
-Startup prints a `WARN:` for each port and one GUI link per LAN address, like `http://192.168.1.5:9090/?token=…`. Then, on the phone:
+Startup prints a `WARN:` for each port, the pairing page's address and, in a terminal, one GUI link per LAN address, like `http://192.168.1.5:9090/?token=…` (when stderr is not a terminal, a log would keep the token, so it points to `peeling-machine api url` instead).
 
-1. Set the Wi-Fi HTTP proxy to your computer's LAN address, port `8080`.
-2. Download the CA from `http://<your-ip>:9090/api/ca` (no token needed) and install it. Read [Security](#security) first.
-3. To use the GUI on the phone, open the printed link once. It swaps the token for a session cookie and drops it from the URL; after restarting Peeling Machine, open the link again. Without it the phone sees a "Token required" page. `peeling-machine api url --api-addr <your-ip>:9090` prints the link again.
+**The pairing page.** Click **Pair phone** in the GUI's toolbar, or open `http://127.0.0.1:9090/pair` on this computer. It works without the GUI bundle, needs the same access as the GUI (free on this machine, the token from other devices) and changes no setting. While a port is still on loopback it shows the command above instead. Otherwise it shows:
 
-Only do this on a network you trust: anyone who can reach the proxy port can use it as an open HTTP and SOCKS5 proxy, and their traffic is captured. Stop the process or go back to the defaults when you're done.
+- a QR code for the phone's camera, which opens `http://<your-ip>:9090/setup` on the phone. With several network interfaces, pick the address on the phone's network;
+- the proxy server and port to enter in the phone's Wi-Fi settings;
+- the CA's SHA-256 fingerprint, to compare on the phone and with `openssl x509 -noout -fingerprint -sha256 -in ~/.peeling-machine/ca.crt`;
+- the steps for iOS, Android and desktop browsers, and what the LAN opt-in exposes.
+
+`/setup` is the phone's page: the CA download, its fingerprint, the iOS and Android steps and the proxy to enter. It needs no token, since the phone has none yet, and shows nothing that `/api/ca` and the open proxy port don't already give away (no token, no traffic, no list of your addresses). It works before or after the phone's proxy is set.
+
+By hand, on the phone:
+
+1. Download the CA from `http://<your-ip>:9090/api/ca` (no token needed) and install it. Read [Security](#security) first.
+   - **iOS:** open it in Safari and allow the download, then Settings → General → VPN & Device Management → install the profile, then Settings → General → About → Certificate Trust Settings → turn on full trust. Without the last step HTTPS still fails.
+   - **Android:** Settings → Security & privacy → More security settings → Encryption & credentials → Install a certificate → CA certificate → pick the downloaded `peeling-machine-ca.crt` (menus differ between makers; search Settings for "CA certificate"). Since Android 7, apps trust user-installed CAs only if their network security config allows it: Chrome and debug builds that opt in (`<debug-overrides>` with `<certificates src="user"/>`) work, most other apps don't, and some pin certificates. Use `--tls-passthrough` for hosts that must keep working. Firefox for Android has its own store.
+   - **Firefox** (desktop) also keeps its own store: Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import, then tick "Trust this CA to identify websites".
+2. Set the Wi-Fi HTTP proxy to your computer's LAN address, port `8080`, no authentication.
+3. To use the GUI on the phone, run `peeling-machine api url --api-addr <your-ip>:9090` and open the link once on the phone. It swaps the token for a session cookie and drops it from the URL; after restarting Peeling Machine, open the link again. Without it the phone sees a "Token required" page. The pairing page doesn't show the token on purpose.
+
+`/api/ca` is served as `application/x-x509-ca-cert` (a PEM file named `peeling-machine-ca.crt`), the type iOS offers to install as a profile and Android's certificate installer accepts.
+
+Only do this on a network you trust, and stop the process or go back to the defaults when you're done:
+
+- The proxy port has no authentication: anyone who can reach it can use it as an open HTTP and SOCKS5 proxy, and their traffic is captured.
+- No idle timeouts: intercepted HTTPS sessions, tunnels and upgraded connections (WebSocket, raw TCP) stay open while silent.
+- No global cap on UDP associations (each holds up to 257 sockets).
+- A client that leaves inside a tunnel isn't noticed: holds, delays and throttles inside it end only at their timeouts.
 
 #### Installing the CA on macOS
 
@@ -157,6 +189,29 @@ nc -X 5 -x 127.0.0.1:8080 smtp.example 25
 # Only TCP and UDP exchanges
 curl -H "Authorization: Bearer $(peeling-machine api token)" 'http://127.0.0.1:9090/api/exchanges?kind=tcp,udp'
 ```
+
+## Protocol decoders
+
+A raw TCP stream is recorded as the chunks the network delivered. To read a custom protocol in it, describe the protocol in a JSON file and start with `--protocols`:
+
+```bash
+cat > ~/.peeling-machine/protocols.json <<'JSON'
+{"protocols": [
+  {"name": "kv", "match": {"host": "*:7000"},
+   "framing": {"type": "length-prefixed", "size": 2},
+   "fields": [
+     {"name": "len", "type": "uint16"},
+     {"name": "op", "type": "uint8"},
+     {"name": "key", "type": "string", "size": 6},
+     {"name": "value", "type": "json"}]}
+]}
+JSON
+peeling-machine --protocols ~/.peeling-machine/protocols.json
+```
+
+Each entry matches streams by destination (a host glob, with or without a port, optionally one direction only) and gives the **framing** (`fixed` length, `length-prefixed` with offset / size / endianness / whether the length counts the header / an adjustment, or a `delimiter`) and the **fields** (`uint8`–`uint64`, `bytes`, `string`, `json`, each at an offset, sized by the type, a number, another field, or to the end of the frame). The file is checked strictly (a bad entry is refused with a path to it) and reloaded when it changes; a broken edit keeps the previous decoders.
+
+Open a matching tcp exchange and the detail pane lists **Frames** instead of the raw **Chunks**: one row per frame with its fields, and the selected frame's fields as a table above its bytes. Frames split over many reads decode the same as whole ones. A frame that fails to decode is shown raw with the error; bytes after the last whole frame are marked incomplete (still arriving, cut off, or past the capture cap). Decoding is read-only and runs when you look, on the captured copy, never on the forwarded bytes, so editing the file re-decodes earlier captures. The same frames are in the API (`GET /api/exchanges/{id}?decode=1`, field `decoded`), the decoders themselves at `GET` / `PUT /api/protocols`, and MCP `get_exchange` shows them as text. Schema and worked examples: [`docs/protocols.md`](docs/protocols.md).
 
 ## Chaining through an upstream proxy
 
@@ -291,7 +346,7 @@ The bar under the toolbar filters the exchange list. Click chips (method, `2xx`�
 
 | Query | Matches |
 | --- | --- |
-| `host:*.api.dev,localhost:3000` | host glob, case-insensitive: `*.api.dev` is subdomains only, `*api.dev` includes `api.dev`; a pattern with a port matches `host:port` |
+| `host:*.api.dev,localhost:3000` | host glob, case-insensitive: `*.api.dev` is subdomains only, `*api.dev` includes `api.dev`; a pattern with a port matches `host:port`; `[...]` classes follow Go's `path.Match` (only `^` negates) |
 | `method:POST,PUT` | any of these methods |
 | `status:5xx,404,400-403` | a class, an exact code or a range; an exchange with no response yet never matches |
 | `path:/users` | path and query string contain this (case-insensitive) |
@@ -299,7 +354,8 @@ The bar under the toolbar filters the exchange list. Click chips (method, `2xx`�
 | `state:live,held,done` (or `is:held`) | `live` is anything not finished yet: pending, receiving or held at a breakpoint |
 | `is:error` | the upstream round trip failed |
 | `has:body` | a response body was captured |
-| `last:5m`, `since:2026-12-12T21:00:00Z`, `until:…` | time window (`s`, `m`, `h`, `d`; RFC 3339, `until` exclusive) |
+| `kind:ws,tcp` | exchange kind: `http`, `ws`, `tcp`, `udp` |
+| `last:5m`, `since:2026-12-12T21:00:00Z`, `until:…` | time window (`s`, `m`, `h`, `d`, at most `36500d`; RFC 3339, `until` exclusive) |
 | any other word | host, path or status contains it |
 
 Commas inside one term mean OR; separate terms mean AND. Quote values with spaces: `path:"a b"`. A term that doesn't parse is underlined in red and ignored. The field names and meanings are the MCP server's (`path_contains:`, `content_type:`, `errored_only:true`, `last_seconds:300` work too), so a filter you build here describes the same exchanges to an agent.
@@ -343,7 +399,7 @@ peeling-machine --store=sqlite --store-max-age 24h --store-max-rows 0
 
 **HAR** ([1.2](http://www.softwareishard.com/blog/har-12-spec/), what browser devtools read and write):
 
-- **⤓ HAR** in the toolbar downloads the exchanges matching the current filter. The server applies the filter; terms it can't express yet (bare words, `state:`, `has:body`, several status / path / type terms) are skipped, and the button then reads **⤓ HAR\*** with a tooltip saying the file may hold more than the list shows. Large SQLite histories are streamed, not loaded at once.
+- **⤓ HAR** in the toolbar downloads the exchanges matching the current filter. The server applies the whole filter, the query syntax included, so the file holds what the list shows (plus older matches the list hasn't loaded). Large SQLite histories are streamed, not loaded at once.
 - **⤒ Import** adds a HAR file's entries as new exchanges, marked `imported`, with fresh ids. They show up live, and with `--store=sqlite` they are saved like captures (and retention applies to their original dates). Limits: 256 MiB, 100 000 entries; non-HTTP entries (`data:`, a `ws:` entry without frames) are skipped and reported.
 - WebSockets are written (and read back) the way Chrome's devtools write them: a `wss://` entry with its frames in `_webSocketMessages`. Raw TCP and UDP exchanges have no HTTP to describe and are left out of the file; the response's `X-Skipped-Count` and the file's comment say how many.
 - Bodies are decoded in the file (gzip and friends undone), binary ones are base64, and truncated captures are marked (`_truncated` plus a comment). Details in [`docs/api.md`](docs/api.md#har).
@@ -355,6 +411,44 @@ curl -H "Authorization: Bearer $TOKEN" --data-binary @errors.har http://127.0.0.
 ```
 
 **Copy as cURL** in the detail pane copies the request as a bash / zsh command: method, URL, headers (hop-by-hop ones, `Content-Length` and `Host` left out) and the body, quoted so quotes and newlines survive. A binary body is piped in with `printf`; one over 64 KiB is read from `body.bin` instead, and the button's tooltip says so, like it does for a truncated body. To send it through the proxy again, add `-x http://127.0.0.1:8080 --cacert "$(peeling-machine ca export)"`.
+
+## Headless and CI
+
+Record a test run without the GUI and keep a file. The details (signals, shutdown order, the address file, every variable, runtimes that need more, GitHub Actions examples) are in [`docs/ci.md`](docs/ci.md).
+
+```bash
+# Run a command through the proxy; the HAR is written when it exits, and its exit code is record's
+peeling-machine record --ephemeral-ca --har artifacts/traffic.har -- npm test
+
+# A long-running instance on free ports: the address file appears once it listens
+peeling-machine run --ephemeral-ca --proxy-addr 127.0.0.1:0 --api-addr 127.0.0.1:0 \
+  --addr-file pm.json --har traffic.har --summary &
+eval "$(peeling-machine env --addr-file pm.json)"   # route this shell through it
+./integration-tests.sh
+kill -TERM %1                                       # finishes in-flight requests, writes traffic.har
+```
+
+- `record` starts the proxy and the API on free loopback ports, sets the proxy variables (`HTTP(S)_PROXY`, `ALL_PROXY`, lower case too, all `http://`; `NODE_USE_ENV_PROXY`) and the CA variables (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, …) for the command, forwards signals to it and exits with its code (`125` when `record` itself fails, `127` when the command is not found). The HAR is written whatever the command did.
+- The variables that replace a trust store point at `ca-bundle.pem` (the system's roots plus the proxy's CA), so hosts reached without the proxy still verify. `localhost`, `127.0.0.1` and `::1` are added to `NO_PROXY` (after the entries you already have); `--proxy-loopback` captures loopback traffic too. Go on macOS / Windows and Java need more: see [`docs/ci.md`](docs/ci.md#runtimes-that-need-more).
+- On `SIGTERM` / `SIGINT`, requests in flight finish (up to 5 s), idle tunnels close, open streams are cut and recorded as cut, then the HAR is written and the store closed.
+- `peeling-machine env` prints the variables for `sh`, `fish`, `powershell`, `dotenv` (`>> "$GITHUB_ENV"`) or `json`; the token only with `--with-token`.
+- `docker build -t peeling-machine .` builds a distroless, non-root image whose default command listens on `0.0.0.0:8080` / `:9090` inside the container, keeps the CA in `/data` and writes `/data/capture.har` on `docker stop`. No image is published.
+
+## VS Code
+
+The extension in [`vscode/`](vscode/README.md) is built locally (it is not on the Marketplace):
+
+```bash
+cd vscode && pnpm install && pnpm run package      # peeling-machine.vsix
+code --install-extension peeling-machine.vsix
+```
+
+- **Start or Attach** (status bar, command palette, the Peeling Machine view) uses an instance that already runs (an address file from `peelingMachine.addrFile`, one another VS Code window started, or one on `127.0.0.1:8080` / `:9090`), else runs `peeling-machine run` on free loopback ports with `--addr-file`. **Stop** sends it `SIGTERM`, so a `--har` file is written (Windows: terminated); an instance started outside VS Code is only detached from. The binary comes from `PATH` or `peelingMachine.binaryPath`.
+- The **Exchanges** view lists the newest exchanges live, filtered on the server with the GUI's query syntax; a row opens as a read-only document (headers, decoded bodies, stream messages) and replays from its context menu.
+- **Open GUI in Browser** opens the GUI with the view's filter. The GUI is not embedded in a VS Code tab: a tab is a cross-site iframe, where the API's session cookie is neither set nor sent, and the extension never hands the token to a page.
+- **Routing**, off by default: `peelingMachine.routeDebugSessions` adds the variables of `peeling-machine env --shell json` to every `launch` debug configuration (merged into `env`, the configuration's own values kept, `NO_PROXY` entries merged; `"peelingMachine": false` opts one out), `peelingMachine.routeTerminals` to new integrated terminals. Both stop when the instance stops.
+- **Copy Proxy Environment Variables…** and **Open CA Certificate** for everything outside VS Code.
+- The extension reads the API token from the instance's token file for each request and sends it only to a loopback API, after the instance has proved that it holds the CA's private key. Settings that pick the binary, its arguments or an instance are machine-scoped, so a workspace cannot set them. Details in [`vscode/README.md`](vscode/README.md).
 
 ## Toolbox, diff and shortcut buttons
 
@@ -399,7 +493,7 @@ Peeling Machine's root CA is an **attack primitive**. Any device that trusts it 
 Before you install the CA, understand:
 
 - **Install only on devices you own.** Installing this CA on a machine you don't own is indistinguishable from an attacker planting a MITM certificate.
-- **Uninstall when finished.** Treat the CA like a debug-only backstage pass, not a permanent trust anchor. The private key lives in `~/.peeling-machine/ca.key` — anyone with access to that file and to your machine's network can decrypt TLS from any device that trusts the CA.
+- **Uninstall when finished.** Treat the CA like a debug-only backstage pass, not a permanent trust anchor. The private key lives in `~/.peeling-machine/ca.key` — anyone with access to that file and to your machine's network can decrypt TLS from any device that trusts the CA. On start, a `ca.key` or `api-token` readable by others is tightened to `0600` and the CA directory to `0700`; a `ca.key` that doesn't belong to `ca.crt` is refused (delete both to generate a new root CA, then install the new `ca.crt`).
 - **The capture database is decrypted traffic.** With `--store=sqlite`, every captured request and response (bodies up to `--body-cap`, cookies and `Authorization` headers included) is written in the clear to `~/.peeling-machine/captures.db` and kept until retention removes it (a week by default). The file (and its `-wal` / `-shm` companions) is created `0600` and a directory it creates `0700`; an existing directory such as `/tmp` is left as it is, so keep `--store-path` in a private one. Delete the file (or press **Clear**) when you are done, and don't put it in synced or backed-up folders you don't control.
 - **The GUI enforces this with a two-checkbox interstitial** before the browser download; the `ca export` CLI prints a `WARN:` banner on stderr. `/api/ca` itself stays an unauthenticated raw PEM so scripted flows like `curl --cacert "$(peeling-machine ca export)" ...` keep working — the friction lives in the UX, not the endpoint.
 
@@ -408,7 +502,7 @@ Before you install the CA, understand:
 The API serves decrypted traffic, so it is locked down:
 
 - **Loopback by default.** `--proxy-addr` / `--api-addr` default to `127.0.0.1`. Other interfaces are an explicit opt-in that prints a `WARN:` (see [Phones and other devices](#phones-and-other-devices-lan-opt-in)).
-- **API token.** Generated on first run in `~/.peeling-machine/api-token` (mode `0600`) and required on `/api/*`, except `/api/ca` and `/api/health`. Scripts send `Authorization: Bearer $(peeling-machine api token)`. The GUI never sees the token: when a browser on the same machine opens a page, it gets an `HttpOnly`, `SameSite=Strict` session cookie holding a separate random secret that lives only as long as the server process. Other devices trade the token for that cookie by opening the token link once (again after each restart). Delete the file to rotate the token.
+- **API token.** Generated on first run in `~/.peeling-machine/api-token` (mode `0600`) and required on `/api/*`, except `/api/ca` and `/api/health` (outside `/api`, the phone's pairing page `/setup` is public too). Scripts send `Authorization: Bearer $(peeling-machine api token)`. The GUI never sees the token: when a browser on the same machine opens a page, it gets an `HttpOnly`, `SameSite=Strict` session cookie holding a separate random secret that lives only as long as the server process. Other devices trade the token for that cookie by opening the token link once (again after each restart). Delete the file to rotate the token.
 - **DNS-rebinding protection.** The API port only answers `Host` headers that are `localhost`, an IP address, or the `--api-addr` host.
 - **CORS.** Only exact `localhost` / `127.0.0.1` / `[::1]` origins, without credentials. `http://localhost.evil.com` doesn't match.
 - **CSRF.** The cookie only counts on same-origin requests (`Sec-Fetch-Site` / `Origin`), so a page on another `localhost` port can't act through it. The Vite dev proxy adds the token only to same-origin requests from this machine, so `vite --host` doesn't hand it to the LAN.
@@ -434,7 +528,7 @@ The contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 
 | Method | Path | Token | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/api/exchanges?limit=100` | yes | newest-first list of captured exchanges, with `total`; filter fields (`host`, `method`, `status` list, `status_min`/`max`, `path_contains`, `content_type`, `state`, `has_body`, `errored_only`, `since`/`until`/`last_seconds`, `query`) search on the server, `before_id` / `after_id` page, `bodies=0` leaves bodies out (with their sizes) |
+| `GET` | `/api/exchanges?limit=100` | yes | newest-first list of captured exchanges, with `total`; filter fields (`host`, `method`, `status` list, `status_min`/`max`, `path_contains`, `content_type`, `kind`, `state`, `has_body`, `errored_only`, `since`/`until`/`last_seconds`, `query`) search on the server, `before_id` / `after_id` page, `bodies=0` leaves bodies out (with their sizes) |
 | `GET` | `/api/exchanges/{id}` | yes | full detail for one exchange; `?decode=1` adds bodies with `Content-Encoding` undone |
 | `DELETE` | `/api/exchanges` | yes | clear every capture (the SQLite database too, with `--store=sqlite`) |
 | `POST` | `/api/exchanges/{id}/replay` | yes | re-send a captured request; returns the new exchange (`replay_of` set) |
@@ -447,8 +541,10 @@ The contract is frozen in [`docs/api.md`](docs/api.md). Key endpoints:
 | `GET` | `/api/export.har` | yes | the matching exchanges as a HAR 1.2 file (same filter and paging parameters as `/api/exchanges`), streamed |
 | `POST` | `/api/import.har` | yes | add a HAR file's entries as new exchanges marked `imported` |
 | `GET` | `/api/stream` | yes | Server-Sent Events — one event per finished exchange; `?live=1` adds `exchange_started` / `exchange_updated` |
-| `GET` | `/api/ca` | no | download the root CA as PEM |
+| `GET` | `/api/ca` | no | download the root CA as PEM (`application/x-x509-ca-cert`, for phones too) |
 | `GET` | `/api/health` | no | liveness probe |
+| `GET` | `/pair` | as the GUI | pairing page for this computer: QR code, proxy address, CA fingerprint, steps (HTML) |
+| `GET` | `/setup` | no | the phone's page the QR code opens: CA download, fingerprint, steps (HTML) |
 
 ```bash
 # Follow new traffic live:
@@ -470,7 +566,7 @@ Two listeners, one process:
 Layout:
 
 ```
-cmd/peeling-machine   CLI entrypoint, wires everything together
+cmd/peeling-machine   CLI entrypoint, wires everything together; record, env, the instance lifecycle (free ports, HAR on exit)
 internal/ca           root CA generate-or-load + on-demand leaf certs
 internal/proxy        HTTP + HTTPS MITM proxy, SOCKS5, tunnel routing, raw TCP / UDP / WebSocket capture, TLS passthrough, breakpoint + rewrite pause points
 internal/breakpoint   breakpoint rules and the hold queue (release / edit / abort / ordered release)
@@ -481,11 +577,16 @@ internal/capture      Store interface: in-memory ring or SQLite, search, fanout 
 internal/api          REST + SSE server for the GUI, HAR export / import; also serves the embedded SPA
 internal/har          HAR 1.2 types, exchange <-> entry conversion, streaming writer, structure check
 internal/mcp          MCP server (`peeling-machine mcp`), a client of the API; write tools behind --mcp-allow-write
+internal/proxyenv     the address file, the proxy / CA variables for each shell, the CA bundle (record, env, VS Code)
 internal/config       flag defaults
 web/                  Vite + React + TypeScript GUI; web/dist is //go:embed-ed
+vscode/               VS Code extension (TypeScript, its own pnpm project): start / attach, exchanges view, replay, debug + terminal routing
 docs/api.md           frozen GUI contract
 docs/mcp.md           MCP server setup and tool reference
 docs/rewrites.md      rewrite rules schema and semantics
+docs/proxies.md       per-host upstream rules schema (--proxies-config)
+docs/ci.md            headless / CI use: record, env, the container image
+Dockerfile            multi-stage build of a minimal, non-root image
 docs/plan.md          build plan / roadmap
 CLAUDE.md             architecture notes & invariants for future work
 ```
@@ -502,9 +603,13 @@ go vet ./...
 cd web && pnpm run dev
 
 cd web && pnpm test                                    # GUI unit tests (Vitest)
+
+cd vscode && pnpm install && pnpm test                 # VS Code extension: type-check + unit tests (Vitest)
+cd vscode && pnpm run test:integration                 # ...in VS Code against a freshly built binary (opens a window)
+cd vscode && pnpm run package                          # peeling-machine.vsix
 ```
 
-The Vite dev server proxies `/api/*` (REST + SSE) to `127.0.0.1:9090` and adds the API token from `~/.peeling-machine/api-token` as a bearer header, so you run the Go binary and `pnpm run dev` side by side with nothing to paste. If you run Go with a non-default `--ca-dir` or `--api-addr`, set `PEELING_MACHINE_CA_DIR` / `PEELING_MACHINE_API_URL` (e.g. `http://127.0.0.1:19090`) for Vite. For production, `pnpm run build` writes `web/dist`, which the Go binary picks up on its next `go build`. Restore the placeholder with `git checkout web/dist/index.html` before committing.
+The Vite dev server proxies `/api/*` (REST + SSE) to `127.0.0.1:9090` and adds the API token from `~/.peeling-machine/api-token` as a bearer header, so you run the Go binary and `pnpm run dev` side by side with nothing to paste. If you run Go with a non-default `--ca-dir` or `--api-addr`, set `PEELING_MACHINE_CA_DIR` / `PEELING_MACHINE_API_URL` (e.g. `http://127.0.0.1:19090`) for Vite. Only Vite and `peeling-machine mcp` read these variables; the binary's other commands take `--ca-dir` / `--api-addr`. For production, `pnpm run build` writes `web/dist`, which the Go binary picks up on its next `go build`. Restore the placeholder with `git checkout web/dist/index.html` before committing.
 
 ## License
 

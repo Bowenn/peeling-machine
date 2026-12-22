@@ -195,6 +195,7 @@ func (s *Server) rawTunnel(ctx context.Context, client net.Conn, authority strin
 	}
 	s.Store.OpenStream(ex, capture.KindTCP)
 	s.pipe(ex, client, up, !info.Passthrough)
+	s.recordCut(trackedFrom(ctx), ex)
 	s.Store.Finish(ex)
 }
 

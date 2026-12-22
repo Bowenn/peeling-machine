@@ -58,6 +58,15 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      // The pairing pages (B5) are served by Go. /pair follows the GUI rule
+      // (free from this machine only): Go sees Vite's loopback address, so
+      // other machines (`vite --host`) get a 404 here instead.
+      '^/pair(?:$|\\?)': {
+        target: apiTarget,
+        changeOrigin: false,
+        bypass: (req) => (fromLoopback(req) ? undefined : false),
+      },
+      '^/setup(?:$|\\?)': { target: apiTarget, changeOrigin: false },
       '/api': {
         target: apiTarget,
         changeOrigin: false,
@@ -75,11 +84,13 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         // React in its own chunk keeps the app chunk under Vite's 500 kB
         // warning, and it changes far less often than the app.
-        manualChunks: { react: ['react', 'react-dom', 'react-dom/client'] },
+        codeSplitting: {
+          groups: [{ name: 'react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ }],
+        },
       },
     },
   },

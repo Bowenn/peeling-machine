@@ -20,6 +20,7 @@ import (
 	"syscall"
 
 	"github.com/bowen/peeling-machine/internal/capture"
+	"github.com/bowen/peeling-machine/internal/decode"
 )
 
 // Exchange is the API's Exchange object (docs/api.md, "Data model").
@@ -31,6 +32,9 @@ type Detail struct {
 	Exchange
 	ReqDecoded  *capture.DecodedBody `json:"req_decoded,omitempty"`
 	RespDecoded *capture.DecodedBody `json:"resp_decoded,omitempty"`
+	// Decoded is a tcp exchange's frames, decoded by the instance's
+	// protocol decoders (docs/protocols.md); nil when none matched.
+	Decoded *decode.Result `json:"decoded,omitempty"`
 }
 
 // Event is one frame of GET /api/stream?live=1.
