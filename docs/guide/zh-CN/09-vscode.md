@@ -1,10 +1,10 @@
 # VS Code
 
-<!-- i18n-source: docs/guide/en/09-vscode.md sha256:62e76291bfe4 -->
+<!-- i18n-source: docs/guide/en/09-vscode.md sha256:21bed7bda650 -->
 > [!NOTE]
-> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/09-vscode.md](../en/09-vscode.md)（版本 `62e76291bfe4`，2026-12-21）。
+> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/09-vscode.md](../en/09-vscode.md)（版本 `21bed7bda650`，2026-12-21）。
 
-适用于 VS Code 的 Peeling Machine 扩展可以启动一个实例或连接到正在运行的实例，在它自己的视图中列出并筛选请求，打开并重放请求，在浏览器中打开 GUI，还可以让调试会话和新终端经由代理并信任 CA。它自己的参考文档（包括每个设置和安全细节）见 [`vscode/README.md`](../../../vscode/README.md)。
+适用于 VS Code 的 Peeling Machine 扩展可以启动一个实例或连接到正在运行的实例，在它自己的视图中列出并筛选请求，打开并重放请求，在浏览器中打开 GUI，还可以让调试会话和新终端经由代理并信任 CA。它自己的参考文档（包括每个设置和安全细节）见 [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md)。
 
 ## 安装
 
@@ -57,7 +57,7 @@ code --install-extension peeling-machine.vsix
 - 只连接 loopback 实例，除非设置了 `peelingMachine.allowNonLoopback`。
 - 选择二进制文件、其参数或实例的设置是机器范围的，因此工作区的 `.vscode/settings.json` 无法设置它们：打开一个仓库不会让扩展运行某个程序或把 token 发送到别处。
 
-在与其他用户共享的机器上，请阅读 [`vscode/README.md`](../../../vscode/README.md#start-attach-stop) 中的说明。
+在与其他用户共享的机器上，请阅读 [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md#start-attach-stop) 中的说明。
 
 ## 语言
 

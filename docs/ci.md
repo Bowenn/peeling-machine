@@ -241,7 +241,7 @@ proxy's own ports are refused either way.
 
 ## Container image
 
-The [`Dockerfile`](../Dockerfile) builds the GUI with pnpm, the binary with
+The [`Dockerfile`](https://github.com/Bowenn/peeling-machine/blob/master/Dockerfile) builds the GUI with pnpm, the binary with
 `CGO_ENABLED=0`, and copies it into `gcr.io/distroless/static-debian12:nonroot`
 (no shell, user `65532`). Build it yourself; no image is published.
 
@@ -328,6 +328,8 @@ Service containers take no arguments, so the image's default command applies.
 The job runs on the runner (not in a container) and reaches the service on
 `localhost`.
 
+<!-- {% raw %} -->
+
 ```yaml
 jobs:
   test:
@@ -361,6 +363,8 @@ jobs:
         if: always()
         with: { name: traffic, path: traffic.har }
 ```
+
+<!-- {% endraw %} -->
 
 Stop the container in a step of your own, as above: the runner's own clean-up
 at the end of the job comes after your last step (too late to upload the
