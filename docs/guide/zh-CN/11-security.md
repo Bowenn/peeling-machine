@@ -1,8 +1,8 @@
 # 安全与故障排除
 
-<!-- i18n-source: docs/guide/en/11-security.md sha256:fd639edbbea9 -->
+<!-- i18n-source: docs/guide/en/11-security.md sha256:3aa88b07e3a7 -->
 > [!NOTE]
-> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/11-security.md](../en/11-security.md)（版本 `fd639edbbea9`，2026-12-21）。
+> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/11-security.md](../en/11-security.md)（版本 `3aa88b07e3a7`，2026-12-21）。
 
 Peeling Machine 会解密流量，因此它创建的东西（根 CA、API token、捕获数据库）都是敏感的。本章说明每一项允许做什么、API 如何被锁定、把它开放到你的网络会暴露什么，以及如何解决人们最常遇到的问题。
 
@@ -18,7 +18,7 @@ Peeling Machine 的根 CA 是一种**攻击原语**。任何信任它的设备�
 ## 保存流量的文件
 
 - **捕获数据库就是解密后的流量。** 使用 `--store=sqlite` 时，每个捕获的请求和响应（body 最多到 `--body-cap`，包括 cookie 和 `Authorization` header）都会以明文写入 `~/.peeling-machine/captures.db`，并一直保留到被保留策略删除（默认一周）。该文件（及其 `-wal` / `-shm` 附属文件）以 `0600` 创建，它创建的文件夹为 `0700`；已有的文件夹（例如 `/tmp`）保持原样，因此请把 `--store-path` 放在私有文件夹中。用完后删除该文件（或按 **清空**），也不要把它放在你无法控制的同步或备份文件夹中。它没有加密。
-- **HAR 文件**（`--har`、**⤓ HAR**）包含同样的解密后流量。`--har` 以 `0600` 写入它们。
+- **HAR 文件**（`--har`、**⤓ HAR**）包含同样的解密后流量。`--har` 以 `0600` 写入它们；Windows 上没有这种权限模式，文件会继承所写入文件夹的权限，因此请把它放在只有你能读取的文件夹里（你的用户目录就是）。
 - **临时 CA 目录**（`--ephemeral-ca`：系统临时文件夹中的 `peeling-machine-ca-*`，`0700`）保存着该实例的 CA 私钥和 API token。它会在退出时删除；如果进程被直接杀死（`kill -9`；在 Windows 上为 `Stop-Process`、`taskkill /F` 或任务管理器），下一个启动的实例会删除它。没有 `owner.lock` 文件的目录不会被动，只会记录一行日志说明它的名字。
 
 ## API 访问

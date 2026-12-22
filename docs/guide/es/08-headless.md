@@ -1,8 +1,8 @@
 # Uso en CI y sin interfaz (headless)
 
-<!-- i18n-source: docs/guide/en/08-headless.md sha256:fe7e47612692 -->
+<!-- i18n-source: docs/guide/en/08-headless.md sha256:413ce59dc707 -->
 > [!NOTE]
-> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/08-headless.md](../en/08-headless.md) (versión `fe7e47612692`, 2026-12-21).
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/08-headless.md](../en/08-headless.md) (versión `413ce59dc707`, 2026-12-21).
 
 Peeling Machine también funciona sin la GUI: envuelve un comando de pruebas y conserva un archivo HAR de su tráfico, ejecuta una instancia de larga duración en puertos libres dentro de un job de CI, imprime las variables del proxy para cualquier shell, construye una imagen de contenedor o automatiza la API con scripts. La referencia completa (señales, orden de apagado, el archivo de direcciones, cada variable, los runtimes que necesitan más, ejemplos de GitHub Actions) está en [`docs/ci.md`](../../ci.md).
 
@@ -30,7 +30,7 @@ Todo lo que acepta `run` funciona también con `record` (`--store=sqlite --store
 
 | Opción | Predeterminado | Propósito |
 | --- | --- | --- |
-| `--har` | *(ninguno)* | escribir los intercambios HTTP y WebSocket en este archivo HAR cuando el comando termina (`0600`, nunca un archivo a medias) |
+| `--har` | *(ninguno)* | escribir los intercambios HTTP y WebSocket en este archivo HAR cuando el comando termina (`0600`, en Windows los permisos de la carpeta; nunca un archivo a medias) |
 | `--ephemeral-ca` | desactivado | una CA y un token de API nuevos en un directorio temporal, que se elimina al salir. Con `--store=sqlite`, indica también `--store-path` |
 | `--addr-file` | *(ninguno)* | escribir las direcciones enlazadas como JSON en cuanto escucha; se elimina al salir |
 | `--no-api` | desactivado | sin API (ni GUI) mientras se ejecuta el comando |
@@ -63,7 +63,7 @@ eval "$(peeling-machine env --addr-file pm.json)"   # route this shell through i
 kill -TERM %1                                       # finishes in-flight requests, writes traffic.har
 ```
 
-- El puerto `0` elige un puerto libre. El **archivo de direcciones** (`--addr-file`) indica qué puertos se eligieron, con las URL, las rutas de la CA y el id del proceso; nunca el token. `--addr-file -` lo imprime en su lugar como una línea JSON en stdout. Su formato: [`docs/ci.md`](../../ci.md#the-address-file).
+- El puerto `0` elige un puerto libre. El **archivo de direcciones** (`--addr-file`) indica qué puertos se eligieron, con las URL, las rutas de la CA y el id del proceso; nunca el token. `--addr-file -` lo imprime en su lugar como una línea JSON en stdout. Su formato: [`docs/ci.md`](../../ci.md#the-address-file). Una instancia terminada a la fuerza no puede borrar el archivo, así que puede describir una instancia que ya no existe: antes de fiarte de él, comprueba que su `pid` sigue en ejecución, o deja que `peeling-machine env --addr-file` se conecte al proxy por ti. El siguiente arranque con el mismo `--addr-file` lo reemplaza.
 - Con `SIGTERM` / `SIGINT`, las solicitudes en curso terminan (hasta 5 s), los túneles inactivos se cierran, los flujos abiertos se cortan y se registran como cortados (`cut: the proxy shut down`); luego se escribe el HAR, se imprime el resumen y se cierra el almacén. El archivo de direcciones y un directorio de CA efímera se eliminan al final.
 
 ### Detenerse en Windows

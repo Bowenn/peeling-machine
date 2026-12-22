@@ -1,8 +1,8 @@
 # CI 和无界面使用
 
-<!-- i18n-source: docs/guide/en/08-headless.md sha256:fe7e47612692 -->
+<!-- i18n-source: docs/guide/en/08-headless.md sha256:413ce59dc707 -->
 > [!NOTE]
-> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/08-headless.md](../en/08-headless.md)（版本 `fe7e47612692`，2026-12-21）。
+> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/08-headless.md](../en/08-headless.md)（版本 `413ce59dc707`，2026-12-21）。
 
 Peeling Machine 也可以不带 GUI 运行：包装一条测试命令并保留其流量的 HAR 文件，在 CI 任务中于空闲端口上运行一个长期实例，为任意 shell 输出代理变量，构建容器镜像，或通过脚本调用 API。完整参考（信号、关闭顺序、地址文件、每个变量、需要额外设置的运行时、GitHub Actions 示例）见 [`docs/ci.md`](../../ci.md)。
 
@@ -30,7 +30,7 @@ peeling-machine: 12 exchanges (10 2xx, 1 4xx, 1 failed, 2 tcp); HAR out.har (11 
 
 | 参数 | 默认值 | 用途 |
 | --- | --- | --- |
-| `--har` | *（无）* | 命令退出时把 HTTP 和 WebSocket 请求写入这个 HAR 文件（`0600`，绝不会只写一半） |
+| `--har` | *（无）* | 命令退出时把 HTTP 和 WebSocket 请求写入这个 HAR 文件（`0600`，在 Windows 上为所在文件夹的权限；绝不会只写一半） |
 | `--ephemeral-ca` | 关 | 在临时目录中生成新的 CA 和 API token，退出时删除。与 `--store=sqlite` 一起使用时，也要指定 `--store-path` |
 | `--addr-file` | *（无）* | 开始监听后把绑定的地址以 JSON 写入；退出时删除 |
 | `--no-api` | 关 | 命令运行期间不提供 API（也没有 GUI） |
@@ -63,7 +63,7 @@ eval "$(peeling-machine env --addr-file pm.json)"   # route this shell through i
 kill -TERM %1                                       # finishes in-flight requests, writes traffic.har
 ```
 
-- 端口 `0` 会选择一个空闲端口。**地址文件**（`--addr-file`）说明选中了哪些端口，并包含 URL、CA 路径和进程 id；绝不包含 token。`--addr-file -` 改为在 stdout 上把它输出为一行 JSON。其格式：[`docs/ci.md`](../../ci.md#the-address-file)。
+- 端口 `0` 会选择一个空闲端口。**地址文件**（`--addr-file`）说明选中了哪些端口，并包含 URL、CA 路径和进程 id；绝不包含 token。`--addr-file -` 改为在 stdout 上把它输出为一行 JSON。其格式：[`docs/ci.md`](../../ci.md#the-address-file)。被直接强制结束的实例无法删除这个文件，所以它描述的实例可能已经不在了：信任它之前，先检查其中的 `pid` 是否仍在运行，或者让 `peeling-machine env --addr-file` 替你连一下代理。下次用同一个 `--addr-file` 启动时会替换它。
 - 收到 `SIGTERM` / `SIGINT` 时，进行中的请求会完成（最多 5 秒），空闲的隧道会关闭，打开的流会被切断并记录为已切断（`cut: the proxy shut down`），然后写入 HAR、输出摘要并关闭存储。地址文件和临时 CA 目录最后删除。
 
 ### 在 Windows 上停止

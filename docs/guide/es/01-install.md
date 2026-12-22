@@ -1,8 +1,8 @@
 # Instalación y primera ejecución
 
-<!-- i18n-source: docs/guide/en/01-install.md sha256:7cec14677095 -->
+<!-- i18n-source: docs/guide/en/01-install.md sha256:56b332856a56 -->
 > [!NOTE]
-> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/01-install.md](../en/01-install.md) (versión `7cec14677095`, 2026-12-21).
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/01-install.md](../en/01-install.md) (versión `56b332856a56`, 2026-12-21).
 
 Este capítulo te ayuda a instalar Peeling Machine (descargando una versión publicada o compilándolo desde el código fuente), ejecutarlo y hacer que tu computadora confíe en él: los dos puertos que abre, el certificado raíz (CA) que usa para descifrar HTTPS, cómo confiar en esa CA en cada sistema y navegador, y cómo volver a quitarla. Termina con todos los flags de línea de comandos.
 
@@ -275,7 +275,7 @@ Para empezar de cero con una CA nueva, detén Peeling Machine, elimina `ca.crt` 
 | `--max-udp-associations` | `32` | asociaciones UDP de SOCKS5 simultáneas; las demás se rechazan (`0`: sin límite) |
 | `--rewrites` | *(ninguno)* | archivo JSON de reglas de reescritura ([`docs/rewrites.md`](../../rewrites.md)): se recarga en caliente, las ediciones de la GUI y la API se guardan en él, y se crea al guardar por primera vez. Sin él, las reglas viven solo en memoria |
 | `--protocols` | *(ninguno)* | archivo JSON de decodificadores de protocolo para flujos TCP sin procesar ([`docs/protocols.md`](../../protocols.md)): se recarga en caliente, `PUT /api/protocols` guarda en él, y se crea al guardar por primera vez. Sin él, los decodificadores viven solo en memoria |
-| `--har` | *(ninguno)* | al salir (`SIGTERM` / `SIGINT`; en Windows, `Ctrl+C` o cerrar la consola), escribe en este archivo HAR los intercambios HTTP y WebSocket capturados; `0600`. Consulta [Uso en CI y sin interfaz (headless)](08-headless.md) |
+| `--har` | *(ninguno)* | al salir (`SIGTERM` / `SIGINT`; en Windows, `Ctrl+C` o cerrar la consola), escribe en este archivo HAR los intercambios HTTP y WebSocket capturados; `0600` (en Windows hereda los permisos de la carpeta). Consulta [Uso en CI y sin interfaz (headless)](08-headless.md) |
 | `--addr-file` | *(ninguno)* | una vez escuchando, escribe las direcciones vinculadas y las rutas de la CA como JSON (`-`: una línea en stdout); se elimina al salir. Útil con el puerto `0` |
 | `--ephemeral-ca` | desactivado | una CA y un token de API nuevos en un directorio temporal, que se elimina al salir (o, tras una terminación forzada, cuando se inicia la siguiente instancia), en lugar de `--ca-dir` |
 | `--summary` | desactivado | al salir, imprime en stderr los conteos por estado |

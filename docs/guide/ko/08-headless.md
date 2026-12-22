@@ -1,8 +1,8 @@
 # CI와 헤드리스 사용
 
-<!-- i18n-source: docs/guide/en/08-headless.md sha256:fe7e47612692 -->
+<!-- i18n-source: docs/guide/en/08-headless.md sha256:413ce59dc707 -->
 > [!NOTE]
-> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/08-headless.md](../en/08-headless.md) (버전 `fe7e47612692`, 2026-12-21).
+> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/08-headless.md](../en/08-headless.md) (버전 `413ce59dc707`, 2026-12-21).
 
 Peeling Machine은 GUI 없이도 실행됩니다. 테스트 명령을 감싸서 그 트래픽을 HAR 파일로 남기거나, CI 작업에서 비어 있는 포트로 오래 실행되는 인스턴스를 띄우거나, 어떤 셸에서든 프록시 변수를 출력하거나, 컨테이너 이미지를 빌드하거나, API를 스크립트로 다룰 수 있습니다. 전체 레퍼런스(시그널, 종료 순서, 주소 파일, 모든 변수, 추가 설정이 필요한 런타임, GitHub Actions 예제)는 [`docs/ci.md`](../../ci.md)에 있습니다.
 
@@ -30,7 +30,7 @@ peeling-machine: 12 exchanges (10 2xx, 1 4xx, 1 failed, 2 tcp); HAR out.har (11 
 
 | 플래그 | 기본값 | 용도 |
 | --- | --- | --- |
-| `--har` | *(없음)* | 명령이 종료될 때 HTTP와 WebSocket 요청을 이 HAR 파일에 기록(`0600`, 절반만 쓰인 파일은 남기지 않음) |
+| `--har` | *(없음)* | 명령이 종료될 때 HTTP와 WebSocket 요청을 이 HAR 파일에 기록(`0600`, Windows에서는 폴더의 권한. 절반만 쓰인 파일은 남기지 않음) |
 | `--ephemeral-ca` | 꺼짐 | 임시 디렉터리에 새 CA와 API token을 만들고 종료 시 삭제. `--store=sqlite`와 함께 쓰면 `--store-path`도 지정 |
 | `--addr-file` | *(없음)* | 리스닝을 시작하면 바인딩된 주소를 JSON으로 기록. 종료 시 삭제 |
 | `--no-api` | 꺼짐 | 명령이 실행되는 동안 API(와 GUI)를 띄우지 않음 |
@@ -63,7 +63,7 @@ eval "$(peeling-machine env --addr-file pm.json)"   # route this shell through i
 kill -TERM %1                                       # finishes in-flight requests, writes traffic.har
 ```
 
-- 포트 `0`은 비어 있는 포트를 고릅니다. **주소 파일**(`--addr-file`)은 어떤 포트가 선택되었는지를 URL, CA 경로, 프로세스 id와 함께 알려 줍니다. token은 절대 들어가지 않습니다. `--addr-file -`는 대신 stdout에 JSON 한 줄로 출력합니다. 형식: [`docs/ci.md`](../../ci.md#the-address-file).
+- 포트 `0`은 비어 있는 포트를 고릅니다. **주소 파일**(`--addr-file`)은 어떤 포트가 선택되었는지를 URL, CA 경로, 프로세스 id와 함께 알려 줍니다. token은 절대 들어가지 않습니다. `--addr-file -`는 대신 stdout에 JSON 한 줄로 출력합니다. 형식: [`docs/ci.md`](../../ci.md#the-address-file). 강제로 종료된 인스턴스는 이 파일을 지우지 못하므로, 파일이 이미 없는 인스턴스를 가리킬 수 있습니다. 믿기 전에 그 `pid`가 아직 실행 중인지 확인하거나, `peeling-machine env --addr-file`로 프록시에 연결되는지 확인하세요. 같은 `--addr-file`로 다음에 시작하면 파일이 교체됩니다.
 - `SIGTERM` / `SIGINT`를 받으면 진행 중인 요청은 끝까지 처리되고(최대 5초), 유휴 터널은 닫히고, 열린 스트림은 끊기며 끊긴 것으로 기록됩니다(`cut: the proxy shut down`). 그다음 HAR이 기록되고, 요약이 출력되고, 저장소가 닫힙니다. 주소 파일과 임시 CA 디렉터리는 마지막에 삭제됩니다.
 
 ### Windows에서 중지하기

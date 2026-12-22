@@ -26,7 +26,7 @@ Everything `run` takes works with `record` too (`--store=sqlite --store-path …
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
-| `--har` | *(none)* | write the HTTP and WebSocket exchanges to this HAR file when the command exits (`0600`, never half a file) |
+| `--har` | *(none)* | write the HTTP and WebSocket exchanges to this HAR file when the command exits (`0600`, on Windows the folder's permissions; never half a file) |
 | `--ephemeral-ca` | off | a new CA and API token in a temporary directory, removed on exit. With `--store=sqlite`, give `--store-path` too |
 | `--addr-file` | *(none)* | write the bound addresses as JSON once listening; removed on exit |
 | `--no-api` | off | no API (and no GUI) while the command runs |
@@ -59,7 +59,7 @@ eval "$(peeling-machine env --addr-file pm.json)"   # route this shell through i
 kill -TERM %1                                       # finishes in-flight requests, writes traffic.har
 ```
 
-- Port `0` picks a free port. The **address file** (`--addr-file`) says which ports were chosen, with the URLs, the CA paths and the process id; never the token. `--addr-file -` prints it as one JSON line on stdout instead. Its format: [`docs/ci.md`](../../ci.md#the-address-file).
+- Port `0` picks a free port. The **address file** (`--addr-file`) says which ports were chosen, with the URLs, the CA paths and the process id; never the token. `--addr-file -` prints it as one JSON line on stdout instead. Its format: [`docs/ci.md`](../../ci.md#the-address-file). An instance that was killed outright can't remove the file, so it may describe an instance that is gone: check that its `pid` still runs, or let `peeling-machine env --addr-file` dial the proxy for you, before trusting it. The next start with the same `--addr-file` replaces it.
 - On `SIGTERM` / `SIGINT`, requests in flight finish (up to 5 s), idle tunnels close, open streams are cut and recorded as cut (`cut: the proxy shut down`), then the HAR is written, the summary printed and the store closed. The address file and an ephemeral CA directory are removed last.
 
 ### Stopping on Windows

@@ -14,7 +14,7 @@ Peeling Machine's root CA is an **attack primitive**. Any device that trusts it 
 ## Files that hold traffic
 
 - **The capture database is decrypted traffic.** With `--store=sqlite`, every captured request and response (bodies up to `--body-cap`, cookies and `Authorization` headers included) is written in the clear to `~/.peeling-machine/captures.db` and kept until retention removes it (a week by default). The file (and its `-wal` / `-shm` companions) is created `0600`, and a folder it creates `0700`; an existing folder such as `/tmp` is left as it is, so keep `--store-path` in a private one. Delete the file (or press **Clear**) when you are done, and don't put it in synced or backed-up folders you don't control. It is not encrypted.
-- **HAR files** (`--har`, **⤓ HAR**) hold the same decrypted traffic. `--har` writes them `0600`.
+- **HAR files** (`--har`, **⤓ HAR**) hold the same decrypted traffic. `--har` writes them `0600`; on Windows, where that mode doesn't exist, the file inherits the permissions of the folder it is written to, so keep it in a folder only you can read (your user profile is).
 - **An ephemeral CA directory** (`--ephemeral-ca`: `peeling-machine-ca-*` in the system's temporary folder, `0700`) holds that instance's CA key and API token. It is removed on exit; when the process was killed outright (`kill -9`; on Windows `Stop-Process`, `taskkill /F` or Task Manager), the next instance to start removes it. A directory without an `owner.lock` file is left alone with a log line naming it.
 
 ## API access

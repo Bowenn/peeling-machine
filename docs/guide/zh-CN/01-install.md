@@ -1,8 +1,8 @@
 # 安装与首次运行
 
-<!-- i18n-source: docs/guide/en/01-install.md sha256:7cec14677095 -->
+<!-- i18n-source: docs/guide/en/01-install.md sha256:56b332856a56 -->
 > [!NOTE]
-> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/01-install.md](../en/01-install.md)（版本 `7cec14677095`，2026-12-21）。
+> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/01-install.md](../en/01-install.md)（版本 `56b332856a56`，2026-12-21）。
 
 本章介绍如何安装（下载发布版本，或从源码构建）、运行 Peeling Machine 并让你的电脑信任它：它打开的两个端口、它用来解密 HTTPS 的根证书（CA）、如何在各个系统和浏览器上信任这个 CA，以及如何再将其移除。本章最后列出所有命令行参数。
 
@@ -275,7 +275,7 @@ Firefox 在每个系统上都有自己的证书存储：设置 → 隐私与安�
 | `--max-udp-associations` | `32` | 同时存在的 SOCKS5 UDP 关联数；超出的会被拒绝（`0`：不限） |
 | `--rewrites` | *（无）* | JSON 重写规则文件（[`docs/rewrites.md`](../../rewrites.md)）：热重载，GUI 和 API 的修改会保存到其中，首次保存时创建。不指定时，规则只保存在内存中 |
 | `--protocols` | *（无）* | 用于原始 TCP 流的 JSON 协议解码器文件（[`docs/protocols.md`](../../protocols.md)）：热重载，`PUT /api/protocols` 会保存到其中，首次保存时创建。不指定时，解码器只保存在内存中 |
-| `--har` | *（无）* | 退出时（`SIGTERM` / `SIGINT`；在 Windows 上为 `Ctrl+C` 或关闭控制台）将捕获的 HTTP 和 WebSocket 请求写入此 HAR 文件；`0600`。见 [CI 和无界面使用](08-headless.md) |
+| `--har` | *（无）* | 退出时（`SIGTERM` / `SIGINT`；在 Windows 上为 `Ctrl+C` 或关闭控制台）将捕获的 HTTP 和 WebSocket 请求写入此 HAR 文件；`0600`（在 Windows 上继承所在文件夹的权限）。见 [CI 和无界面使用](08-headless.md) |
 | `--addr-file` | *（无）* | 开始监听后，以 JSON 写入绑定的地址和 CA 路径（`-`：在 stdout 上输出一行）；退出时删除。与端口 `0` 搭配使用很方便 |
 | `--ephemeral-ca` | 关 | 在临时目录中使用新的 CA 和 API token，退出时删除（或者在被强制结束后，于下一个实例启动时删除），代替 `--ca-dir` |
 | `--summary` | 关 | 退出时在 stderr 上打印按状态统计的数量 |

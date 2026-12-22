@@ -1,8 +1,8 @@
 # CI とヘッドレスでの利用
 
-<!-- i18n-source: docs/guide/en/08-headless.md sha256:fe7e47612692 -->
+<!-- i18n-source: docs/guide/en/08-headless.md sha256:413ce59dc707 -->
 > [!NOTE]
-> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/08-headless.md](../en/08-headless.md)（バージョン `fe7e47612692`、2026-12-21）。
+> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/08-headless.md](../en/08-headless.md)（バージョン `413ce59dc707`、2026-12-21）。
 
 Peeling Machine は GUI なしでも動きます。テストコマンドをラップしてそのトラフィックを HAR ファイルに残す、CI ジョブで空いているポートに長時間動くインスタンスを立てる、任意のシェル向けにプロキシの変数を出力する、コンテナイメージをビルドする、API をスクリプトから操作する、といった使い方ができます。完全なリファレンス（シグナル、シャットダウンの順序、アドレスファイル、すべての変数、追加の設定が必要なランタイム、GitHub Actions の例）は [`docs/ci.md`](../../ci.md) にあります。
 
@@ -30,7 +30,7 @@ peeling-machine: 12 exchanges (10 2xx, 1 4xx, 1 failed, 2 tcp); HAR out.har (11 
 
 | フラグ | 既定値 | 用途 |
 | --- | --- | --- |
-| `--har` | *（なし）* | コマンドの終了時に HTTP と WebSocket の通信をこの HAR ファイルに書き出す（`0600`、中途半端なファイルは決して残さない） |
+| `--har` | *（なし）* | コマンドの終了時に HTTP と WebSocket の通信をこの HAR ファイルに書き出す（`0600`、Windows ではフォルダーのアクセス許可。中途半端なファイルは決して残さない） |
 | `--ephemeral-ca` | オフ | 一時ディレクトリに新しい CA と API token を作り、終了時に削除する。`--store=sqlite` と併用する場合は `--store-path` も指定する |
 | `--addr-file` | *（なし）* | 待ち受けを開始したら、バインドしたアドレスを JSON で書き出す。終了時に削除される |
 | `--no-api` | オフ | コマンドの実行中、API（および GUI）を提供しない |
@@ -63,7 +63,7 @@ eval "$(peeling-machine env --addr-file pm.json)"   # route this shell through i
 kill -TERM %1                                       # finishes in-flight requests, writes traffic.har
 ```
 
-- ポート `0` は空いているポートを選びます。**アドレスファイル**（`--addr-file`）には、選ばれたポートが URL、CA のパス、プロセス ID とともに記載されます。token は決して含まれません。`--addr-file -` を指定すると、代わりに stdout に 1 行の JSON として出力します。形式: [`docs/ci.md`](../../ci.md#the-address-file)。
+- ポート `0` は空いているポートを選びます。**アドレスファイル**（`--addr-file`）には、選ばれたポートが URL、CA のパス、プロセス ID とともに記載されます。token は決して含まれません。`--addr-file -` を指定すると、代わりに stdout に 1 行の JSON として出力します。形式: [`docs/ci.md`](../../ci.md#the-address-file)。強制終了されたインスタンスはこのファイルを削除できないため、すでに存在しないインスタンスを指していることがあります。信頼する前に、その `pid` がまだ動いているか確認するか、`peeling-machine env --addr-file` にプロキシへの接続を確かめさせてください。同じ `--addr-file` で次に起動すると、ファイルは置き換えられます。
 - `SIGTERM` / `SIGINT` を受けると、処理中のリクエストは完了し（最大 5 秒）、アイドル状態のトンネルは閉じられ、開いているストリームは切断されて切断として記録され（`cut: the proxy shut down`）、その後 HAR が書き出され、サマリーが出力され、ストアが閉じられます。アドレスファイルと一時 CA のディレクトリは最後に削除されます。
 
 ### Windows での停止

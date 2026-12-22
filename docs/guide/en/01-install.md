@@ -271,7 +271,7 @@ To start over with a new CA, stop Peeling Machine, delete `ca.crt` and `ca.key` 
 | `--max-udp-associations` | `32` | concurrent SOCKS5 UDP associations; more are refused (`0`: no limit) |
 | `--rewrites` | *(none)* | JSON rewrite rules file ([`docs/rewrites.md`](../../rewrites.md)): hot-reloaded, GUI and API edits are saved to it, created on first save. Without it, rules live in memory only |
 | `--protocols` | *(none)* | JSON protocol decoders file for raw TCP streams ([`docs/protocols.md`](../../protocols.md)): hot-reloaded, `PUT /api/protocols` saves to it, created on first save. Without it, decoders live in memory only |
-| `--har` | *(none)* | write the captured HTTP and WebSocket exchanges to this HAR file on exit (`SIGTERM` / `SIGINT`; on Windows `Ctrl+C` or closing the console); `0600`. See [CI and headless use](08-headless.md) |
+| `--har` | *(none)* | write the captured HTTP and WebSocket exchanges to this HAR file on exit (`SIGTERM` / `SIGINT`; on Windows `Ctrl+C` or closing the console); `0600` (on Windows it inherits the folder's permissions). See [CI and headless use](08-headless.md) |
 | `--addr-file` | *(none)* | once listening, write the bound addresses and CA paths as JSON (`-`: one line on stdout); removed on exit. Useful with port `0` |
 | `--ephemeral-ca` | off | a new CA and API token in a temporary directory, removed on exit (or, after a hard kill, when the next instance starts), instead of `--ca-dir` |
 | `--summary` | off | on exit, print counts by status to stderr |

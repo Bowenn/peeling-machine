@@ -40,7 +40,7 @@ Everything `run` takes works here too (`--store=sqlite --store-path …`,
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
-| `--har FILE` | *(none)* | write the HTTP and WebSocket exchanges to this HAR file when the command exits. Created `0600` (a missing directory `0700`), written to a temporary file and renamed, so it is never half a file |
+| `--har FILE` | *(none)* | write the HTTP and WebSocket exchanges to this HAR file when the command exits. Created `0600` (a missing directory `0700`; on Windows the file and the directory inherit the folder's permissions instead), written to a temporary file and renamed, so it is never half a file |
 | `--ephemeral-ca` | off | a new CA and API token in a temporary directory (`0700`), removed on exit, instead of `--ca-dir`. With `--store=sqlite`, give `--store-path` (the default lives in that directory) |
 | `--addr-file FILE` | *(none)* | write the bound addresses as JSON once listening ([format](#the-address-file)); removed on exit |
 | `--no-api` | off | no API (and no GUI) while the command runs |
@@ -133,6 +133,13 @@ On `SIGTERM` or `SIGINT` the instance shuts down in this order:
 Exchanges still open when the HAR is written are in it with
 `"comment": "still <state> when exported"`.
 
+`--addr-file -` prints the addresses as one JSON line on stdout instead of a
+file (the logs are on stderr), for a parent process that reads the instance's
+output. `record` refuses it: stdout belongs to the command.
+
+Free ports (port `0`) work for both ports and every command; the address
+file, or the startup line on stderr, says which ports were chosen.
+
 ### Stopping on Windows
 
 Windows has no `SIGTERM` to send another process. `Ctrl-C` in the
@@ -148,13 +155,6 @@ shuts down as on `SIGTERM`. Data written to stdin is ignored. The flag works
 on every system; with stdin at end of file from the start (`< /dev/null`,
 `NUL`) the instance stops at once. The VS Code extension stops the instances
 it starts on Windows this way.
-
-`--addr-file -` prints the addresses as one JSON line on stdout instead of a
-file (the logs are on stderr), for a parent process that reads the instance's
-output. `record` refuses it: stdout belongs to the command.
-
-Free ports (port `0`) work for both ports and every command; the address
-file, or the startup line on stderr, says which ports were chosen.
 
 ### The address file
 
@@ -179,6 +179,13 @@ names paths, never the token itself.
 `api`, `api_url` and `token_file` are left out with `--no-api`. A wildcard
 listen address (`0.0.0.0`) is written as given in `proxy` / `api`; the URLs
 use `127.0.0.1`. The GUI is at `api_url + "/"`.
+
+An instance killed outright (`SIGKILL`; on Windows `Stop-Process`,
+`taskkill /F`, Task Manager) can't remove its address file, so a file may
+describe an instance that is gone. Before trusting one, check that `pid` is
+still running or dial its `proxy`, as `peeling-machine env` does (it fails
+when nothing listens there). The next instance started with the same
+`--addr-file` replaces the file.
 
 ## The variables
 
