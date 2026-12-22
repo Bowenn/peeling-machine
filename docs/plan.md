@@ -64,7 +64,7 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 16 | ✅ **B5** Phone pairing page | Needs the LAN opt-in from item 0 |
 | 17 | ✅ **B6** Multilingual: English, Simplified Chinese, Japanese, Korean, Spanish; outside languages via `--locales`; user guide | Developers in Asia and Latin America; decided 2026-12-21 |
 | 18 | ✅ **A8** Connection robustness: idle timeouts, UDP association cap, client-gone inside tunnels | Phone pairing (B5) makes LAN use easy, where these gaps matter; scheduled 2026-12-21 |
-| 19 | **C4** Releases: versioned binaries with the GUI built in | Building from source (Go + Node + pnpm) is the only install path; unblocks a Marketplace extension and a published image; scheduled 2026-12-21 |
+| 19 | ✅ **C4** Releases: versioned binaries with the GUI built in | Building from source (Go + Node + pnpm) is the only install path; unblocks a Marketplace extension and a published image; scheduled 2026-12-21 |
 | — | **A7** Packet-level capture | Separate program; unscheduled |
 
 ---
@@ -438,6 +438,8 @@ platform. Today the only install path is building from source.
 - Install docs in the guide (all five languages): download, `PATH`, the
   unsigned-binary first run on macOS (Gatekeeper) and Windows (SmartScreen).
 - First version: `v0.1.0` (the user tags / approves the release).
+- Shipped in PR #41; not yet released: the workflow's first real run is the
+  first tag. It creates a draft, so a failed run publishes nothing.
 - Decide later: Homebrew tap, Scoop, publishing the Docker image to GHCR,
   fixing the module path (`github.com/bowen/…` vs the repo's
   `github.com/Bowenn/…`) so `go install` works, code signing.
@@ -596,3 +598,4 @@ a local, untracked walkthrough in Chinese, excluded from git).
 | B5 — Phone pairing page | PR #28 (`7fa7234`) | `/pair` (server-rendered, same access as the GUI): the LAN opt-in flags while ports are on loopback, else a QR code to the phone-facing `/setup`, an address picker, the CA fingerprint, iOS / Android / desktop / Firefox steps and LAN warnings (unauthenticated proxy port, the open robustness gaps); public `/setup` (CA download, fingerprint, steps, proxy address; no token, no cookie, nothing a LAN device can't already learn); `/api/ca` typed `application/x-x509-ca-cert`; Pair phone link in the toolbar; token form posts only to fixed targets with `form-action 'self'`; `skip2/go-qrcode`. |
 | B6 — Multilingual | PRs #31 (`e99a3e8`), #32 (`778f7cd`), #33 (`4b2c1e9`), #35 (`1c1e906`), #36 (`14df452`) | English, Simplified Chinese, Japanese, Korean, Spanish (Claude translates, English authoritative, declared on every translation). #31: user guide `docs/guide/en/` (12 chapters), README trimmed to an overview. #32: `internal/i18n` (embedded JSON catalogs with `source` hashes, matching, plurals), GUI `t()` + language menu, multilingual `/pair` / `/setup` / token page. #33: VS Code extension via `package.nls` + `l10n` with a hash check. #35: README and guide in four languages, `TestTranslatedDocs`, `i18n-status`. #36: outside languages in `--locales` (hot-reloaded, merged key by key), `GET /api/locales[/{code}]`, `peeling-machine locales template|check|list`, `docs/i18n.md`. Design and plans in `docs/superpowers/`. |
 | A8 — Connection robustness | PR #40 (`ffd0f0b`) | Holds, rewrite delays and throttles notice a client leaving inside CONNECT tunnels and SOCKS5 (a 1-byte background read, handed back to the next read), so a gone client's held request never goes upstream; `--keepalive-timeout` (5 min, between requests, also on the plain path) and `--stream-idle-timeout` (1 h, raw TCP / passthrough / WebSocket / 101 with no bytes either way), one timer + atomic timestamp per connection, `0` disables; `--max-udp-associations` (32, global, SOCKS5 reply `0x01` past it). |
+| C4 — Releases | PR #41 (`4ec9957`) | `peeling-machine version` / `--version` (ldflags, else build info, else `dev`); `.goreleaser.yaml` (GUI built once via `pnpm --dir web`, `CGO_ENABLED=0` darwin / linux / windows × amd64 / arm64, archives with LICENSE + README + `THIRD_PARTY_NOTICES.txt`, `checksums.txt`, draft release); `.github/workflows/release.yml` on `v*` tags only (vet + test, latest stable Go, `contents: write`); `scripts/` notice generator; install-from-release docs in five languages. |
