@@ -4,6 +4,7 @@ import { decodeBody, formatBytes } from '../../body';
 import { getHeld, releaseHeld } from '../../api';
 import { HeaderEditor, headerRow, rowsToPairs, type HeaderRow } from './HeaderEditor';
 import { escapeCloses, mayDiscard } from '../modalKeys';
+import { rich, useT } from '../../i18n';
 
 interface Props {
   holdId: number | null; // open while non-null
@@ -28,6 +29,7 @@ const samePairs = (a: [string, string][], b: [string, string][]) =>
 // sent, so a response released with header edits only keeps streaming its
 // original body instead of being replaced.
 export function HeldEditModal({ holdId, onClose, onReleased }: Props) {
+  const { t } = useT();
   const [item, setItem] = useState<HeldItem | null>(null);
   const [method, setMethod] = useState('');
   const [url, setUrl] = useState('');
@@ -140,13 +142,19 @@ export function HeldEditModal({ holdId, onClose, onReleased }: Props) {
         }}
       >
         <h2 id="held-edit-title" className="modal-title">
-          Edit &amp; release{' '}
+          {t('breakpoints.edit.title')}{' '}
           <span className="dim">
-            {item ? `${item.phase} · hold #${item.id} · exchange #${item.exchange_id}` : `hold #${holdId}`}
+            {item
+              ? t('breakpoints.edit.subtitle', {
+                  phase: item.phase === 'request' ? t('breakpoints.edit.phase-request') : t('breakpoints.edit.phase-response'),
+                  hold: item.id,
+                  exchange: item.exchange_id,
+                })
+              : t('breakpoints.edit.subtitle-loading', { hold: holdId })}
           </span>
         </h2>
 
-        {!item && !error && <div className="dim">Loading…</div>}
+        {!item && !error && <div className="dim">{t('breakpoints.edit.loading')}</div>}
 
         {item && (
           <>
@@ -156,14 +164,14 @@ export function HeldEditModal({ holdId, onClose, onReleased }: Props) {
                   className="replay-method"
                   value={method}
                   onChange={(e) => setMethod(e.target.value)}
-                  aria-label="Method"
+                  aria-label={t('breakpoints.edit.method')}
                   spellCheck={false}
                 />
                 <input
                   className="replay-url-input"
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
-                  aria-label="URL"
+                  aria-label={t('breakpoints.edit.url')}
                   spellCheck={false}
                 />
               </div>
@@ -173,7 +181,7 @@ export function HeldEditModal({ holdId, onClose, onReleased }: Props) {
                   className="replay-method"
                   value={status}
                   onChange={(e) => setStatus(e.target.value.replace(/\D/g, ''))}
-                  aria-label="Status"
+                  aria-label={t('breakpoints.edit.status')}
                   inputMode="numeric"
                 />
                 <div className="held-edit-target mono dim" title={item.url}>
@@ -183,54 +191,57 @@ export function HeldEditModal({ holdId, onClose, onReleased }: Props) {
             )}
 
             <section className="replay-section">
-              <h3>Headers</h3>
+              <h3>{t('breakpoints.edit.headers')}</h3>
               <HeaderEditor rows={rows} onChange={setRows} />
               <div className="dim replay-note">
-                Changing any header replaces all of them. Content-Length follows the body.
-                {isReq && ' A Host header sets the Host line.'}
+                {isReq ? t('breakpoints.edit.headers-note-request') : t('breakpoints.edit.headers-note')}
               </div>
             </section>
 
             <section className="replay-section">
               <h3>
-                Body{' '}
+                {t('breakpoints.edit.body')}{' '}
                 <span className="dim">
-                  {formatBytes(item.body_size)}
-                  {!item.body_complete && ' so far'}
+                  {item.body_complete
+                    ? formatBytes(item.body_size)
+                    : t('breakpoints.edit.size-so-far', { size: formatBytes(item.body_size) })}
                 </span>
               </h3>
               {!item.body_allowed ? (
-                <div className="dim">This response cannot carry a body.</div>
+                <div className="dim">{t('breakpoints.edit.no-body-allowed')}</div>
               ) : (
                 <>
                   {!item.body_complete && (
                     <div className="warn-box">
-                      The response body is still arriving from upstream.{' '}
-                      <button className="link-btn" onClick={() => void load(false)}>
-                        Refresh
-                      </button>
-                      . Leave it untouched to stream the real body on release; editing it replaces
-                      the whole body with what is below.
+                      {rich(t('breakpoints.edit.arriving'), {
+                        refresh: (
+                          <button className="link-btn" onClick={() => void load(false)}>
+                            {t('breakpoints.edit.refresh')}
+                          </button>
+                        ),
+                      })}
                     </div>
                   )}
                   {item.body_truncated && (
                     <div className="warn-box">
-                      Only the first {formatBytes(decoded.byteLength)} of the body are shown (body
-                      cap). Editing replaces the whole body, not just this part.
+                      {t('breakpoints.edit.truncated', { size: formatBytes(decoded.byteLength) })}
                     </div>
                   )}
                   {decoded.isBinary && !bodyDirty ? (
                     <div className="dim">
-                      Binary body ({formatBytes(decoded.byteLength)}) — sent unchanged.{' '}
-                      <button
-                        className="link-btn"
-                        onClick={() => {
-                          setBody('');
-                          setBodyDirty(true);
-                        }}
-                      >
-                        Replace with text
-                      </button>
+                      {rich(t('breakpoints.edit.binary', { size: formatBytes(decoded.byteLength) }), {
+                        replace: (
+                          <button
+                            className="link-btn"
+                            onClick={() => {
+                              setBody('');
+                              setBodyDirty(true);
+                            }}
+                          >
+                            {t('breakpoints.edit.replace-text')}
+                          </button>
+                        ),
+                      })}
                     </div>
                   ) : (
                     <textarea
@@ -240,16 +251,19 @@ export function HeldEditModal({ holdId, onClose, onReleased }: Props) {
                         setBody(e.target.value);
                         setBodyDirty(true);
                       }}
-                      placeholder="(no body)"
+                      placeholder={t('breakpoints.edit.body-placeholder')}
                       spellCheck={false}
                     />
                   )}
                   {bodyDirty && (
                     <div className="dim replay-note">
-                      Body edited: it is sent exactly as typed (not re-compressed).{' '}
-                      <button className="link-btn" onClick={() => void load(true)}>
-                        Undo edits
-                      </button>
+                      {rich(t('breakpoints.edit.body-edited'), {
+                        undo: (
+                          <button className="link-btn" onClick={() => void load(true)}>
+                            {t('breakpoints.edit.undo')}
+                          </button>
+                        ),
+                      })}
                     </div>
                   )}
                 </>
@@ -261,12 +275,12 @@ export function HeldEditModal({ holdId, onClose, onReleased }: Props) {
         {error && <div className="error-box">{error}</div>}
 
         <div className="modal-actions">
-          <span className="dim replay-hint">⌘/Ctrl + Enter to release</span>
+          <span className="dim replay-hint">{t('breakpoints.edit.hint')}</span>
           <button className="btn" onClick={onClose}>
-            Cancel
+            {t('breakpoints.edit.cancel')}
           </button>
           <button className="btn btn-primary" disabled={busy || !item} onClick={() => void release()}>
-            {busy ? 'Releasing…' : 'Release'}
+            {busy ? t('breakpoints.edit.releasing') : t('breakpoints.edit.release')}
           </button>
         </div>
       </div>

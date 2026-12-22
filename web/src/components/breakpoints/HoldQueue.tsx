@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { HeldItem, HoldResult } from '../../types';
 import { abortHeld, releaseHeld, releaseHeldInOrder } from '../../api';
 import { useNow } from '../../useNow';
+import { rich, useT, type I18n } from '../../i18n';
 
 interface Props {
   items: HeldItem[]; // in release order
@@ -26,15 +27,18 @@ function shortURL(u: string): string {
   }
 }
 
-function describe(results: HoldResult[]): string {
-  const ids = results.map((r) => `#${r.exchange_id}${r.handed_off ? '' : ' (no handoff in 10 s)'}`);
-  return `Released in order: ${ids.join(' → ')}`;
+function describe(results: HoldResult[], t: I18n['t']): string {
+  const ids = results.map((r) =>
+    r.handed_off ? `#${r.exchange_id}` : t('breakpoints.queue.no-handoff', { id: r.exchange_id }),
+  );
+  return t('breakpoints.queue.released-order', { list: ids.join(' → ') });
 }
 
 // The held items, in the order a batch release would let them go. Reorder by
 // dragging or with ↑/↓, untick items to leave them held, then "Release in
 // this order".
 export function HoldQueue({ items, move, reverse, refresh, onEdit, onSelectExchange }: Props) {
+  const { t } = useT();
   const now = useNow(items.length > 0, 1000);
   const [excluded, setExcluded] = useState<Set<number>>(new Set());
   const [dragId, setDragId] = useState<number | null>(null);
@@ -71,7 +75,7 @@ export function HoldQueue({ items, move, reverse, refresh, onEdit, onSelectExcha
   if (items.length === 0) {
     return (
       <>
-        <div className="hq-empty dim">Nothing held. Requests matching an enabled breakpoint pause here.</div>
+        <div className="hq-empty dim">{t('breakpoints.queue.empty')}</div>
         {msg}
       </>
     );
@@ -106,18 +110,20 @@ export function HoldQueue({ items, move, reverse, refresh, onEdit, onSelectExcha
               }}
             >
               <div className="hq-row">
-                <span className="hq-grip" title="Drag to reorder">
+                <span className="hq-grip" title={t('breakpoints.queue.drag')}>
                   ⋮⋮
                 </span>
                 <input
                   type="checkbox"
                   checked={!excluded.has(it.id)}
                   onChange={() => toggle(it.id)}
-                  title="Include in “Release in this order”"
-                  aria-label={`Include #${it.exchange_id} in “Release in this order”`}
+                  title={t('breakpoints.queue.include')}
+                  aria-label={t('breakpoints.queue.include-aria', { id: it.exchange_id })}
                 />
                 <span className="hq-pos">{idx + 1}</span>
-                <span className={`hq-phase hq-phase-${it.phase}`}>{it.phase === 'request' ? 'REQ' : 'RESP'}</span>
+                <span className={`hq-phase hq-phase-${it.phase}`}>
+                  {it.phase === 'request' ? t('breakpoints.phase.req') : t('breakpoints.phase.resp')}
+                </span>
                 <span className={`hq-method method-${it.method}`}>{it.method}</span>
                 {it.phase === 'response' && <span className="hq-status">{it.status}</span>}
                 <button className="link-btn hq-url mono" title={it.url} onClick={() => onSelectExchange(it.exchange_id)}>
@@ -126,19 +132,24 @@ export function HoldQueue({ items, move, reverse, refresh, onEdit, onSelectExcha
               </div>
               <div className="hq-row hq-meta">
                 <span className="dim">
-                  #{it.exchange_id} · held {fmtSecs(age)} ·{' '}
-                  <span className={left < 15000 ? 'hq-expiring' : ''}>auto-release in {fmtSecs(left)}</span>
+                  {rich(t('breakpoints.queue.meta', { id: it.exchange_id, age: fmtSecs(age) }), {
+                    release: (
+                      <span className={left < 15000 ? 'hq-expiring' : ''}>
+                        {t('breakpoints.queue.auto-release', { time: fmtSecs(left) })}
+                      </span>
+                    ),
+                  })}
                 </span>
                 <span className="spacer" />
-                <button className="icon-btn hq-move" disabled={idx === 0} onClick={() => move(it.id, idx - 1)} title="Move up" aria-label="Move up">
+                <button className="icon-btn hq-move" disabled={idx === 0} onClick={() => move(it.id, idx - 1)} title={t('breakpoints.queue.move-up')} aria-label={t('breakpoints.queue.move-up')}>
                   ↑
                 </button>
                 <button
                   className="icon-btn hq-move"
                   disabled={idx === items.length - 1}
                   onClick={() => move(it.id, idx + 1)}
-                  title="Move down"
-                  aria-label="Move down"
+                  title={t('breakpoints.queue.move-down')}
+                  aria-label={t('breakpoints.queue.move-down')}
                 >
                   ↓
                 </button>
@@ -148,27 +159,27 @@ export function HoldQueue({ items, move, reverse, refresh, onEdit, onSelectExcha
                   onClick={() =>
                     void run(async () => {
                       const r = await releaseHeld(it.id);
-                      return `Released #${r.exchange_id}`;
+                      return t('breakpoints.queue.released', { id: r.exchange_id });
                     })
                   }
                 >
-                  Release
+                  {t('breakpoints.queue.release')}
                 </button>
                 <button className="btn btn-small" disabled={busy} onClick={() => onEdit(it.id)}>
-                  Edit…
+                  {t('breakpoints.queue.edit')}
                 </button>
                 <button
                   className="btn btn-small btn-danger"
                   disabled={busy}
-                  title="Drop the client connection"
+                  title={t('breakpoints.queue.abort-title')}
                   onClick={() =>
                     void run(async () => {
                       const r = await abortHeld(it.id);
-                      return `Aborted #${r.exchange_id}`;
+                      return t('breakpoints.queue.aborted', { id: r.exchange_id });
                     })
                   }
                 >
-                  Abort
+                  {t('breakpoints.queue.abort')}
                 </button>
               </div>
             </li>
@@ -180,12 +191,12 @@ export function HoldQueue({ items, move, reverse, refresh, onEdit, onSelectExcha
         <button
           className="btn btn-primary"
           disabled={busy || included.length === 0}
-          onClick={() => void run(async () => describe(await releaseHeldInOrder(included.map((i) => i.id))))}
+          onClick={() => void run(async () => describe(await releaseHeldInOrder(included.map((i) => i.id)), t))}
         >
-          {busy ? 'Releasing…' : `Release ${included.length} in this order`}
+          {busy ? t('breakpoints.queue.releasing') : t('breakpoints.queue.release-order', { n: included.length })}
         </button>
-        <button className="btn" disabled={busy || items.length < 2} onClick={reverse} title="Reverse the order">
-          ⇅ Reverse
+        <button className="btn" disabled={busy || items.length < 2} onClick={reverse} title={t('breakpoints.queue.reverse-title')}>
+          ⇅ {t('breakpoints.queue.reverse')}
         </button>
       </div>
       {msg}
