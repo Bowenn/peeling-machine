@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -30,10 +31,11 @@ import (
 // other connections and the capture fan-out carry on. Every hold ends: the
 // breakpoint.Manager auto-releases it at its deadline.
 
-// errHoldAborted is returned when a held exchange was aborted (or its client
-// went away). The exchange is already finished with the error; the caller
-// must drop the client connection without writing a response.
-var errHoldAborted = errors.New("aborted at breakpoint")
+// errDropClient is returned when a held exchange was aborted, or its client
+// went away (while held, delayed or before the request went upstream). The
+// exchange is already finished with the error; the caller must drop the
+// client connection without writing a response.
+var errDropClient = errors.New("exchange ended: dropping the client")
 
 // target is what breakpoint rules match a request against.
 func target(req *http.Request) breakpoint.Target {
@@ -46,7 +48,7 @@ func target(req *http.Request) breakpoint.Target {
 
 // forward runs the request-phase breakpoint for ex (if one matches), then
 // sends req upstream through send (rewrite delay / throttle / local answer
-// from fx, then roundTrip). On errHoldAborted, or an upstream error, the
+// from fx, then roundTrip). On errDropClient, or an upstream error, the
 // exchange is finished; only the client still has to be told.
 func (s *Server) forward(ex *capture.Exchange, req *http.Request, upgrade bool, fx rewrite.RequestEffects) (*http.Response, error) {
 	rule, ok := s.Breakpoints.Match(breakpoint.PhaseRequest, target(req))
@@ -73,9 +75,9 @@ func (s *Server) forward(ex *capture.Exchange, req *http.Request, upgrade bool, 
 		s.Store.EndHold(ex, string(d.Outcome))
 		// The body is left unread: the caller drops the client connection,
 		// and draining a streaming upload first could take without bound.
-		s.abortExchange(ex, d.Outcome, breakpoint.PhaseRequest)
+		s.abortExchange(req.Context(), ex, d.Outcome, breakpoint.PhaseRequest)
 		d.Handoff()
-		return nil, errHoldAborted
+		return nil, errDropClient
 	case breakpoint.OutcomeEdited:
 		scheme, newBody, bodySet := applyRequestEdit(req, d.Edit, upgrade)
 		s.Store.SetRequest(ex, scheme, req, newBody, bodySet, s.BodyCap)
@@ -99,7 +101,7 @@ func (s *Server) forward(ex *capture.Exchange, req *http.Request, upgrade bool, 
 // nothing was held; otherwise the caller must call it once the response has
 // been written (holdResponse already calls it when the body read ahead has
 // been written out; the caller's call covers body-less and failed writes).
-// On errHoldAborted resp is closed and the exchange finished.
+// On errDropClient resp is closed and the exchange finished.
 func (s *Server) holdResponse(ex *capture.Exchange, req *http.Request, resp *http.Response) (*http.Response, func(), error) {
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		return resp, nil, nil // upgrades are tunneled, never held
@@ -137,9 +139,9 @@ func (s *Server) holdResponse(ex *capture.Exchange, req *http.Request, resp *htt
 	case breakpoint.OutcomeAborted, breakpoint.OutcomeClientGone:
 		s.Store.EndHold(ex, string(d.Outcome))
 		resp.Body.Close()
-		s.abortExchange(ex, d.Outcome, breakpoint.PhaseResponse)
+		s.abortExchange(req.Context(), ex, d.Outcome, breakpoint.PhaseResponse)
 		d.Handoff()
-		return nil, nil, errHoldAborted
+		return nil, nil, errDropClient
 	case breakpoint.OutcomeEdited:
 		applyResponseEdit(resp, d.Edit)
 	}
@@ -153,14 +155,31 @@ func (s *Server) holdResponse(ex *capture.Exchange, req *http.Request, resp *htt
 }
 
 // abortExchange records an aborted hold as the exchange's error and
-// finishes it.
-func (s *Server) abortExchange(ex *capture.Exchange, o breakpoint.Outcome, phase breakpoint.Phase) {
-	msg := fmt.Sprintf("aborted at %s breakpoint", phase)
-	if o == breakpoint.OutcomeClientGone {
-		msg = fmt.Sprintf("client went away while held at %s breakpoint", phase)
+// finishes it. A hold ended by a shutdown cut (ctx's cause) says so.
+func (s *Server) abortExchange(ctx context.Context, ex *capture.Exchange, o breakpoint.Outcome, phase breakpoint.Phase) {
+	var err error
+	switch {
+	case o != breakpoint.OutcomeClientGone:
+		err = fmt.Errorf("aborted at %s breakpoint", phase)
+	case errors.Is(clientGoneErr(ctx), ErrShutdownCut):
+		err = ErrShutdownCut
+	default:
+		err = fmt.Errorf("%w while held at %s breakpoint", errClientGone, phase)
 	}
-	s.Store.SetError(ex, errors.New(msg))
+	s.Store.SetError(ex, err)
 	s.Store.Finish(ex)
+}
+
+// endGone finishes ex because its client went away (or the proxy cut it)
+// before what was to happen next.
+func (s *Server) endGone(ex *capture.Exchange, gone error, before string) error {
+	if errors.Is(gone, ErrShutdownCut) {
+		s.Store.SetError(ex, gone)
+	} else {
+		s.Store.SetError(ex, fmt.Errorf("%w %s", gone, before))
+	}
+	s.Store.Finish(ex)
+	return errDropClient
 }
 
 func holdInfo(h *breakpoint.Hold) capture.HoldInfo {

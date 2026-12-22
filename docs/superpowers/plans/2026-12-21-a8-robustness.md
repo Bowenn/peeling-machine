@@ -72,7 +72,7 @@
   - `TestTunnelClientGoneDuringRequestHold`: rule on request phase, hold timeout 1 min; client sends head, waits `waitHeld`, closes. Want: exchange done, `Holds[0].Outcome == "client_gone"`, queue empty, origin saw **no** request, all within 3 s.
   - `TestTunnelClientGoneDuringResponseHold`: response-phase rule; client closes while held. Want `client_gone`, exchange error contains "client went away", within 3 s.
   - `TestTunnelClientGoneDuringDelay`: rewrite rule `delay` 30 s request phase; client closes after 100 ms. Want: origin saw nothing, exchange error contains "client went away", done within 3 s. Same with a response-phase delay: done within 3 s.
-  - `TestTunnelClientGoneDuringThrottle`: download throttle 64 B/s, origin body 64 KiB; client reads 10 bytes then closes. Want exchange done within 3 s with an error.
+  - `TestTunnelClientGoneDuringThrottle`: download throttle 1 kbps, origin body 64 KiB; client reads the status line then half-closes (gone for the proxy, while writes to it still succeed, so only the throttle's wait can end the exchange). Want exchange done within 3 s with a "client went away" error.
   - `TestClientGoneDuringResponseHold` / `…DuringDelay` / `…DuringThrottle` for the plain path (`newHoldRig` / `newRewriteRig`, client timeout).
   - `TestTimedOutRequestHoldOfGoneClientNotSent`: `breakpoint` unit: register with 1 ms timeout, sleep 5 ms, cancel ctx, `Wait` 50× → always `OutcomeClientGone`.
   - Review Focus 1: `TestTunnelPipelinedRequestsSurviveWatch`: two requests written back to back in one write on a TLS tunnel, then two responses read in order with the right bodies (also through SOCKS5).

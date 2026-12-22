@@ -112,6 +112,10 @@ type tunnelBody struct {
 	n        int64       // bytes read from rc, under mu
 	eof      atomic.Bool // rc returned io.EOF
 	detached atomic.Bool // finish was called: reads fail
+	// onEOF, when set, runs when rc first returns io.EOF, before eof is
+	// set (so finish seeing eof implies it ran): the tunnel watches for
+	// its client leaving again (watchConn.arm).
+	onEOF func()
 
 	done, inSync bool // finish's result; only the tunnel's goroutine
 }
@@ -133,7 +137,10 @@ func (b *tunnelBody) Read(p []byte) (int, error) {
 	}
 	n, err := b.rc.Read(p)
 	b.n += int64(n)
-	if err == io.EOF {
+	if err == io.EOF && !b.eof.Load() {
+		if b.onEOF != nil {
+			b.onEOF()
+		}
 		b.eof.Store(true)
 	}
 	return n, err

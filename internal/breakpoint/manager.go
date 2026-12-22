@@ -357,6 +357,11 @@ func (m *Manager) Wait(ctx context.Context, h *Hold) Decision {
 	case <-ctx.Done():
 		fallback = OutcomeClientGone
 	}
+	if fallback == OutcomeTimeout && ctx.Err() != nil {
+		// Both at once: a client that left is gone, so a request hold is
+		// never sent upstream for nobody.
+		fallback = OutcomeClientGone
+	}
 	if m.claim(h.ID) != nil {
 		return newDecision(fallback, nil)
 	}
