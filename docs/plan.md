@@ -439,8 +439,10 @@ platform. Today the only install path is building from source.
 - Install docs in the guide (all five languages): download, `PATH`, the
   unsigned-binary first run on macOS (Gatekeeper) and Windows (SmartScreen).
 - First version: `v0.1.0` (the user tags / approves the release).
-- Shipped in PR #41; not yet released: the workflow's first real run is the
-  first tag. It creates a draft, so a failed run publishes nothing.
+- Shipped in PR #41. **v0.1.0 published 2026-12-22** from `60d1b2e` (after
+  C4b): six binaries built by the workflow with Go 1.27.5, checked on macOS
+  arm64, Windows 11 x86-64 and WSL 2 Ubuntu (C4b test builds) before
+  publishing. A first draft from `7408d0a` was deleted unpublished.
 - Decide later: Homebrew tap, Scoop, publishing the Docker image to GHCR,
   fixing the module path (`github.com/bowen/…` vs the repo's
   `github.com/Bowenn/…`) so `go install` works, code signing.
