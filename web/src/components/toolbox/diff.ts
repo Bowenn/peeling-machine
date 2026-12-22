@@ -4,6 +4,7 @@
 // changed lines; binary or oversized bodies get a size / equality check
 // only. Pure: the caller fetches the exchanges (with bodies) first.
 import { base64ToBytes, findHeader, utf8Tolerant } from '../../body';
+import { t, type Key } from '../../i18n';
 import type { DecodedExchange, Exchange, HeaderPair } from '../../types';
 
 // ---------- generic sequence diff ----------
@@ -503,23 +504,39 @@ export function diffExchanges(
 // Candidates for B once A is chosen, best first: the original of a replay,
 // replays of A, then the closest earlier and later exchange with the same
 // method, host and path (query ignored).
-export function diffCandidates(a: Exchange, all: Exchange[], limit = 5): { ex: Exchange; why: string }[] {
-  const out: { ex: Exchange; why: string }[] = [];
+export type CandidateKind = 'original' | 'replay' | 'previous' | 'next' | 'same';
+
+export interface Candidate {
+  ex: Exchange;
+  kind: CandidateKind;
+  why: string; // the kind as display text
+}
+
+const WHY_TEXT: Record<CandidateKind, Key> = {
+  original: 'diff.why.original',
+  replay: 'diff.why.replay',
+  previous: 'diff.why.previous',
+  next: 'diff.why.next',
+  same: 'diff.why.same',
+};
+
+export function diffCandidates(a: Exchange, all: Exchange[], limit = 5): Candidate[] {
+  const out: Candidate[] = [];
   const seen = new Set<number>([a.id]);
-  const add = (ex: Exchange | undefined, why: string) => {
+  const add = (ex: Exchange | undefined, kind: CandidateKind) => {
     if (ex && !seen.has(ex.id)) {
       seen.add(ex.id);
-      out.push({ ex, why });
+      out.push({ ex, kind, why: t(WHY_TEXT[kind]) });
     }
   };
-  if (a.replay_of != null) add(all.find((e) => e.id === a.replay_of), 'original of this replay');
-  for (const e of all) if (e.replay_of === a.id) add(e, 'replay of this exchange');
+  if (a.replay_of != null) add(all.find((e) => e.id === a.replay_of), 'original');
+  for (const e of all) if (e.replay_of === a.id) add(e, 'replay');
   const route = (e: Exchange) => `${e.method} ${e.host}${e.path.split('?')[0]}`;
   const same = all.filter((e) => e.id !== a.id && route(e) === route(a)).sort((x, y) => x.id - y.id);
   const prev = same.filter((e) => e.id < a.id).pop();
   const next = same.find((e) => e.id > a.id);
-  add(prev, 'previous call to the same endpoint');
-  add(next, 'next call to the same endpoint');
-  for (const e of same.slice().reverse()) add(e, 'same endpoint');
+  add(prev, 'previous');
+  add(next, 'next');
+  for (const e of same.slice().reverse()) add(e, 'same');
   return out.slice(0, limit);
 }

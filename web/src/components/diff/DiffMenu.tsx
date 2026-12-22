@@ -5,7 +5,8 @@
 import { useEffect, useRef } from 'react';
 import type { Exchange } from '../../types';
 import { Icon } from '../../views/icons';
-import { diffCandidates } from '../toolbox/diff';
+import { useT } from '../../i18n';
+import { diffCandidates, type CandidateKind } from '../toolbox/diff';
 import type { Diff } from './useDiff';
 
 // Whether Enter belongs to the focused element: a field, or a button or link
@@ -29,6 +30,7 @@ export function DiffMenu({
   open: boolean;
   setOpen: (v: boolean) => void;
 }) {
+  const { t } = useT();
   const ref = useRef<HTMLSpanElement>(null);
   const cands = diffCandidates(selected, listed);
   const route = (e: Exchange) => `${e.method} ${e.host}${e.path.split('?')[0]}`;
@@ -55,15 +57,15 @@ export function DiffMenu({
     };
   }, [open, setOpen, cands, diff, selected.id]);
 
-  const icon = (why: string) => (why.startsWith('original') || why.startsWith('replay') ? 'replay' : why.startsWith('previous') ? 'up' : why.startsWith('next') ? 'down' : 'diff');
+  const icon = (kind: CandidateKind) => (kind === 'original' || kind === 'replay' ? 'replay' : kind === 'previous' ? 'up' : kind === 'next' ? 'down' : 'diff');
   return (
     <span className="df-menu-wrap" ref={ref}>
-      <button type="button" className={open ? 'btn on' : 'btn'} aria-haspopup="menu" aria-expanded={open} title="Compare with another exchange (d)" onClick={() => setOpen(!open)}>
-        <Icon name="diff" size={12} /> Diff…
+      <button type="button" className={open ? 'btn on' : 'btn'} aria-haspopup="menu" aria-expanded={open} title={t('diff.menu.title')} onClick={() => setOpen(!open)}>
+        <Icon name="diff" size={12} /> {t('diff.menu.button')}
       </button>
       {open && (
         <div className="sc-pop sc-menu df-dmenu" role="menu">
-          <div className="sc-mh">Diff #{selected.id} with…</div>
+          <div className="sc-mh">{t('diff.menu.heading', { id: selected.id })}</div>
           {cands.map((c, i) => (
             <button
               key={c.ex.id}
@@ -76,7 +78,7 @@ export function DiffMenu({
               }}
             >
               <span className="sc-gl">
-                <Icon name={icon(c.why)} size={12} />
+                <Icon name={icon(c.kind)} size={12} />
               </span>
               #{c.ex.id} · {c.why}
               {i === 0 && (
@@ -92,7 +94,7 @@ export function DiffMenu({
               <span className="sc-gl">
                 <Icon name="down" size={12} />
               </span>
-              Next same URL · none yet
+              {t('diff.menu.no-next')}
             </button>
           )}
           <div className="sc-msep" />
@@ -108,7 +110,7 @@ export function DiffMenu({
             <span className="sc-gl">
               <Icon name="cursor" size={12} />
             </span>
-            Pick in the list…
+            {t('diff.menu.pick')}
             <span className="sc-sp" />
             <span className="kc">d</span>
           </button>
@@ -125,7 +127,7 @@ export function DiffMenu({
               <span className="sc-gl">
                 <Icon name="diff" size={12} />
               </span>
-              Reopen last diff (#{diff.last.a} ↔ #{diff.last.b})
+              {t('diff.menu.reopen', { a: diff.last.a, b: diff.last.b })}
             </button>
           )}
         </div>
@@ -135,17 +137,19 @@ export function DiffMenu({
 }
 
 export function PickBar({ diff, onCancel }: { diff: Diff; onCancel: () => void }) {
+  const { t } = useT();
   const slot = diff.state.picking;
   if (!slot) return null;
   const other = slot === 'b' ? diff.state.a : diff.state.b;
+  const L = slot.toUpperCase();
   return (
     <div className="pickbar" role="status">
-      <span className={`df-L ${slot}`}>{slot.toUpperCase()}</span>
-      Pick {slot.toUpperCase()} {other != null ? `to diff with #${other}` : 'for the diff'}
+      <span className={`df-L ${slot}`}>{L}</span>
+      {other != null ? t('diff.pickbar.pick-with', { slot: L, id: other }) : t('diff.pickbar.pick', { slot: L })}
       <span className="pb-sp" />
-      <span className="pb-hint">click a row ·</span>
+      <span className="pb-hint">{t('diff.pickbar.hint')}</span>
       <span className="kc">Esc</span>
-      <button type="button" onClick={onCancel} aria-label="Cancel picking">
+      <button type="button" onClick={onCancel} aria-label={t('diff.pickbar.cancel')}>
         <Icon name="x" size={10} />
       </button>
     </div>
