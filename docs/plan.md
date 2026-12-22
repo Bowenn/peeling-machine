@@ -64,6 +64,7 @@ Work top to bottom. The order is the priority. ✅ = shipped (see [Shipped](#shi
 | 16 | ✅ **B5** Phone pairing page | Needs the LAN opt-in from item 0 |
 | 17 | ✅ **B6** Multilingual: English, Simplified Chinese, Japanese, Korean, Spanish; outside languages via `--locales`; user guide | Developers in Asia and Latin America; decided 2026-12-21 |
 | 18 | **A8** Connection robustness: idle timeouts, UDP association cap, client-gone inside tunnels | Phone pairing (B5) makes LAN use easy, where these gaps matter; scheduled 2026-12-21 |
+| 19 | **C4** Releases: versioned binaries with the GUI built in | Building from source (Go + Node + pnpm) is the only install path; unblocks a Marketplace extension and a published image; scheduled 2026-12-21 |
 | — | **A7** Packet-level capture | Separate program; unscheduled |
 
 ---
@@ -420,6 +421,26 @@ Scoped to a web page only (no companion native app), per decision on 2026-04-23.
 - Lives in its own directory (e.g. `vscode/`), not inside `web/`.
 
 ---
+
+### C4 — Releases
+
+The Go binary already embeds the built GUI, so a release is one file per
+platform. Today the only install path is building from source.
+
+**Scope**
+- `peeling-machine version` / `--version`, stamped at build time (version,
+  commit, date); `dev` when built without stamping.
+- GoReleaser on a `v*` tag through a release-only GitHub Actions workflow
+  (not the test CI deferred 2026-12-18): GUI built once, then
+  `CGO_ENABLED=0` binaries for macOS / Linux / Windows on amd64 + arm64,
+  `.tar.gz` / `.zip`, checksums, generated release notes.
+- A third-party licence notice for the bundled Go and JS dependencies.
+- Install docs in the guide (all five languages): download, `PATH`, the
+  unsigned-binary first run on macOS (Gatekeeper) and Windows (SmartScreen).
+- First version: `v0.1.0` (the user tags / approves the release).
+- Decide later: Homebrew tap, Scoop, publishing the Docker image to GHCR,
+  fixing the module path (`github.com/bowen/…` vs the repo's
+  `github.com/Bowenn/…`) so `go install` works, code signing.
 
 ## Follow-ups from shipped items
 
