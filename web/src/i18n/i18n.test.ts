@@ -15,6 +15,7 @@ import {
   type CatalogFile,
   type CatalogValue,
 } from './index';
+import { rich } from './rich';
 
 const fake: Record<string, CatalogFile> = {
   en: {
@@ -141,5 +142,14 @@ describe('built-in catalogs', () => {
   });
   it('list English first', () => {
     expect(BUILTIN[0].code).toBe('en');
+  });
+});
+
+describe('rich', () => {
+  it('puts nodes in place of placeholders and keeps text as text', () => {
+    const html = renderToString(
+      createElement('p', null, rich('Run {cmd} or <b>{other}</b>, then {missing}', { cmd: createElement('code', null, 'pm api url'), other: 'x' })),
+    );
+    expect(html.replaceAll('<!-- -->', '')).toBe('<p>Run <code>pm api url</code> or &lt;b&gt;x&lt;/b&gt;, then {missing}</p>');
   });
 });
