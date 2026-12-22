@@ -193,6 +193,14 @@ certutil -user -addstore Root %USERPROFILE%\.peeling-machine\ca.crt
 
 Or double-click `ca.crt` → **Install Certificate** → choose the store yourself → **Trusted Root Certification Authorities**. Edge and Chrome use this store; Firefox doesn't.
 
+To check it from PowerShell, use Windows' own `curl.exe` with `--ssl-no-revoke`:
+
+```powershell
+curl.exe --ssl-no-revoke -x http://127.0.0.1:8080 https://example.com/
+```
+
+`curl.exe` verifies certificates with Windows' Schannel, which also asks for revocation information the proxy's certificates don't carry, so without `--ssl-no-revoke` it fails with exit code 60 even though the CA is trusted. Write `curl.exe`, not `curl`: in Windows PowerShell 5, `curl` is an alias of `Invoke-WebRequest`.
+
 ### Linux
 
 The system store, used by most command-line tools:
@@ -263,10 +271,11 @@ To start over with a new CA, stop Peeling Machine, delete `ca.crt` and `ca.key` 
 | `--max-udp-associations` | `32` | concurrent SOCKS5 UDP associations; more are refused (`0`: no limit) |
 | `--rewrites` | *(none)* | JSON rewrite rules file ([`docs/rewrites.md`](../../rewrites.md)): hot-reloaded, GUI and API edits are saved to it, created on first save. Without it, rules live in memory only |
 | `--protocols` | *(none)* | JSON protocol decoders file for raw TCP streams ([`docs/protocols.md`](../../protocols.md)): hot-reloaded, `PUT /api/protocols` saves to it, created on first save. Without it, decoders live in memory only |
-| `--har` | *(none)* | write the captured HTTP and WebSocket exchanges to this HAR file on exit (`SIGTERM` / `SIGINT`); `0600`. See [CI and headless use](08-headless.md) |
+| `--har` | *(none)* | write the captured HTTP and WebSocket exchanges to this HAR file on exit (`SIGTERM` / `SIGINT`; on Windows `Ctrl+C` or closing the console); `0600`. See [CI and headless use](08-headless.md) |
 | `--addr-file` | *(none)* | once listening, write the bound addresses and CA paths as JSON (`-`: one line on stdout); removed on exit. Useful with port `0` |
-| `--ephemeral-ca` | off | a new CA and API token in a temporary directory, removed on exit, instead of `--ca-dir` |
+| `--ephemeral-ca` | off | a new CA and API token in a temporary directory, removed on exit (or, after a hard kill, when the next instance starts), instead of `--ca-dir` |
 | `--summary` | off | on exit, print counts by status to stderr |
+| `--exit-on-stdin-close` | off | `run` only: stop cleanly, as on `SIGTERM`, when standard input reaches its end, so a program that started the instance can stop it on Windows by closing the pipe ([Stopping on Windows](08-headless.md#stopping-on-windows)) |
 
 | Command | Purpose |
 | --- | --- |

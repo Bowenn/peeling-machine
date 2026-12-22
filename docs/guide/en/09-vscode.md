@@ -22,7 +22,7 @@ It runs the `peeling-machine` binary from your `PATH`, or the one `peelingMachin
 3. an instance on the defaults, `127.0.0.1:8080` / `127.0.0.1:9090` (`peelingMachine.attachDefault`, on by default);
 4. otherwise it starts one, `peeling-machine run` on free loopback ports, plus `peelingMachine.extraArgs` (e.g. `["--store=sqlite"]`). Its output goes to the **Peeling Machine** output channel.
 
-**Stop** sends `SIGTERM` to an instance the extension started, so it shuts down cleanly: requests in flight finish and a `--har` file is written. An instance started outside VS Code is only detached from and keeps running. On Windows, Stop terminates the process, so no HAR is written on exit: export one from the GUI first if you need it.
+**Stop** sends `SIGTERM` to an instance the extension started, so it shuts down cleanly: requests in flight finish and a `--har` file is written. An instance started outside VS Code is only detached from and keeps running. On Windows, where there is no `SIGTERM`, the extension starts its instance with `--exit-on-stdin-close` and Stop closes the instance's input, which shuts it down just as cleanly. An instance another VS Code window started is still terminated on Windows, with no HAR written: stop it from that window, or export a HAR from the GUI first.
 
 `peelingMachine.autoStart` starts or attaches when VS Code starts. The status bar shows the proxy port and the number of exchanges.
 
