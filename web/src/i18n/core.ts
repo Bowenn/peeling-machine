@@ -10,6 +10,10 @@
 // language changes; pure helpers that build display text during render may
 // call the module-level t(), which follows the provider's language.
 import en from '../../../internal/i18n/locales/en.json';
+import es from '../../../internal/i18n/locales/es.json';
+import ja from '../../../internal/i18n/locales/ja.json';
+import ko from '../../../internal/i18n/locales/ko.json';
+import zhCN from '../../../internal/i18n/locales/zh-CN.json';
 
 export type PluralValue = Partial<Record<'zero' | 'one' | 'two' | 'few' | 'many', string>> & { other: string };
 export type CatalogValue = string | PluralValue;
@@ -34,6 +38,10 @@ export interface LangInfo {
 // Built-in catalogs by code, in menu order.
 export const CATALOGS: Record<string, CatalogFile> = {
   en: en as CatalogFile,
+  'zh-CN': zhCN as CatalogFile,
+  ja: ja as CatalogFile,
+  ko: ko as CatalogFile,
+  es: es as CatalogFile,
 };
 
 export const BUILTIN: LangInfo[] = Object.values(CATALOGS).map((c) => ({

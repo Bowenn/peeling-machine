@@ -1123,7 +1123,7 @@
       "other": "{shown} of {all} shown · {remaining} older matches in history"
     },
     "views.outcome.aborted": "aborted",
-    "views.outcome.client_gone": "client_gone",
+    "views.outcome.client_gone": "client gone",
     "views.outcome.edited": "edited",
     "views.outcome.released": "released",
     "views.outcome.timeout": "timeout",

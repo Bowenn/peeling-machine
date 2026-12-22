@@ -140,8 +140,27 @@ describe('built-in catalogs', () => {
       }
     }
   });
-  it('list English first', () => {
-    expect(BUILTIN[0].code).toBe('en');
+  it('list the five built-in languages, English first', () => {
+    expect(BUILTIN.map((l) => l.code)).toEqual(['en', 'zh-CN', 'ja', 'ko', 'es']);
+    for (const l of BUILTIN.slice(1)) expect(CATALOGS[l.code].meta.translator).toBe('claude');
+  });
+  it('cover every English key', () => {
+    for (const [code, cat] of Object.entries(CATALOGS)) {
+      for (const key of Object.keys(en.gui)) expect(cat.gui[key], `${code}: ${key}`).toBeDefined();
+    }
+  });
+  it('pick plural forms by each language rules', () => {
+    expect(translate('en', 'toolbar.held-count', { n: 1 })).toBe('1 request held');
+    const es1 = translate('es', 'toolbar.held-count', { n: 1 });
+    const es2 = translate('es', 'toolbar.held-count', { n: 2 });
+    expect(es1).toContain('1');
+    expect(es2).toContain('2');
+    expect(es1.replace('1', '')).not.toBe(es2.replace('2', ''));
+    for (const code of ['zh-CN', 'ja', 'ko']) {
+      const v = CATALOGS[code].gui['toolbar.held-count'];
+      expect(typeof v === 'string' || Object.keys(v)).toEqual(typeof v === 'string' ? true : ['other']);
+      expect(translate(code, 'toolbar.held-count', { n: 1 })).toContain('1');
+    }
   });
 });
 

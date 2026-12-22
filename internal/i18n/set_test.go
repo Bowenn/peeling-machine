@@ -229,7 +229,9 @@ func TestBuiltinCatalogsComplete(t *testing.T) {
 			}
 		}
 	}
-	_ = codes // the exact list of codes is checked once all five exist
+	if want := []string{"en", "es", "ja", "ko", "zh-CN"}; !reflect.DeepEqual(codes, want) {
+		t.Errorf("built-in codes %v, want %v", codes, want)
+	}
 	// Builtin must load them.
 	if got := len(Builtin().Languages()); got != len(codes) {
 		t.Errorf("Builtin has %d languages", got)

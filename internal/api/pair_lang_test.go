@@ -212,3 +212,31 @@ func TestTokenPageLang(t *testing.T) {
 		t.Errorf("bad token page: %d", w.Code)
 	}
 }
+
+// TestSetupBuiltinLanguages renders /setup with the shipped catalogs: each
+// language's own title and <html lang>, nothing left as a raw key.
+func TestSetupBuiltinLanguages(t *testing.T) {
+	s := newPairAPI(t, "0.0.0.0:9090", "0.0.0.0:8080", fakeIfaces)
+	set := i18n.Builtin()
+	for _, l := range set.Languages() {
+		body := serve(t, s, pairReq{path: "/setup?lang=" + l.Code, remote: lanPeer, host: "192.168.1.5:9090"}).Body.String()
+		if !strings.Contains(body, `<html lang="`+l.Code+`">`) {
+			t.Errorf("%s: no <html lang>", l.Code)
+		}
+		if title := set.Pages(l.Code).T("setup.title", nil); !strings.Contains(body, "<title>"+html.EscapeString(title)+"</title>") {
+			t.Errorf("%s: title %q missing", l.Code, title)
+		}
+		if l.Code != "en" && set.Pages(l.Code).T("setup.heading", nil) == set.Pages("en").T("setup.heading", nil) {
+			t.Errorf("%s: heading not translated", l.Code)
+		}
+		for _, raw := range []string{"setup.", "pair.", "{download}", "{flag}"} {
+			if strings.Contains(body, ">"+raw) || strings.Contains(body, raw+"<") || (strings.HasPrefix(raw, "{") && strings.Contains(body, raw)) {
+				t.Errorf("%s: raw %q on the page", l.Code, raw)
+			}
+		}
+	}
+	body := serve(t, s, pairReq{path: "/pair?lang=ja"}).Body.String()
+	if !strings.Contains(body, `<html lang="ja">`) || strings.Contains(body, "{lead}") || strings.Contains(body, "{port}") {
+		t.Error("/pair?lang=ja with the built-in catalogs")
+	}
+}
