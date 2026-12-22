@@ -1,10 +1,8 @@
 # Idiomas
 
-<!-- i18n-source: docs/guide/en/12-languages.md sha256:ed33182c01d3 -->
+<!-- i18n-source: docs/guide/en/12-languages.md sha256:917eba5d8def -->
 > [!NOTE]
-> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/12-languages.md](../en/12-languages.md) (versión `ed33182c01d3`, 2026-12-21).
-
-> Algunas funciones de este capítulo llegan con las entregas 3a/3b de B6.
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/12-languages.md](../en/12-languages.md) (versión `917eba5d8def`, 2026-12-21).
 
 La GUI, las páginas de vinculación del teléfono y la extensión de VS Code hablan cinco idiomas: inglés, chino simplificado (`zh-CN`), japonés (`ja`), coreano (`ko`) y español (`es`, latinoamericano neutro). Este capítulo muestra cómo se elige un idioma, qué se queda en inglés a propósito y cómo agregar un idioma propio, o corregir uno integrado, colocando un archivo en una carpeta.
 
@@ -22,7 +20,7 @@ La GUI usa, en este orden:
 2. el primero de los idiomas preferidos de tu navegador que esté disponible (`zh-TW`, `zh-HK` y otras variantes del chino reciben chino simplificado, salvo que haya un archivo para esa variante, como `zh-TW.json`, [instalado](#agregar-o-corregir-un-idioma));
 3. inglés.
 
-El menú lista los idiomas integrados y los que [agregaste tú](#agregar-o-corregir-un-idioma), estos últimos marcados como "proporcionado por el usuario". Las fechas y los números siguen el idioma elegido. Si un idioma que elegiste ya no está disponible (se eliminó su archivo), se usa la elección del navegador.
+El menú lista los idiomas integrados y los que [agregaste tú](#agregar-o-corregir-un-idioma), estos últimos marcados como "proporcionado por el usuario", con cuánto de cada uno está traducido; un idioma integrado que corregiste se marca "con cambios locales". Las fechas y los números siguen el idioma elegido. Si un idioma que elegiste ya no está disponible (se eliminó su archivo), se usa la elección del navegador.
 
 ### En las páginas de vinculación
 
@@ -53,9 +51,9 @@ peeling-machine --locales ~/.peeling-machine/locales
 
 - Cada `<code>.json` de la carpeta es un idioma: `vi.json` agrega vietnamita, `zh-TW.json` chino tradicional, `es-ES.json` español de España.
 - Un archivo para un idioma integrado (`ja.json`) lo corrige clave por clave: lo que tiene el archivo gana, el resto sigue siendo el integrado.
-- Una clave que el archivo no tiene, o una que se descartó por no ser válida, recurre a la traducción integrada y luego al inglés. Un archivo a medio terminar funciona.
+- Una clave que el archivo no tiene, o una que se descartó por no ser válida, recurre a la traducción integrada de ese idioma, si existe, y luego al inglés. Un archivo a medio terminar funciona.
 - `en.json` se ignora con una advertencia: el inglés es la fuente.
-- La carpeta se vigila: un archivo modificado se aplica sin reiniciar (las pestañas abiertas de la GUI lo ven en su próxima recarga). Una edición rota conserva la versión anterior y advierte una vez; un archivo eliminado quita el idioma.
+- La carpeta se vigila: un archivo modificado se aplica sin reiniciar (una pestaña abierta de la GUI lo ve en su próxima recarga o cuando vuelves a elegir el idioma). Una edición rota conserva la versión anterior y advierte una vez; un archivo eliminado quita el idioma.
 - Una sola carpeta sirve a todos los dispositivos que abren esta instancia, teléfonos incluidos.
 
 ### Empezar desde una plantilla
@@ -75,7 +73,7 @@ peeling-machine locales check ~/.peeling-machine/locales/vi.json
 peeling-machine locales list
 ```
 
-`check <file>` informa las claves que faltan, las claves cuyo texto en inglés cambió desde que se tradujeron (obsoletas) y las claves que se descartarán, con el motivo; sale con `1` si hay un error. `list` muestra lo que una instancia cargaría desde la carpeta (`--locales <dir>` para otra), con qué tan completo está cada idioma.
+`check <file>` informa las claves que faltan, las claves cuyo texto en inglés cambió desde que se tradujeron (obsoletas) y las claves que se descartarán, con el motivo, además de cuánto del idioma está traducido; sale con `1` si el archivo tiene un error o si se descartaría alguna clave (las claves que faltan y las obsoletas no son errores). `list` muestra lo que una instancia cargaría desde la carpeta (`--locales <dir>` para otra), con qué tan completo está cada idioma. La completitud cuenta las claves traducidas: un valor que sigue igual al texto en inglés cuenta como no traducido, así que una plantilla recién creada está en 0 %, y las palabras que en tu idioma se escriben igual (como "JSON") también cuentan como no traducidas.
 
 Las reglas que debe seguir un archivo:
 
@@ -88,4 +86,4 @@ Los problemas se informan en el stderr de la instancia, nunca en la GUI.
 
 ### Enviarlo al proyecto
 
-Un idioma que te funciona puede convertirse en uno integrado: envía el archivo como pull request al proyecto. El formato del archivo y los pasos se describen en `docs/i18n.md` (llega con la entrega 3b de B6).
+Un idioma que te funciona puede convertirse en uno integrado: envía el archivo como pull request al proyecto. El formato del archivo y los pasos se describen en [`docs/i18n.md`](../../i18n.md).

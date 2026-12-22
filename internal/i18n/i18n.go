@@ -36,12 +36,36 @@ type Value struct {
 	Plural map[string]string
 }
 
-// MarshalJSON writes a string, or an object for a plural value.
+// MarshalJSON writes a string, or an object for a plural value (keys
+// sorted), without HTML escaping: an encoder with SetEscapeHTML(false)
+// then writes < > & as they are, like JSON.stringify.
 func (v Value) MarshalJSON() ([]byte, error) {
 	if v.Plural != nil {
-		return json.Marshal(v.Plural)
+		return pluralJSON(v.Plural), nil
 	}
-	return json.Marshal(v.Text)
+	return jsonString(v.Text), nil
+}
+
+// pluralJSON is a plural object's JSON with its keys sorted, no spaces and
+// no HTML escaping.
+func pluralJSON(m map[string]string) []byte {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		buf.Write(jsonString(k))
+		buf.WriteByte(':')
+		buf.Write(jsonString(m[k]))
+	}
+	buf.WriteByte('}')
+	return buf.Bytes()
 }
 
 // UnmarshalJSON reads a string or an object of strings.
@@ -115,27 +139,9 @@ type Catalog struct {
 // keys sorted, no spaces and no HTML escaping (the bytes JSON.stringify
 // gives for the same sorted object).
 func Hash(v Value) string {
-	var data []byte
-	if v.Plural == nil {
-		data = []byte(v.Text)
-	} else {
-		keys := make([]string, 0, len(v.Plural))
-		for k := range v.Plural {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		var buf bytes.Buffer
-		buf.WriteByte('{')
-		for i, k := range keys {
-			if i > 0 {
-				buf.WriteByte(',')
-			}
-			buf.Write(jsonString(k))
-			buf.WriteByte(':')
-			buf.Write(jsonString(v.Plural[k]))
-		}
-		buf.WriteByte('}')
-		data = buf.Bytes()
+	data := []byte(v.Text)
+	if v.Plural != nil {
+		data = pluralJSON(v.Plural)
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])[:12]

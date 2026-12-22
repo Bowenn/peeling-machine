@@ -10,6 +10,8 @@
 //	peeling-machine api token        # print the API token
 //	peeling-machine api url          # print the GUI link with the token
 //	peeling-machine mcp [flags]      # MCP server on stdio (docs/mcp.md)
+//	peeling-machine locales template|check|list
+//	                                 # language files for --locales (docs/i18n.md)
 package main
 
 import (
@@ -43,6 +45,9 @@ import (
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "record" {
 		os.Exit(runRecord(os.Args[2:], osRecordIO()))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "locales" {
+		os.Exit(runLocales(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -80,7 +85,7 @@ func run(args []string) error {
 	if fs.NArg() > 0 {
 		// Without this, `peeling-machine foo --api-addr x` would silently
 		// ignore every flag after the stray word.
-		return fmt.Errorf("unexpected argument %q (subcommands: run, record, env, ca export, api token, api url, mcp)", fs.Arg(0))
+		return fmt.Errorf("unexpected argument %q (subcommands: run, record, env, ca export, api token, api url, mcp, locales)", fs.Arg(0))
 	}
 	if err := checkEphemeral(fs, opts); err != nil {
 		return err

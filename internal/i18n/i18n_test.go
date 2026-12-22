@@ -1,6 +1,7 @@
 package i18n
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -36,6 +37,27 @@ func TestValueJSON(t *testing.T) {
 		var out Value
 		if err := json.Unmarshal(b, &out); err != nil || !reflect.DeepEqual(in, out) {
 			t.Errorf("round trip %s: %+v %v", b, out, err)
+		}
+	}
+}
+
+func TestValueMarshalNoEscape(t *testing.T) {
+	for _, c := range []struct {
+		v    Value
+		want string
+	}{
+		{Value{Text: "<ca-dir> & co"}, `"<ca-dir> & co"`},
+		{Value{Plural: map[string]string{"other": "<b>{n}</b>"}}, `{"other":"<b>{n}</b>"}`},
+	} {
+		// An encoder without HTML escaping (as `locales template` writes)
+		// keeps < > & as they are.
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		err := enc.Encode(map[string]Value{"k": c.v})
+		got := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(buf.String()), `{"k":`), "}")
+		if err != nil || got != c.want {
+			t.Errorf("%+v: %s, %v; want %s", c.v, got, err, c.want)
 		}
 	}
 }
@@ -190,6 +212,31 @@ func TestValidateFileErrors(t *testing.T) {
 		c.Meta = m
 		if _, _, err := Validate(c, testEN()); err == nil {
 			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+func TestCompleteness(t *testing.T) {
+	en := testEN() // 5 keys
+	c := &Catalog{Meta: Meta{Code: "es", Name: "Español"},
+		GUI: map[string]Value{
+			"toolbar.clear": {Text: "Borrar"},                                                             // translated
+			"good":          {Text: "Good"},                                                               // same as English: untranslated
+			"list.count":    {Plural: map[string]string{"one": "{n} exchange", "other": "{n} exchanges"}}, // same plural forms
+			"rules.saved":   {Plural: map[string]string{"other": "Saved {count} rules"}},                  // a plural where English has a string
+			"unknown":       {Text: "x"},                                                                  // not an English key
+		},
+		Pages: map[string]Value{"setup.title": {Text: "Set up this device"}},
+	}
+	if got := Completeness(c, en); got != 2.0/5 {
+		t.Errorf("Completeness = %v, want 0.4", got)
+	}
+	if got := Completeness(en, en); got != 1 {
+		t.Errorf("English = %v", got)
+	}
+	for f, want := range map[float64]int{0: 0, 0.29: 29, 0.999: 99, 1: 100, 2.0 / 3: 66} {
+		if got := Percent(f); got != want {
+			t.Errorf("Percent(%v) = %d, want %d", f, got, want)
 		}
 	}
 }

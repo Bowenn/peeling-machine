@@ -2,9 +2,9 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | 한국어 | [Español](README.es.md)
 
-<!-- i18n-source: README.md sha256:5f79fccddf51 -->
+<!-- i18n-source: README.md sha256:8adee93d7031 -->
 > [!NOTE]
-> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [README.md](README.md) (버전 `5f79fccddf51`, 2026-12-21).
+> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [README.md](README.md) (버전 `8adee93d7031`, 2026-12-21).
 
 Peeling Machine은 로컬 HTTP/HTTPS 네트워크 트래픽을 캡처하고 살펴보기 위한 개발자 도구입니다. 자체 인증 기관(CA)을 갖춘 로컬 MITM 프록시로 동작하며, 브라우저와 모바일 기기의 요청을 가로채고 복호화하여 기록하므로 API 디버깅과 네트워크 분석이 쉬워집니다.
 
@@ -63,7 +63,7 @@ macOS, Windows, Linux, Firefox, 휴대폰에서 CA를 신뢰하는 방법과 다
 - **헤드리스와 CI**: `peeling-machine record --har traffic.har -- npm test`, `env`, 컨테이너 이미지([CI와 헤드리스 사용](docs/guide/ko/08-headless.md)).
 - **VS Code 확장**: 시작 또는 연결, 요청 탐색과 재전송, 디버그 세션과 터미널을 프록시 경유로 라우팅([VS Code](docs/guide/ko/09-vscode.md)).
 - **AI 에이전트(MCP)**: 기본적으로 읽기 전용이며, 쓰기 도구는 플래그 뒤에 있고, 비밀 정보는 마스킹됩니다([AI 에이전트](docs/guide/ko/10-mcp.md)).
-- **언어**: GUI, 연결 페이지, 확장을 영어, 중국어 간체, 일본어, 한국어, 스페인어로 제공하며, 폴더에서 직접 만든 언어도 사용할 수 있습니다(다국어 작업 B6과 함께 제공 예정. [언어](docs/guide/ko/12-languages.md)).
+- **언어**: GUI, 연결 페이지, 확장을 영어, 중국어 간체, 일본어, 한국어, 스페인어로 제공하며, 폴더에서 직접 만든 언어도 사용할 수 있습니다([언어](docs/guide/ko/12-languages.md)).
 
 아직 계획 중인 항목: 로드맵 [`docs/plan.md`](docs/plan.md)를 참고하세요.
 

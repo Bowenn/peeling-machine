@@ -365,7 +365,11 @@
     },
     "har.importing": "导入中…",
     "lang.button-title": "语言",
+    "lang.completeness": "已翻译 {pct}%",
     "lang.note": "翻译由 Claude 完成；以英文为准",
+    "lang.overridden": "含本地修改",
+    "lang.user-note": "用户提供的语言来自此服务器的 locales 文件夹，并非由 Claude 翻译。",
+    "lang.user-provided": "用户提供",
     "replay.add-header": "添加 header",
     "replay.binary": {
       "other": "二进制 body（{n} 字节）— 原样发送；不支持编辑二进制 body。"
@@ -1557,7 +1561,11 @@
     "gui.har.imported-skipped": "1000460241e3",
     "gui.har.importing": "c01c4324f1fa",
     "gui.lang.button-title": "a4fe65264ef7",
+    "gui.lang.completeness": "7ceeef7d793d",
     "gui.lang.note": "2cd39ef00fae",
+    "gui.lang.overridden": "c5eaba8305cc",
+    "gui.lang.user-note": "bebf970f8e37",
+    "gui.lang.user-provided": "6351e758fb69",
     "gui.replay.add-header": "1192c90dd497",
     "gui.replay.binary": "02003846a69a",
     "gui.replay.body": "6ccaa6415b5e",

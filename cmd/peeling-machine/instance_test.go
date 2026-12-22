@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"io"
 	"log/slog"
 	"net"
@@ -191,4 +192,93 @@ func TestInstanceStartFailureCleansUp(t *testing.T) {
 	if len(after) > len(before) {
 		t.Fatalf("ephemeral CA left behind: %v", after)
 	}
+}
+
+func TestInstanceLocales(t *testing.T) {
+	listed := func(t *testing.T, in *instance) []string {
+		t.Helper()
+		req, _ := http.NewRequest("GET", in.addrs.APIURL+"/api/locales", nil)
+		req.Header.Set("Authorization", "Bearer "+in.token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var body struct {
+			Locales []struct{ Code string } `json:"locales"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		var codes []string
+		for _, l := range body.Locales {
+			codes = append(codes, l.Code)
+		}
+		return codes
+	}
+	start := func(t *testing.T, cfg config.Config, log *slog.Logger) *instance {
+		t.Helper()
+		in, err := startInstance(cfg, headlessOpts{}, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { in.stop() })
+		if _, err := in.serve(nil); err != nil {
+			t.Fatal(err)
+		}
+		return in
+	}
+
+	t.Run("flag", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTemplate(t, dir, "vi.json", "vi", nil)
+		cfg := freeConfig(t)
+		fs := flag.NewFlagSet("t", flag.ContinueOnError)
+		proxyFlags(fs, &cfg)
+		if err := fs.Parse([]string{"--locales", dir}); err != nil {
+			t.Fatal(err)
+		}
+		in := start(t, cfg, quietLogger())
+		if got := listed(t, in); len(got) != 6 || got[5] != "vi" {
+			t.Errorf("locales %v", got)
+		}
+		if in.api.Locales.Dir() != dir {
+			t.Errorf("Dir %q", in.api.Locales.Dir())
+		}
+	})
+
+	t.Run("default folder", func(t *testing.T) {
+		cfg := freeConfig(t)
+		if err := os.Mkdir(filepath.Join(cfg.CADir, "locales"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeTemplate(t, filepath.Join(cfg.CADir, "locales"), "vi.json", "vi", nil)
+		in := start(t, cfg, quietLogger())
+		if got := listed(t, in); len(got) != 6 {
+			t.Errorf("locales %v", got)
+		}
+	})
+
+	t.Run("no folder", func(t *testing.T) {
+		var logs bytes.Buffer
+		in := start(t, freeConfig(t), slog.New(slog.NewTextHandler(&logs, nil)))
+		if got := listed(t, in); len(got) != 5 {
+			t.Errorf("locales %v", got)
+		}
+		if strings.Contains(logs.String(), "level=WARN") {
+			t.Errorf("warnings: %s", logs.String())
+		}
+	})
+
+	t.Run("not a folder", func(t *testing.T) {
+		cfg := freeConfig(t)
+		cfg.Locales = filepath.Join(cfg.CADir, "api-token-file")
+		if err := os.WriteFile(cfg.Locales, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if in, err := startInstance(cfg, headlessOpts{}, quietLogger()); err == nil {
+			in.stop()
+			t.Error("a file as --locales: no error")
+		}
+	})
 }

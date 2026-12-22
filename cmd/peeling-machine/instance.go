@@ -19,6 +19,7 @@ import (
 	"github.com/bowen/peeling-machine/internal/capture"
 	"github.com/bowen/peeling-machine/internal/config"
 	"github.com/bowen/peeling-machine/internal/decode"
+	"github.com/bowen/peeling-machine/internal/i18n"
 	"github.com/bowen/peeling-machine/internal/proxy"
 	"github.com/bowen/peeling-machine/internal/proxyenv"
 	"github.com/bowen/peeling-machine/internal/rewrite"
@@ -63,6 +64,7 @@ func proxyFlags(fs *flag.FlagSet, cfg *config.Config) {
 	fs.StringVar(&cfg.UpstreamSOCKS5, "upstream-socks5", cfg.UpstreamSOCKS5, "chain through a SOCKS5 proxy, e.g. host:1080 or socks5://user:pass@host:1080")
 	fs.StringVar(&cfg.ProxiesConfig, "proxies-config", cfg.ProxiesConfig, "JSON rules file for per-host upstream dispatch (see docs/proxies.md); overrides --upstream-http/--upstream-socks5")
 	fs.StringVar(&cfg.Protocols, "protocols", cfg.Protocols, "JSON protocol decoders file for raw TCP streams, hot-reloaded and saved by PUT /api/protocols (see docs/protocols.md); created on first save. Empty keeps decoders in memory only")
+	fs.StringVar(&cfg.Locales, "locales", cfg.Locales, "folder of language files that add or correct the GUI's and the pairing pages' languages, reloaded when they change (see docs/i18n.md; peeling-machine locales template|check|list). Default: locales in --ca-dir, if it exists")
 	fs.StringVar(&cfg.Rewrites, "rewrites", cfg.Rewrites, "JSON rewrite rules file, hot-reloaded and saved by the GUI / PUT /api/rewrites (see docs/rewrites.md); created on first save. Empty keeps rules in memory only")
 	fs.StringVar(&cfg.TLSPassthrough, "tls-passthrough", cfg.TLSPassthrough, "comma-separated host globs whose TLS is tunneled without decryption (apps that pin certificates), e.g. '*.apple.com,pinned.example.com'")
 	fs.StringVar(&cfg.TLSPassthroughFile, "tls-passthrough-file", cfg.TLSPassthroughFile, "file of host globs to tunnel without decryption, one per line ('#' comments), reloaded when it changes; adds to --tls-passthrough")
@@ -198,8 +200,17 @@ func startInstance(cfg config.Config, o headlessOpts, logger *slog.Logger) (in *
 	in.closers = append(in.closers, passthrough.Stop)
 	in.proxy.Passthrough = passthrough
 
+	var locales *i18n.Set
+	if !o.noAPI {
+		if locales, err = openLocales(in.cfg, logger); err != nil {
+			return in, err
+		}
+		in.closers = append(in.closers, locales.Stop)
+	}
+
 	if !o.noAPI {
 		in.api = api.New(in.cfg.APIAddr, store, in.ca)
+		in.api.Locales = locales
 		in.api.Token = in.token
 		in.api.ProxyAddr = in.cfg.ProxyAddr
 		in.api.BodyCap = in.cfg.BodyCap
@@ -225,6 +236,9 @@ func startInstance(cfg config.Config, o headlessOpts, logger *slog.Logger) (in *
 		attrs = append(attrs, "api", in.cfg.APIAddr, "gui", in.addrs.APIURL+"/", "token", api.TokenPath(in.cfg.CADir))
 	} else {
 		attrs = append(attrs, "api", "off")
+	}
+	if locales != nil {
+		attrs = append(attrs, "locales", localesDesc(locales))
 	}
 	attrs = append(attrs, "ca", in.ca.CertPath(), "upstream", upstreamKind,
 		"rewrites", rewritesDesc(rewrites), "protocols", protocolsDesc(protocols), "store", storeDesc, "tls_passthrough", passthroughDesc(in.cfg, passthrough))
@@ -402,4 +416,29 @@ func plural(n int, one, many string) string {
 		return "1 " + one
 	}
 	return fmt.Sprintf("%d %s", n, many)
+}
+
+// openLocales loads the languages of the GUI and the pairing pages: the
+// built-in ones plus the --locales folder (or <ca-dir>/locales, which
+// needn't exist), watched until the instance stops.
+func openLocales(cfg config.Config, logger *slog.Logger) (*i18n.Set, error) {
+	dir, explicit := cfg.LocalesDir()
+	if explicit {
+		return i18n.FromDir(dir, logger)
+	}
+	return i18n.FromDefaultDir(dir, logger)
+}
+
+// localesDesc says where outside languages come from, for the startup line.
+func localesDesc(s *i18n.Set) string {
+	var outside []string
+	for _, l := range s.Languages() {
+		if l.UserProvided {
+			outside = append(outside, l.Code)
+		}
+	}
+	if len(outside) == 0 {
+		return s.Dir() + " (none)"
+	}
+	return s.Dir() + " (" + strings.Join(outside, ",") + ")"
 }

@@ -32,6 +32,9 @@ type Config struct {
 	// Protocols is the protocol decoders file (docs/protocols.md); empty
 	// keeps them in memory only.
 	Protocols string
+	// Locales is the folder of outside language files (docs/i18n.md);
+	// empty means LocalesDir's default, locales in CADir.
+	Locales string
 
 	// Store is "ring" (in memory, BufferSize exchanges) or "sqlite"
 	// (StorePath, kept across restarts).
@@ -51,6 +54,16 @@ func (c Config) StoreFile() string {
 		return c.StorePath
 	}
 	return filepath.Join(c.CADir, "captures.db")
+}
+
+// LocalesDir is the folder of outside language files: Locales, or locales
+// in the CA directory. explicit says Locales named it (a missing folder is
+// then worth a warning; the default one needn't exist).
+func (c Config) LocalesDir() (dir string, explicit bool) {
+	if strings.TrimSpace(c.Locales) != "" {
+		return c.Locales, true
+	}
+	return filepath.Join(c.CADir, "locales"), false
 }
 
 func Default() (Config, error) {

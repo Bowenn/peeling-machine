@@ -961,14 +961,19 @@ set. Both answer `200` with:
 
 <a id="page-language"></a>**Language.** Both pages (and the "Token
 required" page) are in English, Simplified Chinese, Japanese, Korean or
-Spanish (B6; catalogs in `internal/i18n/locales`, English authoritative):
+Spanish (B6; catalogs in `internal/i18n/locales`, English authoritative),
+or in a language from the instance's `--locales` folder
+([`i18n.md`](i18n.md)):
 
-- `?lang=<code>` (`en`, `zh-CN`, `ja`, `ko`, `es`; case and region are
-  matched, so `zh-cn` or `es-MX` work) picks one. A value that is not one of
+- `?lang=<code>` (`en`, `zh-CN`, `ja`, `ko`, `es` or a code from the folder,
+  as `GET /api/locales` lists them; case and region are matched, so `zh-cn`
+  or `es-MX` work) picks one. A value that is not one of
   the available languages, or longer than 35 bytes, is ignored and never
   echoed.
-- Otherwise the best match for `Accept-Language`; Traditional Chinese
-  (`zh-TW`, `zh-HK`, `zh-Hant`) gets Simplified Chinese. Otherwise English.
+- Otherwise the best match for `Accept-Language` (the first preference
+  that matches well wins); Traditional Chinese (`zh-TW`, `zh-HK`,
+  `zh-Hant`) gets Simplified Chinese unless the folder has a Traditional
+  Chinese file. Otherwise English.
 - `<html lang>` names the language. A switch at the bottom links every
   language with `?lang=`, keeping the page's other parameters (`ip`) except
   `token`. While `?lang=` chose the language, `/pair`'s address links keep
@@ -1005,6 +1010,70 @@ the proxy's bound address (a note instead when the proxy is on loopback). It
 reveals nothing a device that can reach the API port doesn't already get
 from `/api/ca` and the open proxy port: no token, no traffic, no list of this
 machine's addresses. The `Host` allowlist applies as everywhere.
+
+### Languages
+
+The languages the GUI can offer: the five built-in ones and any loaded
+from the instance's `--locales` folder ([`i18n.md`](i18n.md)). Both
+endpoints need the token like every `/api/*` route, answer
+`Cache-Control: no-cache`, and are read-only: nothing in the API writes a
+language file.
+
+#### `GET /api/locales`
+
+```jsonc
+{
+  "locales": [
+    { "code": "en", "name": "English", "english_name": "English",
+      "builtin": true, "user_provided": false, "completeness": 1 },
+    { "code": "ja", "name": "日本語", "english_name": "Japanese",
+      "builtin": true, "user_provided": true, "completeness": 0.972 },  // a built-in language with overrides from the folder
+    { "code": "vi", "name": "Tiếng Việt", "english_name": "Vietnamese",
+      "builtin": false, "user_provided": true, "completeness": 0.52 }   // a language added by the folder
+  ]
+}
+```
+
+- Order: English, the built-in languages (`zh-CN`, `ja`, `ko`, `es`), then
+  the others by code.
+- `builtin`: bundled with the binary and the GUI. `user_provided`: a file in
+  the folder contributes, either a whole language (`builtin: false`) or
+  overrides of a built-in one. The GUI fetches `GET /api/locales/{code}` for
+  every language with `user_provided`.
+- `completeness`: the share of English keys (`gui` and `pages` together)
+  the language translates, `0`–`1`: a key counts only when, after
+  validation, its value differs from the English one. Missing keys, dropped
+  keys and values identical to English (a fresh `locales template` file, or
+  strings that legitimately stay the same, such as "JSON") count as
+  untranslated, so built-in languages are slightly below `1`; English is
+  `1`. A built-in language with overrides is counted over the merged
+  language. `peeling-machine locales list` and `check` show the same
+  number, rounded down to a whole percent.
+- `name` is the language's name in itself (the menu label), `english_name`
+  its English name.
+
+#### `GET /api/locales/{code}`
+
+```jsonc
+{
+  "code": "vi",
+  "gui": {
+    "toolbar.clear": "Xóa",                                      // translated
+    "toolbar.download-ca": "Download CA",                        // not translated: English
+    "diff.fold.lines": { "other": "{n} dòng không đổi" }          // plural forms, CLDR categories
+  }
+}
+```
+
+- `gui` holds every key of the English `gui` section, merged key by key:
+  the folder's file, then the built-in translation of that code, then
+  English. Values are plain text with `{name}` placeholders (see
+  [`i18n.md`](i18n.md#the-file)); render them as text.
+- `{code}` must be exactly a `code` from `GET /api/locales` (`zh-CN`, not
+  `zh-cn`); it is looked up among the loaded languages, never used as a
+  path. Anything else is `404 {"error": "unknown language"}`.
+- The pairing pages' `pages` section isn't served: those pages are rendered
+  by the server.
 
 ### `GET /api/health`
 

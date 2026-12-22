@@ -2,9 +2,9 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | Español
 
-<!-- i18n-source: README.md sha256:5f79fccddf51 -->
+<!-- i18n-source: README.md sha256:8adee93d7031 -->
 > [!NOTE]
-> Traducido del inglés por Claude. La versión en inglés es la de referencia: [README.md](README.md) (versión `5f79fccddf51`, 2026-12-21).
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [README.md](README.md) (versión `8adee93d7031`, 2026-12-21).
 
 Peeling Machine es una herramienta para desarrolladores que captura e inspecciona el tráfico de red HTTP/HTTPS local. Funciona como un proxy MITM local con su propia autoridad de certificación (CA), que intercepta, descifra y registra las solicitudes de navegadores y dispositivos móviles para depurar APIs y analizar la red con facilidad.
 
@@ -63,7 +63,7 @@ Confiar en la CA en macOS, Windows, Linux, Firefox y teléfonos, y volver a quit
 - **Sin interfaz y CI**: `peeling-machine record --har traffic.har -- npm test`, `env`, una imagen de contenedor ([Uso en CI y sin interfaz (headless)](docs/guide/es/08-headless.md)).
 - **Extensión de VS Code**: inicia o conéctate, explora y reproduce intercambios, enruta sesiones de depuración y terminales ([VS Code](docs/guide/es/09-vscode.md)).
 - **Agentes de IA (MCP)**: solo lectura de forma predeterminada, herramientas de escritura detrás de un flag, secretos ocultos ([Agentes de IA](docs/guide/es/10-mcp.md)).
-- **Idiomas**: la GUI, las páginas de vinculación y la extensión en inglés, chino simplificado, japonés, coreano y español, y los tuyos desde una carpeta (llegan con el trabajo multilingüe, B6; [Idiomas](docs/guide/es/12-languages.md)).
+- **Idiomas**: la GUI, las páginas de vinculación y la extensión en inglés, chino simplificado, japonés, coreano y español, y los tuyos desde una carpeta ([Idiomas](docs/guide/es/12-languages.md)).
 
 Lo que aún está planeado: consulta la hoja de ruta, [`docs/plan.md`](docs/plan.md).
 
