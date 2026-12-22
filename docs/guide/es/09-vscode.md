@@ -1,10 +1,10 @@
 # VS Code
 
-<!-- i18n-source: docs/guide/en/09-vscode.md sha256:62e76291bfe4 -->
+<!-- i18n-source: docs/guide/en/09-vscode.md sha256:21bed7bda650 -->
 > [!NOTE]
-> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/09-vscode.md](../en/09-vscode.md) (versión `62e76291bfe4`, 2026-12-21).
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/09-vscode.md](../en/09-vscode.md) (versión `21bed7bda650`, 2026-12-21).
 
-La extensión de Peeling Machine para VS Code inicia una instancia o se conecta a una en ejecución, lista y filtra sus intercambios en una vista propia, los abre y los reproduce, abre la GUI en tu navegador y puede enrutar las sesiones de depuración y las terminales nuevas por el proxy con la CA de confianza. Su propia referencia, con cada configuración y los detalles de seguridad, es [`vscode/README.md`](../../../vscode/README.md).
+La extensión de Peeling Machine para VS Code inicia una instancia o se conecta a una en ejecución, lista y filtra sus intercambios en una vista propia, los abre y los reproduce, abre la GUI en tu navegador y puede enrutar las sesiones de depuración y las terminales nuevas por el proxy con la CA de confianza. Su propia referencia, con cada configuración y los detalles de seguridad, es [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md).
 
 ## Instalación
 
@@ -57,7 +57,7 @@ Las variables son las de `peeling-machine env --shell json` ([Las variables](08-
 - Solo instancias loopback, salvo que se establezca `peelingMachine.allowNonLoopback`.
 - Las configuraciones que eligen el binario, sus argumentos o una instancia tienen alcance de máquina, así que el `.vscode/settings.json` de un área de trabajo no puede establecerlas: abrir un repositorio no puede hacer que la extensión ejecute un programa ni que envíe el token a otro lugar.
 
-En una máquina compartida con otros usuarios, lee las notas de [`vscode/README.md`](../../../vscode/README.md#start-attach-stop).
+En una máquina compartida con otros usuarios, lee las notas de [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md#start-attach-stop).
 
 ## Idioma
 

@@ -31,4 +31,4 @@ In English only, for contracts and details:
 - [`docs/rewrites.md`](../../rewrites.md): the rewrite rules file.
 - [`docs/proxies.md`](../../proxies.md): per-host upstream proxy rules.
 - [`docs/protocols.md`](../../protocols.md): protocol decoders.
-- [`vscode/README.md`](../../../vscode/README.md): the VS Code extension.
+- [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md): the VS Code extension.

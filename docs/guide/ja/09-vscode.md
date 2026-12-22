@@ -1,10 +1,10 @@
 # VS Code
 
-<!-- i18n-source: docs/guide/en/09-vscode.md sha256:62e76291bfe4 -->
+<!-- i18n-source: docs/guide/en/09-vscode.md sha256:21bed7bda650 -->
 > [!NOTE]
-> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/09-vscode.md](../en/09-vscode.md)（バージョン `62e76291bfe4`、2026-12-21）。
+> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/09-vscode.md](../en/09-vscode.md)（バージョン `21bed7bda650`、2026-12-21）。
 
-VS Code 用の Peeling Machine 拡張機能は、インスタンスを起動するか実行中のインスタンスにアタッチし、その通信を専用のビューで一覧・フィルターし、開いたりリプレイしたりでき、GUI をブラウザーで開き、デバッグセッションや新しいターミナルを CA を信頼した状態でプロキシ経由にできます。すべての設定とセキュリティの詳細を含む拡張機能自身のリファレンスは [`vscode/README.md`](../../../vscode/README.md) です。
+VS Code 用の Peeling Machine 拡張機能は、インスタンスを起動するか実行中のインスタンスにアタッチし、その通信を専用のビューで一覧・フィルターし、開いたりリプレイしたりでき、GUI をブラウザーで開き、デバッグセッションや新しいターミナルを CA を信頼した状態でプロキシ経由にできます。すべての設定とセキュリティの詳細を含む拡張機能自身のリファレンスは [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md) です。
 
 ## インストール
 
@@ -57,7 +57,7 @@ code --install-extension peeling-machine.vsix
 - `peelingMachine.allowNonLoopback` を設定しない限り、loopback のインスタンスだけを扱います。
 - バイナリ、その引数、インスタンスを選ぶ設定はマシンスコープなので、ワークスペースの `.vscode/settings.json` からは設定できません。リポジトリを開いただけで、拡張機能にプログラムを実行させたり token をどこかに送らせたりすることはできません。
 
-ほかのユーザーと共有しているマシンでは、[`vscode/README.md`](../../../vscode/README.md#start-attach-stop) の注意事項を読んでください。
+ほかのユーザーと共有しているマシンでは、[`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md#start-attach-stop) の注意事項を読んでください。
 
 ## 言語
 

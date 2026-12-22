@@ -1,10 +1,10 @@
 # VS Code
 
-<!-- i18n-source: docs/guide/en/09-vscode.md sha256:62e76291bfe4 -->
+<!-- i18n-source: docs/guide/en/09-vscode.md sha256:21bed7bda650 -->
 > [!NOTE]
-> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/09-vscode.md](../en/09-vscode.md) (버전 `62e76291bfe4`, 2026-12-21).
+> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/09-vscode.md](../en/09-vscode.md) (버전 `21bed7bda650`, 2026-12-21).
 
-VS Code용 Peeling Machine 확장은 인스턴스를 시작하거나 실행 중인 인스턴스에 연결하고, 그 요청을 자체 보기에 나열하고 필터링하며, 요청을 열고 재전송하고, 브라우저에서 GUI를 열고, CA를 신뢰하도록 설정한 채로 디버그 세션과 새 터미널이 프록시를 경유하게 할 수 있습니다. 모든 설정과 보안 세부 사항을 담은 확장 자체의 레퍼런스는 [`vscode/README.md`](../../../vscode/README.md)입니다.
+VS Code용 Peeling Machine 확장은 인스턴스를 시작하거나 실행 중인 인스턴스에 연결하고, 그 요청을 자체 보기에 나열하고 필터링하며, 요청을 열고 재전송하고, 브라우저에서 GUI를 열고, CA를 신뢰하도록 설정한 채로 디버그 세션과 새 터미널이 프록시를 경유하게 할 수 있습니다. 모든 설정과 보안 세부 사항을 담은 확장 자체의 레퍼런스는 [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md)입니다.
 
 ## 설치
 
@@ -57,7 +57,7 @@ code --install-extension peeling-machine.vsix
 - `peelingMachine.allowNonLoopback`을 설정하지 않으면 loopback 인스턴스만 사용합니다.
 - 바이너리, 그 인수, 인스턴스를 고르는 설정은 머신 범위이므로 워크스페이스의 `.vscode/settings.json`으로는 설정할 수 없습니다. 저장소를 여는 것만으로 확장이 프로그램을 실행하거나 token을 다른 곳으로 보내게 만들 수는 없습니다.
 
-다른 사용자와 함께 쓰는 머신이라면 [`vscode/README.md`](../../../vscode/README.md#start-attach-stop)의 안내를 읽어 보세요.
+다른 사용자와 함께 쓰는 머신이라면 [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md#start-attach-stop)의 안내를 읽어 보세요.
 
 ## 언어
 

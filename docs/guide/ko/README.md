@@ -2,9 +2,9 @@
 
 [English](../en/README.md) | [简体中文](../zh-CN/README.md) | [日本語](../ja/README.md) | 한국어 | [Español](../es/README.md)
 
-<!-- i18n-source: docs/guide/en/README.md sha256:24d3fd748416 -->
+<!-- i18n-source: docs/guide/en/README.md sha256:650613977c45 -->
 > [!NOTE]
-> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/README.md](../en/README.md) (버전 `24d3fd748416`, 2026-12-21).
+> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/README.md](../en/README.md) (버전 `650613977c45`, 2026-12-21).
 
 Peeling Machine은 로컬 HTTP/HTTPS 디버깅 프록시입니다. 브라우저, 명령줄 도구, 앱 또는 휴대폰이 이 프록시를 거치도록 설정하면, 모든 요청과 응답을 복호화하여 브라우저의 GUI에 보여 줍니다. 또한 WebSocket, 원시 TCP 스트림, UDP 데이터그램을 기록하고, 트래픽을 재전송·보류·재작성할 수 있으며, CI에서 헤드리스로, VS Code 안에서, 그리고 AI 에이전트용으로 실행됩니다.
 
@@ -35,4 +35,4 @@ Peeling Machine은 로컬 HTTP/HTTPS 디버깅 프록시입니다. 브라우저,
 - [`docs/rewrites.md`](../../rewrites.md): 재작성 규칙 파일.
 - [`docs/proxies.md`](../../proxies.md): 호스트별 업스트림 프록시 규칙.
 - [`docs/protocols.md`](../../protocols.md): 프로토콜 디코더.
-- [`vscode/README.md`](../../../vscode/README.md): VS Code 확장.
+- [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md): VS Code 확장.

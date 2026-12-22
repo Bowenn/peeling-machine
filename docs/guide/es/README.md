@@ -2,9 +2,9 @@
 
 [English](../en/README.md) | [简体中文](../zh-CN/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | Español
 
-<!-- i18n-source: docs/guide/en/README.md sha256:24d3fd748416 -->
+<!-- i18n-source: docs/guide/en/README.md sha256:650613977c45 -->
 > [!NOTE]
-> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/README.md](../en/README.md) (versión `24d3fd748416`, 2026-12-21).
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/README.md](../en/README.md) (versión `650613977c45`, 2026-12-21).
 
 Peeling Machine es un proxy local de depuración HTTP/HTTPS: dirige hacia él un navegador, una herramienta de línea de comandos, una app o un teléfono, y te muestra cada solicitud y respuesta, descifradas, en una GUI en tu navegador. También registra WebSockets, flujos TCP sin procesar y datagramas UDP, te permite reproducir, pausar y reescribir el tráfico, y funciona sin interfaz (headless) en CI, dentro de VS Code y para agentes de IA.
 
@@ -35,4 +35,4 @@ Solo en inglés, para contratos y detalles:
 - [`docs/rewrites.md`](../../rewrites.md): el archivo de reglas de reescritura.
 - [`docs/proxies.md`](../../proxies.md): reglas de proxy upstream por host.
 - [`docs/protocols.md`](../../protocols.md): decodificadores de protocolo.
-- [`vscode/README.md`](../../../vscode/README.md): la extensión de VS Code.
+- [`vscode/README.md`](https://github.com/Bowenn/peeling-machine/blob/master/vscode/README.md): la extensión de VS Code.
