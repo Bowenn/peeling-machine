@@ -1,12 +1,90 @@
 # インストールと初回起動
 
-<!-- i18n-source: docs/guide/en/01-install.md sha256:b9fb16e44cb1 -->
+<!-- i18n-source: docs/guide/en/01-install.md sha256:813ec03f9d5b -->
 > [!NOTE]
-> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/01-install.md](../en/01-install.md)（バージョン `b9fb16e44cb1`、2026-12-21）。
+> この文書は Claude が英語版から翻訳したものです。内容は英語の原文が優先されます：[docs/guide/en/01-install.md](../en/01-install.md)（バージョン `813ec03f9d5b`、2026-12-21）。
 
-この章では、Peeling Machine をビルドして起動し、マシンに信頼させるまでを説明します。開く 2 つのポート、HTTPS の復号に使うルート証明書（CA）、各システムとブラウザでその CA を信頼する方法、そして再び削除する方法です。最後にすべてのコマンドラインフラグを載せています。
+この章では、Peeling Machine をインストールして（リリースのダウンロード、またはソースからのビルド）起動し、マシンに信頼させるまでを説明します。開く 2 つのポート、HTTPS の復号に使うルート証明書（CA）、各システムとブラウザでその CA を信頼する方法、そして再び削除する方法です。最後にすべてのコマンドラインフラグを載せています。
+
+## リリースをダウンロードする
+
+[GitHub Releases](https://github.com/Bowenn/peeling-machine/releases) の各リリースには、プラットフォームごとにアーカイブが 1 つあります。中のバイナリがアプリケーションのすべてで、GUI も含まれています。他にインストールするものはありません。
+
+| システム | アーカイブ |
+| --- | --- |
+| macOS、Apple シリコン | `peeling-machine_<version>_darwin_arm64.tar.gz` |
+| macOS、Intel | `peeling-machine_<version>_darwin_amd64.tar.gz` |
+| Linux、x86-64 | `peeling-machine_<version>_linux_amd64.tar.gz` |
+| Linux、ARM64 | `peeling-machine_<version>_linux_arm64.tar.gz` |
+| Windows、x64 | `peeling-machine_<version>_windows_amd64.zip` |
+| Windows、ARM64 | `peeling-machine_<version>_windows_arm64.zip` |
+
+各アーカイブには、`peeling-machine` バイナリ（Windows では `peeling-machine.exe`）、短い `README.txt`、`LICENSE`、`THIRD_PARTY_NOTICES.txt`（バイナリに組み込まれた Go と JavaScript のコードのライセンス）が入っています。自分のアーカイブと `checksums.txt` を同じリリースからダウンロードしてください。
+
+### ダウンロードを検証する
+
+`checksums.txt` には、すべてのアーカイブの SHA-256 チェックサムが載っています。ダウンロードしたフォルダで:
+
+```bash
+# macOS
+shasum -a 256 --ignore-missing -c checksums.txt
+
+# Linux
+sha256sum --ignore-missing -c checksums.txt
+```
+
+自分のアーカイブが `OK` と表示されれば問題ありません。Windows では PowerShell でチェックサムを表示し、`checksums.txt` のそのアーカイブの行と比べます:
+
+```powershell
+Get-FileHash .\peeling-machine_0.1.0_windows_amd64.zip -Algorithm SHA256
+```
+
+一致すれば、ダウンロードが完全で、リリースが公開したファイルそのものだとわかります。チェックサムは同じページから来ているので、誰がビルドしたかまでは証明できません。バイナリにはまだ署名がありません。
+
+### PATH に置く
+
+アーカイブの中にはフォルダがないので、フォルダを作ってそこに展開します。macOS と Linux では（自分のアーカイブ名に置き換えてください）:
+
+```bash
+mkdir peeling-machine && tar -xzf peeling-machine_0.1.0_darwin_arm64.tar.gz -C peeling-machine
+mkdir -p ~/.local/bin && install -m 0755 peeling-machine/peeling-machine ~/.local/bin/
+peeling-machine version
+```
+
+`~/.local/bin` がまだ `PATH` に入っていなければ、シェルのプロファイル（`~/.zshrc`、`~/.bashrc`）に `export PATH="$HOME/.local/bin:$PATH"` を追加するか、代わりに `sudo` で `/usr/local/bin` にインストールします。
+
+Windows では zip を展開し（右クリック → **すべて展開**）、展開したフォルダで PowerShell を使います:
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Programs\peeling-machine"
+New-Item -ItemType Directory -Force $dir | Out-Null
+Copy-Item .\peeling-machine.exe $dir
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$dir", "User")
+```
+
+新しい `Path` を読み込むために新しいターミナルを開き、`peeling-machine version` を実行します。バージョン、commit、ビルド日時が表示されます。
+
+### macOS で署名なしのバイナリを許可する
+
+リリースのバイナリは、まだ Apple による署名も公証もされていません。macOS はブラウザでダウンロードしたファイルを隔離（quarantine）としてマークし、検証できない隔離済みのバイナリの実行を拒否します（「“peeling-machine”にマルウェアが含まれていないことを Apple は検証できませんでした」）。このマークを一度削除します:
+
+```bash
+xattr -d com.apple.quarantine ~/.local/bin/peeling-machine
+```
+
+（`No such xattr` と出た場合はマークがなかったということです。たとえば `curl` でダウンロードしたアーカイブは隔離されません。）または一度実行してダイアログを閉じ、「システム設定」→ **プライバシーとセキュリティ** を開いて、`peeling-machine` についてのメッセージの横にある **このまま開く** をクリックします。次回の実行時に macOS がもう一度確認します。macOS 14 以前では、Finder でバイナリを Control キーを押しながらクリック → **開く** → **開く** でも同じことができます。
+
+### Windows の SmartScreen
+
+Windows は、インターネットからダウンロードした署名なしのプログラムを「Windows によって PC が保護されました」で止めることがあります。**詳細情報** をクリックし、**実行** をクリックします。このメッセージを避けるには、展開する前に zip のブロックを解除します。右クリック → **プロパティ** → **許可する** にチェック → **OK**、または PowerShell で:
+
+```powershell
+Unblock-File .\peeling-machine_0.1.0_windows_amd64.zip
+```
 
 ## 必要なもの
+
+リリースをダウンロードする代わりにソースからビルドする場合:
 
 - Go 1.26.2 以降（`go.mod` のバージョン）。
 - GUI（一度だけビルド）のために: Node 20.19+ または 22.12+ と [pnpm](https://pnpm.io)。
@@ -199,6 +277,7 @@ Firefox はどのシステムでも独自の証明書ストアを持っていま
 | `peeling-machine ca export` | ルート CA のパスを表示します。stderr に `WARN:` バナーが出ます |
 | `peeling-machine api token` | API token を表示します。必要なら作成します（curl、スクリプト、MCP サーバー用） |
 | `peeling-machine api url` | 別のデバイスのブラウザ用に、token 付きの GUI のリンクを表示します |
+| `peeling-machine version` | バージョン、commit、ビルド日時を表示します（`--version` も可） |
 | `peeling-machine mcp` | 実行中のインスタンスに対する、AI エージェント向けの stdio 上の MCP サーバー。`--mcp-allow-write` を付けない限り読み取り専用です（[AI エージェント](10-mcp.md)） |
 
 `ca` と `api` は `--ca-dir` を受け付けます。`api url` は `--api-addr` も受け付けます。

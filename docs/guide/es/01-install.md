@@ -1,12 +1,90 @@
 # Instalación y primera ejecución
 
-<!-- i18n-source: docs/guide/en/01-install.md sha256:b9fb16e44cb1 -->
+<!-- i18n-source: docs/guide/en/01-install.md sha256:813ec03f9d5b -->
 > [!NOTE]
-> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/01-install.md](../en/01-install.md) (versión `b9fb16e44cb1`, 2026-12-21).
+> Traducido del inglés por Claude. La versión en inglés es la de referencia: [docs/guide/en/01-install.md](../en/01-install.md) (versión `813ec03f9d5b`, 2026-12-21).
 
-Este capítulo te ayuda a compilar Peeling Machine, ejecutarlo y hacer que tu computadora confíe en él: los dos puertos que abre, el certificado raíz (CA) que usa para descifrar HTTPS, cómo confiar en esa CA en cada sistema y navegador, y cómo volver a quitarla. Termina con todos los flags de línea de comandos.
+Este capítulo te ayuda a instalar Peeling Machine (descargando una versión publicada o compilándolo desde el código fuente), ejecutarlo y hacer que tu computadora confíe en él: los dos puertos que abre, el certificado raíz (CA) que usa para descifrar HTTPS, cómo confiar en esa CA en cada sistema y navegador, y cómo volver a quitarla. Termina con todos los flags de línea de comandos.
+
+## Descargar una versión publicada
+
+Cada versión en [GitHub Releases](https://github.com/Bowenn/peeling-machine/releases) tiene un archivo comprimido por plataforma. El binario que contiene es la aplicación completa, GUI incluida: no hay nada más que instalar.
+
+| Sistema | Archivo |
+| --- | --- |
+| macOS, Apple silicon | `peeling-machine_<version>_darwin_arm64.tar.gz` |
+| macOS, Intel | `peeling-machine_<version>_darwin_amd64.tar.gz` |
+| Linux, x86-64 | `peeling-machine_<version>_linux_amd64.tar.gz` |
+| Linux, ARM64 | `peeling-machine_<version>_linux_arm64.tar.gz` |
+| Windows, x64 | `peeling-machine_<version>_windows_amd64.zip` |
+| Windows, ARM64 | `peeling-machine_<version>_windows_arm64.zip` |
+
+Cada archivo contiene el binario `peeling-machine` (`peeling-machine.exe` en Windows), un `README.txt` breve, `LICENSE` y `THIRD_PARTY_NOTICES.txt` (las licencias del código Go y JavaScript integrado en el binario). Descarga tu archivo y `checksums.txt` de la misma versión.
+
+### Verificar la descarga
+
+`checksums.txt` contiene la suma de comprobación SHA-256 de cada archivo. En la carpeta donde descargaste:
+
+```bash
+# macOS
+shasum -a 256 --ignore-missing -c checksums.txt
+
+# Linux
+sha256sum --ignore-missing -c checksums.txt
+```
+
+Tu archivo debería aparecer como `OK`. En Windows, en PowerShell, imprime la suma de comprobación y compárala con la línea del archivo en `checksums.txt`:
+
+```powershell
+Get-FileHash .\peeling-machine_0.1.0_windows_amd64.zip -Algorithm SHA256
+```
+
+Si coinciden, la descarga está completa y es el archivo que publicó la versión. Las sumas vienen de la misma página, así que no prueban quién lo compiló: los binarios todavía no están firmados.
+
+### Ponerlo en tu PATH
+
+El archivo no tiene ninguna carpeta dentro, así que extráelo en una. En macOS y Linux (usa el nombre de tu archivo):
+
+```bash
+mkdir peeling-machine && tar -xzf peeling-machine_0.1.0_darwin_arm64.tar.gz -C peeling-machine
+mkdir -p ~/.local/bin && install -m 0755 peeling-machine/peeling-machine ~/.local/bin/
+peeling-machine version
+```
+
+Si `~/.local/bin` todavía no está en tu `PATH`, agrega `export PATH="$HOME/.local/bin:$PATH"` al perfil de tu shell (`~/.zshrc`, `~/.bashrc`), o instálalo en `/usr/local/bin` con `sudo`.
+
+En Windows, extrae el zip (clic derecho → **Extraer todo**) y luego, en PowerShell, dentro de la carpeta extraída:
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Programs\peeling-machine"
+New-Item -ItemType Directory -Force $dir | Out-Null
+Copy-Item .\peeling-machine.exe $dir
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$dir", "User")
+```
+
+Abre una terminal nueva, para que lea el nuevo `Path`, y ejecuta `peeling-machine version`. Imprime la versión, el commit y la fecha de compilación.
+
+### Permitir el binario sin firmar en macOS
+
+Los binarios publicados todavía no están firmados ni notarizados por Apple. macOS marca como en cuarentena los archivos descargados con un navegador y se niega a ejecutar un binario en cuarentena que no puede verificar («Apple no pudo verificar que “peeling-machine” esté libre de malware»). Quita la marca una vez:
+
+```bash
+xattr -d com.apple.quarantine ~/.local/bin/peeling-machine
+```
+
+(`No such xattr` significa que no había marca: un archivo descargado con `curl`, por ejemplo, no queda en cuarentena.) O ejecútalo una vez, cierra el diálogo, abre Configuración del Sistema → **Privacidad y seguridad** y haz clic en **Abrir de todos modos** junto al mensaje sobre `peeling-machine`; macOS vuelve a preguntar en la siguiente ejecución. En macOS 14 y anteriores, Control-clic en el binario en el Finder → **Abrir** → **Abrir** hace lo mismo.
+
+### SmartScreen en Windows
+
+Windows puede detener un programa sin firmar descargado de internet con «Windows protegió su PC». Haz clic en **Más información** y luego en **Ejecutar de todas formas**. Para evitar el aviso, desbloquea el zip antes de extraerlo: clic derecho → **Propiedades** → marca **Desbloquear** → **Aceptar**, o en PowerShell:
+
+```powershell
+Unblock-File .\peeling-machine_0.1.0_windows_amd64.zip
+```
 
 ## Requisitos
+
+Para compilar desde el código fuente en lugar de descargar una versión publicada:
 
 - Go 1.26.2 o posterior (la versión de `go.mod`).
 - Para la GUI, que se compila una vez: Node 20.19+ o 22.12+ con [pnpm](https://pnpm.io).
@@ -199,6 +277,7 @@ Para empezar de cero con una CA nueva, detén Peeling Machine, elimina `ca.crt` 
 | `peeling-machine ca export` | imprime la ruta de la CA raíz, con un aviso `WARN:` en stderr |
 | `peeling-machine api token` | imprime el token de la API, y lo crea si hace falta (para curl, scripts, el servidor MCP) |
 | `peeling-machine api url` | imprime el enlace de la GUI con el token, para un navegador en otro dispositivo |
+| `peeling-machine version` | imprime la versión, el commit y la fecha de compilación (también `--version`) |
 | `peeling-machine mcp` | servidor MCP en stdio para agentes de IA contra una instancia en ejecución; solo lectura salvo con `--mcp-allow-write` ([Agentes de IA](10-mcp.md)) |
 
 `ca` y `api` aceptan `--ca-dir`; `api url` también acepta `--api-addr`.

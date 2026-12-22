@@ -1,12 +1,90 @@
 # 설치와 첫 실행
 
-<!-- i18n-source: docs/guide/en/01-install.md sha256:b9fb16e44cb1 -->
+<!-- i18n-source: docs/guide/en/01-install.md sha256:813ec03f9d5b -->
 > [!NOTE]
-> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/01-install.md](../en/01-install.md) (버전 `b9fb16e44cb1`, 2026-12-21).
+> 이 문서는 Claude가 영어 원문을 번역한 것입니다. 내용은 영어 원문을 기준으로 합니다: [docs/guide/en/01-install.md](../en/01-install.md) (버전 `813ec03f9d5b`, 2026-12-21).
 
-이 장에서는 Peeling Machine을 빌드하고 실행하여 컴퓨터가 신뢰하도록 만듭니다. Peeling Machine이 여는 두 포트, HTTPS를 복호화하는 데 쓰는 루트 인증서(CA), 각 시스템과 브라우저에서 그 CA를 신뢰하는 방법, 그리고 다시 제거하는 방법을 다룹니다. 마지막으로 모든 명령줄 플래그를 정리합니다.
+이 장에서는 Peeling Machine을 설치하고(릴리스 다운로드 또는 소스에서 빌드) 실행하여 컴퓨터가 신뢰하도록 만듭니다. Peeling Machine이 여는 두 포트, HTTPS를 복호화하는 데 쓰는 루트 인증서(CA), 각 시스템과 브라우저에서 그 CA를 신뢰하는 방법, 그리고 다시 제거하는 방법을 다룹니다. 마지막으로 모든 명령줄 플래그를 정리합니다.
+
+## 릴리스 다운로드
+
+[GitHub Releases](https://github.com/Bowenn/peeling-machine/releases)의 각 릴리스에는 플랫폼마다 압축 파일이 하나씩 있습니다. 그 안의 바이너리가 GUI를 포함한 애플리케이션 전체이므로, 따로 설치할 것이 없습니다.
+
+| 시스템 | 압축 파일 |
+| --- | --- |
+| macOS, Apple 실리콘 | `peeling-machine_<version>_darwin_arm64.tar.gz` |
+| macOS, Intel | `peeling-machine_<version>_darwin_amd64.tar.gz` |
+| Linux, x86-64 | `peeling-machine_<version>_linux_amd64.tar.gz` |
+| Linux, ARM64 | `peeling-machine_<version>_linux_arm64.tar.gz` |
+| Windows, x64 | `peeling-machine_<version>_windows_amd64.zip` |
+| Windows, ARM64 | `peeling-machine_<version>_windows_arm64.zip` |
+
+각 압축 파일에는 `peeling-machine` 바이너리(Windows에서는 `peeling-machine.exe`), 짧은 `README.txt`, `LICENSE`, `THIRD_PARTY_NOTICES.txt`(바이너리에 내장된 Go와 JavaScript 코드의 라이선스)가 들어 있습니다. 자신의 압축 파일과 `checksums.txt`를 같은 릴리스에서 다운로드하세요.
+
+### 다운로드 검증
+
+`checksums.txt`에는 모든 압축 파일의 SHA-256 체크섬이 있습니다. 다운로드한 폴더에서:
+
+```bash
+# macOS
+shasum -a 256 --ignore-missing -c checksums.txt
+
+# Linux
+sha256sum --ignore-missing -c checksums.txt
+```
+
+자신의 압축 파일이 `OK`로 표시되어야 합니다. Windows에서는 PowerShell에서 체크섬을 출력하고 `checksums.txt`에 있는 해당 압축 파일의 줄과 비교합니다:
+
+```powershell
+Get-FileHash .\peeling-machine_0.1.0_windows_amd64.zip -Algorithm SHA256
+```
+
+일치하면 다운로드가 완전하고 릴리스가 게시한 바로 그 파일이라는 뜻입니다. 체크섬은 같은 페이지에서 오므로 누가 빌드했는지까지 증명하지는 못합니다. 바이너리에는 아직 서명이 없습니다.
+
+### PATH에 두기
+
+압축 파일 안에는 폴더가 없으므로 폴더를 만들어 그 안에 풉니다. macOS와 Linux에서(자신의 압축 파일 이름으로 바꾸세요):
+
+```bash
+mkdir peeling-machine && tar -xzf peeling-machine_0.1.0_darwin_arm64.tar.gz -C peeling-machine
+mkdir -p ~/.local/bin && install -m 0755 peeling-machine/peeling-machine ~/.local/bin/
+peeling-machine version
+```
+
+`~/.local/bin`이 아직 `PATH`에 없다면 셸 프로필(`~/.zshrc`, `~/.bashrc`)에 `export PATH="$HOME/.local/bin:$PATH"`를 추가하거나, 대신 `sudo`로 `/usr/local/bin`에 설치합니다.
+
+Windows에서는 zip의 압축을 풀고(마우스 오른쪽 클릭 → **압축 풀기**), 압축을 푼 폴더에서 PowerShell을 사용합니다:
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Programs\peeling-machine"
+New-Item -ItemType Directory -Force $dir | Out-Null
+Copy-Item .\peeling-machine.exe $dir
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$dir", "User")
+```
+
+새 `Path`를 읽도록 새 터미널을 열고 `peeling-machine version`을 실행합니다. 버전, commit, 빌드 날짜가 출력됩니다.
+
+### macOS에서 서명되지 않은 바이너리 허용
+
+릴리스 바이너리는 아직 Apple의 서명이나 공증을 받지 않았습니다. macOS는 브라우저로 다운로드한 파일에 격리(quarantine) 표시를 하고, 확인할 수 없는 격리된 바이너리의 실행을 거부합니다("Apple은 'peeling-machine'에 악성 코드가 없음을 확인할 수 없습니다"). 이 표시를 한 번 제거합니다:
+
+```bash
+xattr -d com.apple.quarantine ~/.local/bin/peeling-machine
+```
+
+(`No such xattr`가 나오면 표시가 없었다는 뜻입니다. 예를 들어 `curl`로 다운로드한 압축 파일은 격리되지 않습니다.) 또는 한 번 실행하고 대화상자를 닫은 뒤, 시스템 설정 → **개인정보 보호 및 보안**을 열고 `peeling-machine`에 관한 메시지 옆의 **그래도 열기**를 클릭합니다. 다음 실행 때 macOS가 한 번 더 묻습니다. macOS 14 이하에서는 Finder에서 바이너리를 Control-클릭 → **열기** → **열기**로도 같은 일을 할 수 있습니다.
+
+### Windows의 SmartScreen
+
+Windows는 인터넷에서 다운로드한 서명되지 않은 프로그램을 "Windows의 PC 보호"로 막을 수 있습니다. **추가 정보**를 클릭한 다음 **실행**을 클릭합니다. 이 메시지를 피하려면 압축을 풀기 전에 zip의 차단을 해제합니다. 마우스 오른쪽 클릭 → **속성** → **차단 해제** 선택 → **확인**, 또는 PowerShell에서:
+
+```powershell
+Unblock-File .\peeling-machine_0.1.0_windows_amd64.zip
+```
 
 ## 요구 사항
+
+릴리스를 다운로드하는 대신 소스에서 빌드하려면:
 
 - Go 1.26.2 이상(`go.mod`의 버전).
 - GUI를 한 번 빌드하려면: Node 20.19+ 또는 22.12+와 [pnpm](https://pnpm.io).
@@ -199,6 +277,7 @@ Firefox는 모든 시스템에서 자체 인증서 저장소를 사용합니다.
 | `peeling-machine ca export` | 루트 CA 경로를 출력하고 stderr에 `WARN:` 배너를 표시 |
 | `peeling-machine api token` | API token을 출력하며, 필요하면 생성(curl, 스크립트, MCP 서버용) |
 | `peeling-machine api url` | 다른 기기의 브라우저를 위해 token이 포함된 GUI 링크를 출력 |
+| `peeling-machine version` | 버전, commit, 빌드 날짜를 출력(`--version`도 가능) |
 | `peeling-machine mcp` | 실행 중인 인스턴스를 대상으로 하는 AI 에이전트용 stdio MCP 서버. `--mcp-allow-write`가 없으면 읽기 전용입니다([AI 에이전트](10-mcp.md)) |
 
 `ca`와 `api`는 `--ca-dir`를 받고, `api url`은 `--api-addr`도 받습니다.

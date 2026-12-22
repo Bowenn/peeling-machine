@@ -1,12 +1,90 @@
 # 安装与首次运行
 
-<!-- i18n-source: docs/guide/en/01-install.md sha256:b9fb16e44cb1 -->
+<!-- i18n-source: docs/guide/en/01-install.md sha256:813ec03f9d5b -->
 > [!NOTE]
-> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/01-install.md](../en/01-install.md)（版本 `b9fb16e44cb1`，2026-12-21）。
+> 本文由 Claude 从英文翻译，内容以英文原文为准：[docs/guide/en/01-install.md](../en/01-install.md)（版本 `813ec03f9d5b`，2026-12-21）。
 
-本章介绍如何构建、运行 Peeling Machine 并让你的电脑信任它：它打开的两个端口、它用来解密 HTTPS 的根证书（CA）、如何在各个系统和浏览器上信任这个 CA，以及如何再将其移除。本章最后列出所有命令行参数。
+本章介绍如何安装（下载发布版本，或从源码构建）、运行 Peeling Machine 并让你的电脑信任它：它打开的两个端口、它用来解密 HTTPS 的根证书（CA）、如何在各个系统和浏览器上信任这个 CA，以及如何再将其移除。本章最后列出所有命令行参数。
+
+## 下载发布版本
+
+[GitHub Releases](https://github.com/Bowenn/peeling-machine/releases) 上的每个发布版本都为每个平台提供一个压缩包。里面的二进制文件就是整个应用，GUI 也包含在内：无需安装其他任何东西。
+
+| 系统 | 压缩包 |
+| --- | --- |
+| macOS，Apple 芯片 | `peeling-machine_<version>_darwin_arm64.tar.gz` |
+| macOS，Intel | `peeling-machine_<version>_darwin_amd64.tar.gz` |
+| Linux，x86-64 | `peeling-machine_<version>_linux_amd64.tar.gz` |
+| Linux，ARM64 | `peeling-machine_<version>_linux_arm64.tar.gz` |
+| Windows，x64 | `peeling-machine_<version>_windows_amd64.zip` |
+| Windows，ARM64 | `peeling-machine_<version>_windows_arm64.zip` |
+
+每个压缩包包含 `peeling-machine` 二进制文件（Windows 上是 `peeling-machine.exe`）、一个简短的 `README.txt`、`LICENSE` 和 `THIRD_PARTY_NOTICES.txt`（二进制文件中内置的 Go 和 JavaScript 代码的许可证）。从同一个发布版本下载你的压缩包和 `checksums.txt`。
+
+### 校验下载的文件
+
+`checksums.txt` 列出了每个压缩包的 SHA-256 校验和。在下载所在的文件夹中：
+
+```bash
+# macOS
+shasum -a 256 --ignore-missing -c checksums.txt
+
+# Linux
+sha256sum --ignore-missing -c checksums.txt
+```
+
+你的压缩包应显示为 `OK`。在 Windows 上，在 PowerShell 中打印校验和，并与 `checksums.txt` 中该压缩包的那一行比较：
+
+```powershell
+Get-FileHash .\peeling-machine_0.1.0_windows_amd64.zip -Algorithm SHA256
+```
+
+校验和一致，说明下载完整，并且就是该发布版本发布的文件。校验和来自同一个页面，因此无法证明是谁构建了它：这些二进制文件目前还没有签名。
+
+### 放到 PATH 中
+
+压缩包内没有文件夹，所以请解压到一个文件夹中。在 macOS 和 Linux 上（换成你的压缩包名称）：
+
+```bash
+mkdir peeling-machine && tar -xzf peeling-machine_0.1.0_darwin_arm64.tar.gz -C peeling-machine
+mkdir -p ~/.local/bin && install -m 0755 peeling-machine/peeling-machine ~/.local/bin/
+peeling-machine version
+```
+
+如果 `~/.local/bin` 还不在你的 `PATH` 中，请把 `export PATH="$HOME/.local/bin:$PATH"` 加入你的 shell 配置文件（`~/.zshrc`、`~/.bashrc`），或者改用 `sudo` 安装到 `/usr/local/bin`。
+
+在 Windows 上，解压 zip（右键 → **全部解压缩**），然后在解压出的文件夹中打开 PowerShell：
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Programs\peeling-machine"
+New-Item -ItemType Directory -Force $dir | Out-Null
+Copy-Item .\peeling-machine.exe $dir
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$dir", "User")
+```
+
+打开一个新的终端，让它读取新的 `Path`，然后运行 `peeling-machine version`。它会打印版本、commit 和构建日期。
+
+### 在 macOS 上允许未签名的二进制文件
+
+发布的二进制文件目前还没有经过 Apple 签名或公证。macOS 会把用浏览器下载的文件标记为隔离，并拒绝运行它无法验证的隔离二进制文件（“Apple 无法验证“peeling-machine”是否包含恶意软件”）。移除一次这个标记即可：
+
+```bash
+xattr -d com.apple.quarantine ~/.local/bin/peeling-machine
+```
+
+（出现 `No such xattr` 表示原本就没有标记：例如用 `curl` 下载的压缩包不会被隔离。）或者先运行一次，关闭对话框，打开“系统设置”→ **隐私与安全性**，在关于 `peeling-machine` 的提示旁点击 **仍要打开**；下次运行时 macOS 还会再确认一次。在 macOS 14 及更早版本上，在访达中按住 Control 点按该二进制文件 → **打开** → **打开**，效果相同。
+
+### Windows 上的 SmartScreen
+
+Windows 可能会用“Windows 已保护你的电脑”拦截从互联网下载的未签名程序。点击 **更多信息**，然后点击 **仍要运行**。要避免这个提示，请在解压之前解除 zip 的锁定：右键点击它 → **属性** → 勾选 **解除锁定** → **确定**，或者在 PowerShell 中：
+
+```powershell
+Unblock-File .\peeling-machine_0.1.0_windows_amd64.zip
+```
 
 ## 要求
+
+如果不下载发布版本，而是从源码构建：
 
 - Go 1.26.2 或更新版本（`go.mod` 中的版本）。
 - GUI 需要构建一次：Node 20.19+ 或 22.12+，以及 [pnpm](https://pnpm.io)。
@@ -199,6 +277,7 @@ Firefox 在每个系统上都有自己的证书存储：设置 → 隐私与安�
 | `peeling-machine ca export` | 打印根 CA 路径，并在 stderr 上输出一条 `WARN:` 横幅 |
 | `peeling-machine api token` | 打印 API token，必要时创建它（供 curl、脚本和 MCP 服务器使用） |
 | `peeling-machine api url` | 打印带 token 的 GUI 链接，供另一台设备上的浏览器使用 |
+| `peeling-machine version` | 打印版本、commit 和构建日期（也可用 `--version`） |
 | `peeling-machine mcp` | 面向正在运行的实例、在 stdio 上为 AI 智能体提供的 MCP 服务器；除非使用 `--mcp-allow-write`，否则只读（[AI 智能体](10-mcp.md)） |
 
 `ca` 和 `api` 接受 `--ca-dir`；`api url` 还接受 `--api-addr`。

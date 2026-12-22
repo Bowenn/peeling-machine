@@ -2,9 +2,9 @@
 
 [English](README.md) | 简体中文 | [日本語](README.ja.md) | [한국어](README.ko.md) | [Español](README.es.md)
 
-<!-- i18n-source: README.md sha256:8adee93d7031 -->
+<!-- i18n-source: README.md sha256:5447324c53f6 -->
 > [!NOTE]
-> 本文由 Claude 从英文翻译，内容以英文原文为准：[README.md](README.md)（版本 `8adee93d7031`，2026-12-21）。
+> 本文由 Claude 从英文翻译，内容以英文原文为准：[README.md](README.md)（版本 `5447324c53f6`，2026-12-21）。
 
 Peeling Machine 是一款用于捕获和检查本地 HTTP/HTTPS 网络流量的开发者工具。它作为本地 MITM 代理运行，使用自己的证书颁发机构（CA），拦截、解密并记录来自浏览器和移动设备的请求，方便调试 API 和分析网络。
 
@@ -14,7 +14,19 @@ Peeling Machine 是一款用于捕获和检查本地 HTTP/HTTPS 网络流量的�
 
 ## 安装
 
-需要 Go 1.26.2+（`go.mod` 中的版本）；构建 GUI 还需要 Node 20.19+ 或 22.12+ 以及 [pnpm](https://pnpm.io)。
+从 [GitHub Releases](https://github.com/Bowenn/peeling-machine/releases) 下载适合你系统的压缩包，用 `checksums.txt` 校验它，然后把二进制文件放到你的 `PATH` 中：
+
+```bash
+# macOS on Apple silicon; the guide lists the other archives
+shasum -a 256 --ignore-missing -c checksums.txt
+mkdir peeling-machine && tar -xzf peeling-machine_0.1.0_darwin_arm64.tar.gz -C peeling-machine
+install -m 0755 peeling-machine/peeling-machine ~/.local/bin/
+peeling-machine version
+```
+
+这些二进制文件目前还没有签名，所以 macOS 和 Windows 在首次运行前会询问：见 [macOS](docs/guide/zh-CN/01-install.md#在-macos-上允许未签名的二进制文件) 和 [Windows](docs/guide/zh-CN/01-install.md#windows-上的-smartscreen)。
+
+如果要改为从源码构建，需要 Go 1.26.2+（`go.mod` 中的版本）；构建 GUI 还需要 Node 20.19+ 或 22.12+ 以及 [pnpm](https://pnpm.io)。
 
 ```bash
 # Build the React GUI once (produces web/dist, which the Go binary embeds).

@@ -10,7 +10,19 @@ It is one self-contained Go binary with a React GUI embedded, served in your bro
 
 ## Install
 
-Requires Go 1.26.2+ (the version in `go.mod`) and, for the GUI build, Node 20.19+ or 22.12+ with [pnpm](https://pnpm.io).
+Download the archive for your system from [GitHub Releases](https://github.com/Bowenn/peeling-machine/releases), check it against `checksums.txt` and put the binary on your `PATH`:
+
+```bash
+# macOS on Apple silicon; the guide lists the other archives
+shasum -a 256 --ignore-missing -c checksums.txt
+mkdir peeling-machine && tar -xzf peeling-machine_0.1.0_darwin_arm64.tar.gz -C peeling-machine
+install -m 0755 peeling-machine/peeling-machine ~/.local/bin/
+peeling-machine version
+```
+
+The binaries aren't signed yet, so macOS and Windows ask before the first run: see [macOS](docs/guide/en/01-install.md#allow-the-unsigned-binary-on-macos) and [Windows](docs/guide/en/01-install.md#smartscreen-on-windows).
+
+To build from source instead, you need Go 1.26.2+ (the version in `go.mod`) and, for the GUI build, Node 20.19+ or 22.12+ with [pnpm](https://pnpm.io).
 
 ```bash
 # Build the React GUI once (produces web/dist, which the Go binary embeds).
